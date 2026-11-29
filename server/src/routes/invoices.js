@@ -7,7 +7,10 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate,
 import { getSetting } from '../settings.js';
 import { invoicePdf } from '../pdf.js';
 import { invoiceEmail, startRetentionWindow } from '../archive.js';
-import { receiveCustomerPayment, useCustomerCredit } from '../balance.js';
+import {
+  receiveCustomerPayment, receiveWalkInPayment, useCustomerCredit, pendingOnInvoice, markAllocationsReversed, normalizeMethod, CUSTOMER_METHODS,
+  lockInvoice, allocationsToCredit, localDay,
+} from '../balance.js';
 import { rememberPrices, autoRates } from '../customerPrices.js';
 import { returnMoney } from '../returnMoney.js';
 import {
@@ -39,9 +42,19 @@ const schema = z.object({
       chequeNumber: z.string().trim().max(100).default(''),
       check: z.coerce.number().min(0).default(0),
       checkNumber: z.string().trim().max(100).default(''),
+      checkBank: z.string().trim().max(100).default(''),
+      checkDate: isoDate.optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+      // "bank" is what older screens sent for Bank / Zelle (always the same value as zelle)
       bank: z.coerce.number().min(0).default(0),
       bankReference: z.string().trim().max(100).default(''),
       zelle: z.coerce.number().min(0).default(0),
+      zelleReference: z.string().trim().max(100).default(''),
+      // bank transfer / wire: waits for clearing like a cheque (payments.clearanceMethods)
+      wire: z.coerce.number().min(0).default(0),
+      wireReference: z.string().trim().max(100).default(''),
+      // ACH: waits for clearing too by default (it can come back from the bank)
+      ach: z.coerce.number().min(0).default(0),
+      achReference: z.string().trim().max(100).default(''),
       card: z.coerce.number().min(0).default(0),
       cardReference: z.string().trim().max(100).default(''),
       other: z.coerce.number().min(0).default(0),
@@ -66,6 +79,27 @@ const schema = z.object({
     .max(200),
 });
 
+// Pending (not yet cleared) payments on each invoice, and a payment that bounced in the last 30 days,
+// for the badge next to the status. For a query over invoices aliased `i`.
+const PAYMENT_BADGE_JOIN = `
+  LEFT JOIN LATERAL (
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.status = 'pending'), 0) AS pending_amount,
+           count(*) FILTER (WHERE p.status = 'pending')::int AS pending_count,
+           (array_agg(p.payment_method ORDER BY p.created_at) FILTER (WHERE p.status = 'pending'))[1] AS pending_method,
+           (array_agg(p.reference ORDER BY p.created_at) FILTER (WHERE p.status = 'pending'))[1] AS pending_reference,
+           (array_agg(p.payment_method ORDER BY p.bounced_at DESC) FILTER (WHERE p.status = 'bounced' AND p.bounced_at >= CURRENT_DATE - 30))[1] AS bounced_method,
+           (array_agg(p.reference ORDER BY p.bounced_at DESC) FILTER (WHERE p.status = 'bounced' AND p.bounced_at >= CURRENT_DATE - 30))[1] AS bounced_reference
+      FROM customer_payments p WHERE p.invoice_id = i.id
+  ) pb ON true`;
+
+const badgeOut = (i) => ({
+  pendingAmount: Number(i.pending_amount) || 0,
+  pendingCount: i.pending_count || 0,
+  pendingMethod: i.pending_method || null,
+  pendingReference: i.pending_reference || '',
+  bounced: i.bounced_method ? { method: i.bounced_method, reference: i.bounced_reference || '' } : null,
+});
+
 const listOut = (i) => ({
   id: i.id,
   invoiceNumber: i.invoice_number,
@@ -77,7 +111,54 @@ const listOut = (i) => ({
   status: i.status,
   invoiceDate: i.invoice_date,
   createdAt: i.created_at,
+  ...badgeOut(i),
 });
+
+// Every payment taken against an invoice or that paid part of it, with what it put on this invoice.
+const paymentOut = (p) => ({
+  id: p.id,
+  paymentNumber: p.payment_number,
+  paymentDate: p.payment_date,
+  amount: Number(p.amount),
+  appliedHere: Number(p.applied_here) || 0,
+  method: p.payment_method,
+  reference: p.reference || '',
+  bankName: p.bank_name || '',
+  chequeDate: p.cheque_date,
+  status: p.status,
+  clearedAt: p.cleared_at,
+  bouncedAt: p.bounced_at,
+  bounceReason: p.bounce_reason || '',
+  customerId: p.customer_id,
+});
+async function invoicePayments(db, invoiceId) {
+  const { rows } = await db.query(
+    `SELECT p.*, (SELECT coalesce(sum(a.amount - a.reversed), 0) FROM payment_allocations a WHERE a.payment_id = p.id AND a.invoice_id = $1) AS applied_here
+       FROM customer_payments p
+      WHERE p.invoice_id = $1 OR EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id = p.id AND a.invoice_id = $1)
+      ORDER BY p.created_at`,
+    [invoiceId],
+  );
+  return rows.map(paymentOut);
+}
+const pendingList = (payments) => payments.filter((p) => p.status === 'pending');
+// The list's badge fields (PAYMENT_BADGE_JOIN) from one invoice's payments.
+function badgeOf(payments) {
+  const pend = pendingList(payments);
+  // the store's own day, like CURRENT_DATE in the list query (a UTC date is a day behind after midnight in India)
+  const back = new Date();
+  back.setDate(back.getDate() - 30);
+  const since = localDay(back);
+  const bounced = payments.filter((p) => p.status === 'bounced' && p.bouncedAt && p.bouncedAt >= since)
+    .sort((a, b) => String(b.bouncedAt).localeCompare(String(a.bouncedAt)))[0];
+  return {
+    pendingAmount: round2(pend.reduce((a, p) => a + p.amount, 0)),
+    pendingCount: pend.length,
+    pendingMethod: pend[0]?.method || null,
+    pendingReference: pend[0]?.reference || '',
+    bounced: bounced ? { method: bounced.method, reference: bounced.reference } : null,
+  };
+}
 
 const fullOut = (i) => ({
   ...listOut(i),
@@ -202,27 +283,36 @@ async function nextNumber(client, peek) {
 
 r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  // Only the statuses this role may see (Unpaid / Paid rows); ?status=unpaid|paid narrows it further.
-  const only = ['unpaid', 'paid'].includes(req.query.status) ? req.query.status : null;
-  const statuses = visibleStatuses(req, only);
+  // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid,
+  // or pending = any invoice with a cheque / wire waiting to clear.
+  const tab = ['unpaid', 'partial', 'paid', 'pending'].includes(req.query.status) ? req.query.status : null;
+  let statuses = visibleStatuses(req, tab === 'paid' ? 'paid' : tab === 'unpaid' || tab === 'partial' ? 'unpaid' : null);
+  if (tab === 'unpaid' || tab === 'partial') statuses = statuses.filter((s) => s === tab);
+  const pendingOnly = tab === 'pending'
+    ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status = 'pending')`
+    : '';
   if (seesAllInvoices(req)) {
-    const where = `WHERE status = ANY($1::text[])${search ? ' AND (invoice_number ILIKE $2 OR customer_name ILIKE $2 OR customer_email ILIKE $2)' : ''}`;
+    const where = `WHERE i.status = ANY($1::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_email ILIKE $2)' : ''}`;
     const params = search ? [statuses, likeEscape(search)] : [statuses];
-    const total = (await query(`SELECT count(*)::int n FROM invoices ${where}`, params)).rows[0].n;
-    const { rows } = await query(`SELECT * FROM invoices ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
+    const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+    const { rows } = await query(
+      `SELECT i.*, pb.* FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      params,
+    );
     return ok(res, { invoices: rows.map(listOut), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
   const like = search ? likeEscape(search) : null;
   const total = (await query(
-    `SELECT count(*)::int n FROM invoices i WHERE i.status = ANY($1::text[]) ${search ? 'AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2)' : ''}`,
+    `SELECT count(*)::int n FROM invoices i WHERE i.status = ANY($1::text[])${pendingOnly} ${search ? 'AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2)' : ''}`,
     search ? [statuses, like] : [statuses],
   )).rows[0].n;
-  const where = `WHERE i.status = ANY($2::text[])${search ? ' AND (i.invoice_number ILIKE $3 OR i.customer_name ILIKE $3)' : ''}`;
+  const where = `WHERE i.status = ANY($2::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $3 OR i.customer_name ILIKE $3)' : ''}`;
   const params = search ? [req.user.id, statuses, like] : [req.user.id, statuses];
   const { rows } = await query(
-    `SELECT i.*, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
+    `SELECT i.*, pb.*, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
        FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $1
+       ${PAYMENT_BADGE_JOIN}
        ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
@@ -255,7 +345,8 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   }
   const lock = await lockState(req, rows[0].id);
   if (!lock.open) return ok(res, lockedOut(rows[0], lock.request));
-  ok(res, { ...fullOut(rows[0]), locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null });
+  const payments = await invoicePayments({ query }, rows[0].id);
+  ok(res, { ...fullOut(rows[0]), ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null });
 }));
 
 r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
@@ -263,7 +354,8 @@ r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
-  const pdf = await invoicePdf(rows[0], await getSetting('company'));
+  const pending = pendingList(await invoicePayments({ query }, rows[0].id));
+  const pdf = await invoicePdf(rows[0], await getSetting('company'), { pending });
   await closeAfterPrint(req, rows[0].id); // a PDF download counts as printing it
   res.set({
     'Content-Type': 'application/pdf',
@@ -279,10 +371,13 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   // Admin setting: allow selling more than is in stock (stock then goes below zero until received).
   const allowOversell = (await getSetting('inventory')).allowOutOfStockSales === true;
   const result = await tx(async (client) => {
+    // Lock order everywhere: customer, invoice, products (see balance.js), so two saves never deadlock.
+    const customerId = await resolveCustomer(client, b);
+    if (customerId) await client.query(`SELECT id FROM customers WHERE id=$1 FOR UPDATE`, [customerId]);
     const ids = [...new Set(b.items.map((i) => i.productId))];
     // Lock the product rows so two invoices cannot oversell the same stock.
     const { rows: products } = await client.query(`SELECT p.*, m.status AS matrix_status FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id
-        WHERE p.id = ANY($1::uuid[]) FOR UPDATE OF p`, [ids]);
+        WHERE p.id = ANY($1::uuid[]) ORDER BY p.id FOR UPDATE OF p`, [ids]);
     const byId = new Map(products.map((p) => [p.id, p]));
     const needed = new Map();
     for (const it of b.items) needed.set(it.productId, (needed.get(it.productId) || 0) + it.quantity);
@@ -301,35 +396,38 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     for (const [pid, qty] of needed) {
       await client.query(`UPDATE products SET quantity = quantity - $1, updated_at = now() WHERE id = $2`, [qty, pid]);
     }
-    const customerId = await resolveCustomer(client, b);
     const payEntries = [];
     const notPaid = Boolean(b.payment?.isNotPaid);
     if (b.payment && !notPaid) {
       const {
-        cash = 0, cheque = 0, chequeNumber = '', check = 0, checkNumber = '', bank = 0, bankReference = '',
-        zelle = 0, card = 0, cardReference = '', other = 0, otherNote = '',
+        cash = 0, cheque = 0, chequeNumber = '', check = 0, checkNumber = '', checkBank = '', checkDate = null, bank = 0, bankReference = '',
+        zelle = 0, zelleReference = '', wire = 0, wireReference = '', ach = 0, achReference = '', card = 0, cardReference = '', other = 0, otherNote = '',
       } = b.payment;
-      const chqAmt = cheque || check;
-      const chqNum = chequeNumber || checkNumber;
+      // "check" is the Check box's own key; "cheque" is what older screens sent.
+      const chqAmt = check || cheque;
+      const chqNum = checkNumber || chequeNumber;
       if (cash > 0) payEntries.push({ method: 'cash', amount: round2(cash), reference: '', notes: 'Cash' });
-      if (chqAmt > 0) payEntries.push({ method: 'check', amount: round2(chqAmt), reference: chqNum, notes: chqNum ? `Check #${chqNum}` : 'Check' });
-      // the invoice screen fills bank and zelle with the same value: count it once
-      const bankAmt = bank || zelle;
-      if (bankAmt > 0) payEntries.push({ method: 'bank_transfer', amount: round2(bankAmt), reference: bankReference, notes: bankReference ? `Bank/Zelle Ref: ${bankReference}` : 'Bank / Zelle' });
+      if (chqAmt > 0) {
+        payEntries.push({
+          method: 'check', amount: round2(chqAmt), reference: chqNum, bankName: checkBank, chequeDate: checkDate,
+          notes: chqNum ? `Check #${chqNum}` : 'Check',
+        });
+      }
+      // Zelle is instant. Older screens sent "bank" and "zelle" with the same value for one Bank / Zelle
+      // box: count it once, as Zelle.
+      const zelleAmt = zelle || bank;
+      const zelleRef = zelleReference || bankReference;
+      if (zelleAmt > 0) payEntries.push({ method: 'zelle', amount: round2(zelleAmt), reference: zelleRef, notes: zelleRef ? `Zelle Ref: ${zelleRef}` : 'Zelle' });
+      if (wire > 0) payEntries.push({ method: 'bank_transfer', amount: round2(wire), reference: wireReference, notes: wireReference ? `Wire Ref: ${wireReference}` : 'Wire' });
+      if (ach > 0) payEntries.push({ method: 'ach', amount: round2(ach), reference: achReference, notes: achReference ? `ACH Ref: ${achReference}` : 'ACH' });
       if (card > 0) payEntries.push({ method: 'card', amount: round2(card), reference: cardReference, notes: cardReference ? `Card Ref: ${cardReference}` : 'Credit/Debit Card' });
       if (other > 0) payEntries.push({ method: 'other', amount: round2(other), reference: otherNote, notes: otherNote ? `Other: ${otherNote}` : 'Other payment' });
     } else if (!notPaid && b.paidAmount > 0) {
       payEntries.push({ method: 'cash', amount: round2(b.paidAmount), reference: '', notes: 'Cash' });
     }
     const markedPaid = !notPaid && !payEntries.length && b.status === 'paid' && total > 0;
-
-    // With no saved customer there is nowhere to keep extra money, so payment is capped at the invoice total.
-    let initialPaid = 0;
-    if (!customerId && !notPaid) {
-      const entered = round2(payEntries.reduce((t, x) => t + x.amount, 0));
-      initialPaid = markedPaid ? total : Math.min(total, entered);
-    }
-    const initialStatus = initialPaid >= total && total > 0 ? 'paid' : initialPaid > 0 ? 'partial' : 'unpaid';
+    // Saved with no amount but "Paid in Full": recorded as one "Marked paid" payment for what is still owed.
+    if (markedPaid && !customerId) payEntries.push({ method: 'other', amount: total, reference: '', notes: 'Marked paid' });
 
     const number = await nextNumber(client, false);
     // expires_at starts the retention window now; it only matters once the invoice is paid,
@@ -339,7 +437,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
                              price_level, items, subtotal, discount_total, tax_total, total, paid_amount, notes, status, created_by, expires_at, customer_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + make_interval(hours => $18), $19) RETURNING *`,
       [number, b.invoiceDate, b.dueDate, b.customerName, b.customerEmail, b.customerPhone, b.customerAddress, b.priceLevel,
-       JSON.stringify(items), round2(subtotal), round2(discountTotal), round2(taxTotal), total, initialPaid, b.notes, initialStatus, req.user.id,
+       JSON.stringify(items), round2(subtotal), round2(discountTotal), round2(taxTotal), total, 0, b.notes, 'unpaid', req.user.id,
        config.invoiceRetentionHours, customerId],
     );
     const invoiceId = rows[0].id;
@@ -351,9 +449,11 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     await client.query(
       `INSERT INTO customer_sales_records (invoice_id, invoice_number, customer_id, customer_name, invoice_date, total, paid_amount, status, items)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [invoiceId, number, customerId, b.customerName, b.invoiceDate, total, initialPaid, initialStatus, JSON.stringify(items)],
+      [invoiceId, number, customerId, b.customerName, b.invoiceDate, total, 0, 'unpaid', JSON.stringify(items)],
     );
 
+    // Cheques / wires taken now wait for clearing (balance.js); everything else pays the invoice now.
+    let pendingAmount = 0;
     if (customerId) {
       // Credit from an earlier overpayment pays this invoice first.
       await useCustomerCredit(client, customerId, invoiceId);
@@ -369,28 +469,31 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       }
       // Each payment goes to this invoice first; any extra clears older bills, then becomes credit.
       for (const p of payEntries.filter((x) => x.amount > 0)) {
-        await receiveCustomerPayment(client, {
+        const r = await receiveCustomerPayment(client, {
           customerId, amount: p.amount, method: p.method, date: b.invoiceDate, reference: p.reference,
-          notes: `Invoice ${number}: ${p.notes}`, userId: req.user.id, invoiceId,
+          notes: `Invoice ${number}: ${p.notes}`, userId: req.user.id, invoiceId, bankName: p.bankName, chequeDate: p.chequeDate,
         });
+        if (r.pending) pendingAmount = round2(pendingAmount + p.amount);
       }
-      rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
     } else {
-      for (const p of payEntries) {
-        const pSeq = (await client.query(`SELECT nextval('customer_payment_seq') AS n`)).rows[0].n;
-        await client.query(
-          `INSERT INTO customer_payments (payment_number, customer_id, customer_name, amount, payment_date, payment_method, reference, notes, created_by)
-           VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8)`,
-          [`PAY_${String(pSeq).padStart(6, '0')}`, b.customerName, p.amount, b.invoiceDate, p.method, p.reference, `Invoice ${number}: ${p.notes}`, req.user.id],
-        );
+      // Walk-in: no account to keep extra money on, so it is capped at what the invoice owes (the rest is change).
+      const inv = rows[0];
+      for (const p of payEntries.filter((x) => x.amount > 0)) {
+        const r = await receiveWalkInPayment(client, inv, {
+          amount: p.amount, method: p.method, date: b.invoiceDate, reference: p.reference,
+          notes: `Invoice ${number}: ${p.notes}`, userId: req.user.id, bankName: p.bankName, chequeDate: p.chequeDate,
+        });
+        if (r.pending) pendingAmount = round2(pendingAmount + r.recorded);
       }
     }
+    rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
 
-    return { invoice: rows[0], remembered };
+    return { invoice: rows[0], remembered, pendingAmount };
   });
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
-  const msg = result.remembered ? `Invoice created. ${pricesNote(result.remembered)}` : 'Invoice created';
-  ok(res, { ...fullOut(result.invoice), pricesRemembered: result.remembered }, msg, 201);
+  let msg = result.remembered ? `Invoice created. ${pricesNote(result.remembered)}` : 'Invoice created';
+  if (result.pendingAmount > 0) msg += `. ${result.pendingAmount.toFixed(2)} is pending clearance: the invoice counts it as paid once it clears`;
+  ok(res, { ...fullOut(result.invoice), pricesRemembered: result.remembered, pendingAmount: result.pendingAmount }, msg, 201);
 }));
 
 r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
@@ -407,9 +510,9 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
     // "This money was not received" (wrong click, bounced check): the money counted on the invoice is
     // taken back off it and reversed in the payment history, so the customer owes it again. Goods that
     // came back stay returned: what a credit return took off the invoice is kept.
-    const pDate = isIsoDate(req.body?.paymentDate) ? req.body.paymentDate : new Date().toISOString().slice(0, 10);
+    const pDate = isIsoDate(req.body?.paymentDate) ? req.body.paymentDate : localDay();
     const result = await tx(async (client) => {
-      const inv = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
+      const inv = await lockInvoice(client, req.params.id); // its customer first, as a bounce does
       if (!inv) return { status: 404, message: 'Invoice not found' };
       const total = Number(inv.total);
       const paid = round2(Number(inv.paid_amount) || 0);
@@ -421,12 +524,15 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
       const newStatus = kept >= total && total > 0 ? 'paid' : kept > 0 ? 'partial' : 'unpaid';
       await client.query(`UPDATE invoices SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, kept, inv.id]);
       await client.query(`UPDATE customer_sales_records SET status=$1, paid_amount=$2 WHERE invoice_id=$3`, [newStatus, kept, inv.id]);
+      // The payments that paid it can't be taken back a second time by a later "Mark Bounced".
+      await markAllocationsReversed(client, inv.id, reversed);
       const pSeq = (await client.query(`SELECT nextval('customer_payment_seq') AS n`)).rows[0].n;
       await client.query(
-        `INSERT INTO customer_payments (payment_number, customer_id, customer_name, amount, payment_date, payment_method, reference, notes, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7)`,
+        `INSERT INTO customer_payments (payment_number, customer_id, customer_name, amount, payment_date, payment_method, reference, notes, created_by,
+                                        invoice_id, cleared_at)
+         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8, $5)`,
         [`PAY_${String(pSeq).padStart(6, '0')}`, inv.customer_id, inv.customer_name, -reversed, pDate,
-         `Invoice ${inv.invoice_number} marked unpaid: payment reversed`, req.user?.id || null],
+         `Invoice ${inv.invoice_number} marked unpaid: payment reversed`, req.user?.id || null, inv.id],
       );
       return { reversed, kept, newStatus };
     });
@@ -445,43 +551,57 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const due = round2(total - currentPaid);
   const requested = req.body?.amount != null ? round2(Number(req.body.amount)) : due;
   if (!(requested > 0)) return fail(res, 422, due > 0 ? 'Enter a payment amount greater than 0' : 'This invoice is already paid');
-  const method = String(req.body?.paymentMethod || 'cash').slice(0, 30);
+  if (requested > 1e11) return fail(res, 422, 'Amount is too large');
+  const method = normalizeMethod(String(req.body?.paymentMethod || 'cash'));
+  if (!CUSTOMER_METHODS.includes(method)) return fail(res, 422, 'Choose a payment method');
   const reference = String(req.body?.reference || '').trim().slice(0, 200);
   const note = String(req.body?.notes || '').trim().slice(0, 2000);
+  const bankName = String(req.body?.bankName || '').trim().slice(0, 100);
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
-  const pDate = req.body?.paymentDate || new Date().toISOString().slice(0, 10);
+  if (req.body?.chequeDate && !isIsoDate(req.body.chequeDate)) return fail(res, 422, BAD_DATE, { chequeDate: BAD_DATE });
+  const pDate = req.body?.paymentDate || localDay();
+  const chequeDate = req.body?.chequeDate || null;
+  const pNotes = `Invoice ${inv.invoice_number}${reference ? ` (${reference})` : ''}${note ? ` - ${note}` : ''}`;
 
   if (inv.customer_id) {
     // Saved customer: this invoice first, then older bills, then credit. Nothing is dropped.
+    // A cheque / wire waits as pending and settles when it is marked cleared.
     const result = await tx((client) => receiveCustomerPayment(client, {
-      customerId: inv.customer_id, amount: requested, method, date: pDate, reference,
-      notes: `Invoice ${inv.invoice_number}${reference ? ` (${reference})` : ''}${note ? ` - ${note}` : ''}`,
-      userId: req.user?.id, invoiceId: inv.id,
+      customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
+      userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
     }));
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
+      paymentNumber: result.payment.payment_number,
+      pending: result.pending,
       clearedInvoices: result.applied.map((a) => ({ invoiceNumber: a.number, applied: a.applied, status: a.status })),
       creditAdded: result.creditAdded,
       creditBalance: result.creditBalance,
-    }, 'Payment recorded');
+    }, result.pending ? `Payment ${result.payment.payment_number} recorded as pending: the invoice counts as paid once it clears` : 'Payment recorded');
   }
 
-  // No saved customer: there is nowhere to carry extra money, so cap at what this invoice owes.
-  if (due <= 0) return fail(res, 422, 'This invoice is already paid');
-  const payAmount = Math.min(due, requested);
-  const newPaid = round2(currentPaid + payAmount);
-  const newStatus = newPaid >= total ? 'paid' : 'partial';
-  await query(`UPDATE invoices SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, inv.id]);
-  await query(`UPDATE customer_sales_records SET status=$1, paid_amount=$2 WHERE invoice_id=$3`, [newStatus, newPaid, inv.id]);
-  if (newStatus === 'paid') await startRetentionWindow({ query }, inv.id);
-  const pSeq = (await query(`SELECT nextval('customer_payment_seq') AS n`)).rows[0].n;
-  await query(
-    `INSERT INTO customer_payments (payment_number, customer_id, customer_name, amount, payment_date, payment_method, reference, notes, created_by)
-     VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8)`,
-    [`PAY_${String(pSeq).padStart(6, '0')}`, inv.customer_name, payAmount, pDate, method, reference,
-     `Invoice ${inv.invoice_number}${reference ? ` (${reference})` : ''}${note ? ` - ${note}` : ''}`, req.user?.id || null],
-  );
-  ok(res, null, 'Invoice status updated');
+  // No saved customer: there is nowhere to carry extra money, so cap at what this invoice owes
+  // (less any cheque / wire already pending on it).
+  const result = await tx(async (client) => {
+    const locked = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [inv.id])).rows[0];
+    if (!locked) return { status: 404, error: 'Invoice not found' };
+    const r = await receiveWalkInPayment(client, locked, {
+      amount: requested, method, date: pDate, reference, notes: pNotes, userId: req.user?.id, bankName, chequeDate,
+    });
+    if (!r.recorded) {
+      const pend = await pendingOnInvoice(client, inv.id);
+      return {
+        status: 422,
+        error: round2(Number(locked.total) - Number(locked.paid_amount)) <= 0
+          ? 'This invoice is already paid'
+          : `Nothing more can be taken on this walk-in invoice: ${pend.toFixed(2)} is already pending clearance on it`,
+      };
+    }
+    return r;
+  });
+  if (result.error) return fail(res, result.status, result.error);
+  ok(res, { paymentNumber: result.payment.payment_number, pending: result.pending, recorded: result.recorded, capped: result.capped },
+    result.pending ? `Payment ${result.payment.payment_number} recorded as pending: the invoice counts as paid once it clears` : 'Invoice status updated');
 }));
 
 // --- Editing a saved invoice -------------------------------------------------------------------
@@ -532,12 +652,18 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const allowOversell = (await getSetting('inventory')).allowOutOfStockSales === true;
 
   const result = await tx(async (client) => {
-    const inv = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
+    const inv = await lockInvoice(client, req.params.id); // its customer first, then the invoice, then products
     if (!inv) return { status: 404, message: 'Invoice not found' };
     if (!canOnInvoice(req, inv.status, 'edit')) return { status: 403, message: noAccessMessage(inv.status, 'edit') };
     if (!(await lockState(req, inv.id)).open) return { status: 403, message: LOCKED_MESSAGE };
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited` };
+
+    // The saved customer can change only while nothing has been paid or is pending (payments belong to that customer).
+    let paid = round2(Number(inv.paid_amount) || 0);
+    const pend = await pendingOnInvoice(client, inv.id);
+    const customerId = paid > 0 || pend > 0 ? inv.customer_id : await resolveCustomer(client, b);
+    if (customerId && customerId !== inv.customer_id) await client.query(`SELECT id FROM customers WHERE id=$1 FOR UPDATE`, [customerId]);
 
     const oldQty = new Map();
     for (const it of inv.items || []) if (it.productId) oldQty.set(it.productId, (oldQty.get(it.productId) || 0) + Number(it.quantity || 0));
@@ -546,7 +672,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const ids = [...new Set([...oldQty.keys(), ...newQty.keys()])];
     const { rows: products } = await client.query(
       `SELECT p.*, m.status AS matrix_status FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id
-        WHERE p.id = ANY($1::uuid[]) FOR UPDATE OF p`,
+        WHERE p.id = ANY($1::uuid[]) ORDER BY p.id FOR UPDATE OF p`,
       [ids],
     );
     const byId = new Map(products.map((p) => [p.id, p]));
@@ -569,9 +695,12 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
 
     const { items, subtotal, discountTotal, taxTotal, total } = buildLines(b, byId);
 
-    // The saved customer can change only while nothing has been paid (payments belong to that customer).
-    let paid = round2(Number(inv.paid_amount) || 0);
-    const customerId = paid > 0 ? inv.customer_id : await resolveCustomer(client, b);
+    if (!customerId && pend > 0 && round2(paid + pend) > total) {
+      return {
+        status: 422,
+        message: `${round2(paid + pend).toFixed(2)} is paid or pending clearance on this walk-in invoice, so the new total can't be lower than that`,
+      };
+    }
     let creditAdded = 0;
     if (paid > total) {
       if (!customerId) {
@@ -582,6 +711,8 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
       }
       creditAdded = round2(paid - total);
       paid = total;
+      // The payments that paid that part now hold it as credit (traced when it is spent).
+      await allocationsToCredit(client, inv.id, creditAdded);
     }
     const status = paid >= total && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
 
@@ -632,7 +763,7 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
   try {
-    await invoiceEmail(rows[0], to.data, { archive: false });
+    await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
   } catch (e) {
     return fail(res, 502, `Could not send email: ${e.message}`);
   }
@@ -679,6 +810,10 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'delete')) return fail(res, 403, noAccessMessage(inv.status, 'delete'));
   if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
+  const pend = await pendingOnInvoice({ query }, inv.id);
+  if (pend > 0) {
+    return fail(res, 409, `${pend.toFixed(2)} is still pending clearance on ${inv.invoice_number}. Mark the payment cleared, bounced or cancelled first.`);
+  }
 
   // Mark sales ledger record as deleted invoice, keeping the sale value permanently recorded
   await query(

@@ -95,7 +95,11 @@ function table(doc, { columns, rows, startY }) {
   return y;
 }
 
-export async function invoicePdf(inv, company) {
+const METHOD_NAMES = { check: 'Cheque', cheque: 'Cheque', bank_transfer: 'Wire', bank: 'Wire', wire: 'Wire', ach: 'ACH', zelle: 'Zelle', card: 'Card', cash: 'Cash', other: 'Other' };
+
+// `pending`: cheques / wires taken on this invoice that have not cleared yet. They are listed as received
+// but do not count as paid: Balance Due stays the full unpaid amount until they clear.
+export async function invoicePdf(inv, company, { pending = [] } = {}) {
   const sym = '$';
   const doc = newDoc();
   const L = doc.page.margins.left;
@@ -154,6 +158,19 @@ export async function invoicePdf(inv, company) {
   doc.moveTo(sx, y).lineTo(sx + 230, y).lineWidth(1.5).strokeColor('#111111').stroke();
   y += 8;
   line('Invoice Total', money(sym, inv.total), true);
+  const paid = Number(inv.paid_amount) || 0;
+  if (paid > 0) line('Paid', money(sym, paid));
+  for (const p of pending) {
+    const what = `${METHOD_NAMES[p.method] || 'Payment'}${p.reference ? ` #${p.reference}` : ''}`;
+    const label = `Received, pending clearance: ${what}`;
+    doc.font('body').fontSize(9).fillColor('#b45309');
+    const h = doc.heightOfString(label, { width: 150 }); // the label may wrap: move down by all of it
+    doc.text(label, sx, y, { width: 150 });
+    doc.text(money(sym, p.amount), sx + 150, y, { width: 80, align: 'right' });
+    y += Math.max(h, 12) + 5;
+  }
+  const due = Math.round((Number(inv.total) - paid) * 100) / 100;
+  if (inv.status !== 'paid' && due > 0) line('Balance Due', money(sym, due), true);
   doc.font('body').fontSize(10).fillColor(GRAY).text(`Status: ${String(inv.status).toUpperCase()}`, sx, y, { width: 230, align: 'right' });
 
   if (inv.notes) {

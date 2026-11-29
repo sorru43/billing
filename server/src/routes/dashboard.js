@@ -31,6 +31,12 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
       [statuses],
     )).rows;
   }
+  // Cheques / wires waiting for the bank (Pending Payments).
+  if (can(req, 'payment_clearance', 'view')) {
+    data.pendingPayments = await one(`SELECT count(*)::int count, coalesce(sum(amount), 0) AS amount,
+        count(*) FILTER (WHERE payment_method IN ('check', 'cheque'))::int cheques
+      FROM customer_payments WHERE status = 'pending'`);
+  }
   if (can(req, 'users', 'view')) data.users = (await one(`SELECT count(*)::int total FROM users WHERE user_type=2`)).total;
   ok(res, data);
 }));

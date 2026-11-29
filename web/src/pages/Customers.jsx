@@ -5,10 +5,10 @@ import { Check, CreditCard, Download, Eye, FileSpreadsheet, Info, SquarePen, Tra
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import {
-  Avatar, CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls,
+  Avatar, CancelButton, ConfirmModal, DateInput, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls,
 } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
-import { CUSTOMER_METHODS, MethodButtons, paymentSummary } from '../components/PaymentMethods.jsx';
+import { BANK_ACCOUNT, BANK_TYPE_ERROR, CUSTOMER_METHODS, ClearanceFields, MethodButtons, needsClearing, paymentSummary, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import { fileToCsv, downloadCustomersTemplate } from '../spreadsheet.js';
 
 export const PRICE_LEVELS = [
@@ -32,6 +32,9 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [fresh, setFresh] = useState(null);
+  const [bankName, setBankName] = useState('');
+  const [chequeDate, setChequeDate] = useState('');
+  const settings = usePaymentSettings();
 
   // Always show the customer's live total owed (the list row may be stale).
   useEffect(() => {
@@ -39,6 +42,8 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
     setFresh(null);
     setAmount('');
     setReference('');
+    setBankName('');
+    setChequeDate('');
     setNotes('');
     setError('');
     setPaymentMethod('cash');
@@ -53,11 +58,16 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
   const remainingAfter = Math.max(0, round2(balance - numAmount));
   const extra = Math.max(0, round2(numAmount - balance));
   const method = CUSTOMER_METHODS.find((m) => m.id === paymentMethod);
+  const waits = needsClearing(paymentMethod, settings);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!numAmount || numAmount <= 0) {
       setError('Please enter an amount greater than 0');
+      return;
+    }
+    if (paymentMethod === BANK_ACCOUNT) {
+      setError(BANK_TYPE_ERROR);
       return;
     }
     setSaving(true);
@@ -70,8 +80,10 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
         paymentDate,
         notes,
         invoiceId: invoice?.id || null,
+        bankName: paymentMethod === 'check' ? bankName : '',
+        chequeDate: paymentMethod === 'check' ? chequeDate : '',
       });
-      toast.success(`Payment of ${money(numAmount)} recorded. ${paymentSummary(data, money)}`);
+      toast.success(`Payment of ${money(numAmount)} recorded. ${paymentSummary(data, money)}`, { autoClose: data?.pending ? 6000 : 3000 });
       onDone?.();
       onClose();
     } catch (err) {
@@ -108,7 +120,7 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
 
         <div>
           <label className="block text-xs font-semibold text-gray-700 mb-1.5">Payment Method</label>
-          <MethodButtons methods={CUSTOMER_METHODS} value={paymentMethod} onChange={setPaymentMethod} />
+          <MethodButtons methods={CUSTOMER_METHODS} value={paymentMethod} onChange={(v) => { setPaymentMethod(v); if (error === BANK_TYPE_ERROR) setError(''); }} />
         </div>
 
         <Field label="Amount Received" required>
@@ -155,9 +167,11 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
             </Field>
           ) : <div className="hidden sm:block" />}
           <Field label="Payment Date">
-            <input type="date" required value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className={inputCls} />
+            <DateInput required value={paymentDate} onChange={setPaymentDate} aria-label="Payment date" />
           </Field>
         </div>
+
+        <ClearanceFields method={paymentMethod} settings={settings} bankName={bankName} onBankName={setBankName} chequeDate={chequeDate} onChequeDate={setChequeDate} />
 
         <Field label="Notes (optional)">
           <input type="text" maxLength={500} placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} />
@@ -178,7 +192,7 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
             disabled={saving}
             className="px-4 py-2 text-sm font-medium text-white bg-purple-600 hover:bg-gray-950 rounded-md shadow-sm cursor-pointer disabled:opacity-70 transition-colors flex items-center gap-1.5"
           >
-            {saving ? 'Processing...' : `Record Payment${numAmount > 0 ? ` (${money(numAmount)})` : ''}`}
+            {saving ? 'Processing...' : `${waits ? 'Record as Pending' : 'Record Payment'}${numAmount > 0 ? ` (${money(numAmount)})` : ''}`}
           </button>
         </div>
       </form>

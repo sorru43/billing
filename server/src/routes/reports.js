@@ -22,6 +22,7 @@ export const REPORT_TYPES = {
   'low-stock': 'Low Stock Report',
   'out-of-stock': 'Out of Stock Report',
   'price-list': 'Price List',
+  cheques: 'Cheque Register',
 };
 
 const schema = z.object({
@@ -51,19 +52,24 @@ const r2 = (n) => Math.round(Number(n) * 100) / 100;
 async function salesRows(where, params, order) {
   const { rows } = await query(
     `SELECT csr.*, inv.id AS active_invoice_id, inv.price_level,
-            coalesce(rt.returned, 0) AS returned, coalesce(rt.credited, 0) AS credited, coalesce(rt.refunded, 0) AS refunded
+            coalesce(rt.returned, 0) AS returned, coalesce(rt.credited, 0) AS credited, coalesce(rt.refunded, 0) AS refunded,
+            coalesce(pp.pending, 0) AS pending
        FROM customer_sales_records csr
        LEFT JOIN invoices inv ON inv.id = csr.invoice_id OR (csr.invoice_id IS NULL AND inv.invoice_number = csr.invoice_number)
        LEFT JOIN (SELECT invoice_id, ${RETURN_SUMS} FROM returns WHERE invoice_id IS NOT NULL GROUP BY invoice_id) rt ON rt.invoice_id = csr.invoice_id
+       LEFT JOIN (${PENDING_BY_INVOICE}) pp ON pp.invoice_id = csr.invoice_id
        ${where}
       ORDER BY ${order}`,
     params,
   );
   return rows.map((r) => {
     const paid = Number(r.paid_amount || 0);
-    return { ...r, returned: r2(r.returned), money: r2(paid - Math.min(paid, Number(r.credited)) - Number(r.refunded)) };
+    return { ...r, returned: r2(r.returned), pending: r2(r.pending), money: r2(paid - Math.min(paid, Number(r.credited)) - Number(r.refunded)) };
   });
 }
+
+// Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
+const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
 async function build(b, sym) {
   const money = (n) => `${sym}${n2(n)}`;
@@ -82,6 +88,7 @@ async function build(b, sym) {
     const returned = rows.reduce((a, i) => a + i.returned, 0);
     const paid = rows.reduce((a, i) => a + i.money, 0);
     const owed = rows.reduce((a, i) => a + Math.max(0, Number(i.total) - Number(i.paid_amount || 0)), 0);
+    const pending = rows.reduce((a, i) => a + i.pending, 0);
     return {
       subtitle: `Sales ${b.from || 'any date'} → ${b.until || 'today'} (includes permanent sales records even if invoice was purged)`,
       summary: [
@@ -89,7 +96,8 @@ async function build(b, sym) {
         { label: 'Total Sale Value', value: money(revenue) },
         { label: 'Returns', value: money(returned) },
         { label: 'Net Sales', value: money(revenue - returned) },
-        { label: 'Total Paid', value: money(paid) },
+        { label: 'Collected (cleared)', value: money(paid) },
+        { label: 'Pending Clearance', value: money(pending) },
         { label: 'Total Unpaid', value: money(owed) },
       ],
       columns: [
@@ -126,40 +134,110 @@ async function build(b, sym) {
     if (b.until) { params.push(b.until); where += ` AND i.invoice_date <= $${params.length}`; }
     const { rows } = await query(
       `SELECT i.invoice_number, i.invoice_date, i.due_date, i.customer_name, i.total, coalesce(i.paid_amount, 0) AS paid,
+              coalesce(pp.pending, 0) AS pending,
               CASE WHEN i.due_date < CURRENT_DATE THEN CURRENT_DATE - i.due_date ELSE 0 END AS days_late
-         FROM invoices i ${where}
+         FROM invoices i LEFT JOIN (${PENDING_BY_INVOICE}) pp ON pp.invoice_id = i.id ${where}
         ORDER BY i.invoice_date, i.created_at`,
       params,
     );
+    // Money owed that is not an invoice (a bounced cheque whose invoice was archived, a bounce charge).
+    const aParams = [];
+    let aWhere = `WHERE a.status <> 'paid'`;
+    if (b.from) { aParams.push(b.from); aWhere += ` AND a.adjustment_date >= $${aParams.length}`; }
+    if (b.until) { aParams.push(b.until); aWhere += ` AND a.adjustment_date <= $${aParams.length}`; }
+    const adj = (await query(
+      `SELECT a.adjustment_number AS invoice_number, a.adjustment_date AS invoice_date, NULL::date AS due_date, c.name AS customer_name,
+              a.amount AS total, a.paid_amount AS paid, 0 AS pending, 0 AS days_late, a.reason, a.created_at
+         FROM customer_adjustments a JOIN customers c ON c.id = a.customer_id ${aWhere}`,
+      aParams,
+    )).rows;
+    const invoiceCount = rows.length;
+    if (adj.length) {
+      rows.push(...adj);
+      rows.sort((x, y) => String(x.invoice_date).localeCompare(String(y.invoice_date)) || (new Date(x.created_at || 0) - new Date(y.created_at || 0)));
+    }
     const total = rows.reduce((a, i) => a + Number(i.total), 0);
     const paid = rows.reduce((a, i) => a + Number(i.paid), 0);
+    const pending = rows.reduce((a, i) => a + Number(i.pending), 0);
     return {
-      subtitle: `Invoices still owed${b.from || b.until ? ` · invoice date ${b.from || 'any'} → ${b.until || 'today'}` : ' · all dates'}`,
+      subtitle: `Invoices still owed${adj.length ? ' (and other amounts owed: ADJ_ rows)' : ''}${b.from || b.until ? ` · invoice date ${b.from || 'any'} → ${b.until || 'today'}` : ' · all dates'} · owed counts cleared money only`,
       summary: [
-        { label: 'Unpaid Invoices', value: rows.length },
+        { label: 'Unpaid Invoices', value: invoiceCount },
+        ...(adj.length ? [{ label: 'Other Amounts Owed', value: adj.length }] : []),
         { label: 'Invoiced', value: money(total) },
-        { label: 'Paid So Far', value: money(paid) },
+        { label: 'Paid So Far (cleared)', value: money(paid) },
+        { label: 'Pending Clearance', value: money(pending) },
         { label: 'Still Owed', value: money(total - paid) },
       ],
       columns: [
-        { key: 'number', label: 'Invoice ID', width: 14 },
-        { key: 'date', label: 'Date', width: 11 },
-        { key: 'due', label: 'Due', width: 11 },
-        { key: 'customer', label: 'Customer', width: 24 },
-        { key: 'total', label: 'Total', width: 12, align: 'right' },
-        { key: 'paid', label: 'Paid', width: 12, align: 'right' },
-        { key: 'owed', label: 'Owed', width: 12, align: 'right' },
-        { key: 'late', label: 'Days Late', width: 9, align: 'right' },
+        { key: 'number', label: 'Invoice ID', width: 13 },
+        { key: 'date', label: 'Date', width: 10 },
+        { key: 'due', label: 'Due', width: 10 },
+        { key: 'customer', label: 'Customer', width: 21 },
+        { key: 'total', label: 'Total', width: 11, align: 'right' },
+        { key: 'paid', label: 'Paid', width: 11, align: 'right' },
+        { key: 'pending', label: 'Pending', width: 11, align: 'right' },
+        { key: 'owed', label: 'Owed', width: 11, align: 'right' },
+        { key: 'late', label: 'Days Late', width: 8, align: 'right' },
       ],
       rows: rows.map((i) => ({
         number: i.invoice_number,
         date: String(i.invoice_date).slice(0, 10),
         due: i.due_date ? String(i.due_date).slice(0, 10) : '-',
-        customer: i.customer_name,
+        customer: i.reason ? `${i.customer_name} · ${i.reason}` : i.customer_name,
         total: money(i.total),
         paid: money(i.paid),
+        pending: Number(i.pending) > 0 ? money(i.pending) : '',
         owed: money(Number(i.total) - Number(i.paid)),
         late: i.days_late > 0 ? i.days_late : '',
+      })),
+    };
+  }
+
+  // Cheque register: every cheque received (by payment date) with its clearance status.
+  if (b.type === 'cheques') {
+    const params = [];
+    let where = `WHERE p.payment_method IN ('check', 'cheque') AND p.amount > 0`;
+    if (b.from) { params.push(b.from); where += ` AND p.payment_date >= $${params.length}`; }
+    if (b.until) { params.push(b.until); where += ` AND p.payment_date <= $${params.length}`; }
+    const { rows } = await query(
+      `SELECT p.*, i.invoice_number FROM customer_payments p LEFT JOIN invoices i ON i.id = p.invoice_id ${where}
+        ORDER BY p.payment_date DESC, p.created_at DESC`,
+      params,
+    );
+    const sum = (s) => rows.filter((x) => x.status === s).reduce((a, x) => a + Number(x.amount), 0);
+    const count = (s) => rows.filter((x) => x.status === s).length;
+    return {
+      subtitle: `Cheques received${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      summary: [
+        { label: 'Cheques', value: rows.length },
+        { label: `Pending (${count('pending')})`, value: money(sum('pending')) },
+        { label: `Cleared (${count('cleared')})`, value: money(sum('cleared')) },
+        { label: `Bounced (${count('bounced')})`, value: money(sum('bounced')) },
+        { label: `Cancelled (${count('cancelled')})`, value: money(sum('cancelled')) },
+      ],
+      columns: [
+        { key: 'number', label: 'Payment', width: 11 },
+        { key: 'date', label: 'Received', width: 10 },
+        { key: 'customer', label: 'Customer', width: 18 },
+        { key: 'cheque', label: 'Cheque #', width: 10 },
+        { key: 'bank', label: 'Bank', width: 11 },
+        { key: 'chequeDate', label: 'Cheque Date', width: 10 },
+        { key: 'invoice', label: 'Invoice', width: 11 },
+        { key: 'amount', label: 'Amount', width: 10, align: 'right' },
+        { key: 'status', label: 'Status', width: 9 },
+      ],
+      rows: rows.map((p) => ({
+        number: p.payment_number,
+        date: String(p.payment_date).slice(0, 10),
+        customer: p.customer_name,
+        cheque: p.reference || '',
+        bank: p.bank_name || '',
+        chequeDate: p.cheque_date ? String(p.cheque_date).slice(0, 10) : '',
+        invoice: p.invoice_number || '',
+        amount: money(p.amount),
+        status: p.status === 'cleared' && p.cleared_at ? `cleared ${String(p.cleared_at).slice(0, 10)}`
+          : p.status === 'bounced' || p.status === 'cancelled' ? `${p.status}${p.bounced_at ? ` ${String(p.bounced_at).slice(0, 10)}` : ''}` : p.status,
       })),
     };
   }
@@ -328,6 +406,8 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
   const totalReturned = r2(rows.reduce((acc, r) => acc + r.returned, 0));
   const totalPaid = rows.reduce((acc, r) => acc + r.money, 0);
   const totalOwed = r2(rows.reduce((acc, r) => acc + Math.max(0, Number(r.total) - Number(r.paid_amount || 0)), 0));
+  // Cheques / wires received on these invoices but not cleared yet (not in totalPaid).
+  const totalPending = r2(rows.reduce((acc, r) => acc + r.pending, 0));
   const salesCount = rows.length;
   const paidCount = rows.filter((r) => r.status === 'paid').length;
   const partialCount = rows.filter((r) => r.status === 'partial').length;
@@ -347,6 +427,7 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
     total: Number(r.total),
     returned: r.returned,
     paidAmount: r.money,
+    pending: r.pending,
     balance: Math.max(0, Math.round((Number(r.total) - Number(r.paid_amount || 0)) * 100) / 100),
     status: r.status,
     invoiceDeleted: Boolean(r.invoice_deleted || !r.active_invoice_id),
@@ -361,18 +442,19 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
   for (const s of sales) {
     let c = byCustomer.get(s.customerKey);
     if (!c) {
-      c = { key: s.customerKey, customerId: s.customerId, customerName: s.customerName, invoiceCount: 0, total: 0, returned: 0, paid: 0, owed: 0, lastDate: s.invoiceDate };
+      c = { key: s.customerKey, customerId: s.customerId, customerName: s.customerName, invoiceCount: 0, total: 0, returned: 0, paid: 0, pending: 0, owed: 0, lastDate: s.invoiceDate };
       byCustomer.set(s.customerKey, c);
     }
     c.invoiceCount += 1;
     c.total += s.total;
     c.returned += s.returned;
     c.paid += s.paidAmount;
+    c.pending += s.pending;
     c.owed += s.balance;
     if (s.invoiceDate > c.lastDate) c.lastDate = s.invoiceDate;
   }
   const customers = [...byCustomer.values()]
-    .map((c) => ({ ...c, total: r2(c.total), returned: r2(c.returned), paid: r2(c.paid), owed: r2(c.owed) }))
+    .map((c) => ({ ...c, total: r2(c.total), returned: r2(c.returned), paid: r2(c.paid), pending: r2(c.pending), owed: r2(c.owed) }))
     .sort((a, b) => b.total - a.total || a.customerName.localeCompare(b.customerName));
 
   ok(res, {
@@ -383,6 +465,7 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
       totalReturned,
       netSales: r2(totalSales - totalReturned),
       totalPaid: Math.round(totalPaid * 100) / 100,
+      totalPending,
       totalOwed,
       salesCount,
       paidCount,

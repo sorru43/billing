@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { payVendor, useVendorCredit } from '../balance.js';
+import { payVendor, useVendorCredit, localDay } from '../balance.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -163,7 +163,7 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (status === 'unpaid') {
     // "This was not paid after all": what was counted as paid is owed again, and the payment is
     // reversed in the vendor's payment history (it used to stay there as if paid).
-    const when = isIsoDate(req.body?.paymentDate) ? req.body.paymentDate : new Date().toISOString().slice(0, 10);
+    const when = isIsoDate(req.body?.paymentDate) ? req.body.paymentDate : localDay();
     const result = await tx(async (client) => {
       const rcv = (await client.query(`SELECT * FROM receivings WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
       if (!rcv) return { status: 404, message: 'Receiving not found' };
@@ -193,10 +193,11 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   const requested = req.body?.amount != null ? round2(Number(req.body.amount)) : due;
   if (!(requested > 0)) return fail(res, 422, due > 0 ? 'Enter a payment amount greater than 0' : 'This receiving is already paid');
   const method = String(req.body?.paymentMethod || 'cash').slice(0, 30);
+  if (method === 'bank_account') return fail(res, 422, 'Choose the bank account type: Check, Zelle, Wire or ACH');
   const ref = String(req.body?.reference || '').trim().slice(0, 200);
   const note = String(req.body?.notes || '').trim().slice(0, 2000);
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
-  const pDate = req.body?.paymentDate || new Date().toISOString().slice(0, 10);
+  const pDate = req.body?.paymentDate || localDay();
   const memo = note ? `Receiving ${rcv.receiving_number} - ${note}` : `Receiving ${rcv.receiving_number}`;
 
   if (rcv.vendor_id) {

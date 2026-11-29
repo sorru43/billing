@@ -1,0 +1,14 @@
+{
+  "name": "billing-tests",
+  "private": true,
+  "type": "module",
+  "description": "API tests (node:test against a throwaway Postgres database) and headless browser UI tests (playwright-core with the installed Chrome).",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"api/**/*.test.js\"",
+    "test:api": "node --test --test-concurrency=1 \"api/**/*.test.js\"",
+    "test:ui": "node --test --test-concurrency=1 \"ui/**/*.test.js\""
+  },
+  "devDependencies": {
+    "playwright-core": "^1.56.0"
+  }
+}

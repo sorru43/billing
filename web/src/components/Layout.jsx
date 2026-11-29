@@ -35,7 +35,17 @@ const MENU = [
     createKey: 'nav.new_invoice',
     createTitle: 'New Invoice',
   },
-  { type: 'link', to: '/admin/payments', icon: <Wallet size={16} />, key: 'nav.payment_history', title: 'Payment History', slug: 'payment_history' },
+  {
+    type: 'collapsible',
+    id: 'payments',
+    key: 'nav.payments',
+    icon: <Wallet size={16} />,
+    title: 'Payments',
+    children: [
+      { to: '/admin/payments', end: true, key: 'nav.payment_history', title: 'Payment History', slug: 'payment_history' },
+      { to: '/admin/payments/pending', key: 'nav.pending_payments', title: 'Pending Payments', slug: 'payment_clearance' },
+    ],
+  },
   { type: 'link', to: '/admin/returns', icon: <Undo2 size={16} />, key: 'nav.returns', title: 'Returns', slug: 'returns', addPath: '/admin/returns/new' },
   {
     type: 'collapsible',
@@ -201,7 +211,7 @@ function Sidebar({ isOpen }) {
                 <div className="space-y-1" style={{ paddingLeft: '1.5rem' }}>
                   {item.children.map((c) => (
                     <div key={c.to} className="relative group/subitem">
-                      <NavLink to={c.to} className={subLinkCls}>
+                      <NavLink to={c.to} end={c.end} className={subLinkCls}>
                         <span>{t(c.key, c.title)}</span>
                       </NavLink>
                       {c.addPath && can(c.slug, 'create') && (

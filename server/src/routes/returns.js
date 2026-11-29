@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
-import { useCustomerCredit } from '../balance.js';
+import { useCustomerCredit, lockInvoice, pendingOnInvoice } from '../balance.js';
 import { startRetentionWindow } from '../archive.js';
 import { returnMoney, moneyPaid } from '../returnMoney.js';
 
@@ -109,10 +109,10 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   const result = await tx(async (client) => {
-    // Lock the invoice so two returns cannot both take the last returnable unit.
-    const { rows } = await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [b.invoiceId]);
-    if (!rows.length) return { notFound: true };
-    const inv = rows[0];
+    // Lock the invoice (its customer first, as clearing a cheque does) so two returns cannot both take the
+    // last returnable unit.
+    const inv = await lockInvoice(client, b.invoiceId);
+    if (!inv) return { notFound: true };
     const lines = new Map(invoiceLines(inv).map((l) => [l.productId, l]));
     const done = await returnedSoFar(client, inv);
     const errors = {};
@@ -137,6 +137,15 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
     // cash: handed back now. offBill: comes off what is owed (this invoice first).
     let cash = credit ? 0 : Math.min(total, moneyPaid(invPaid, await returnMoney(client, inv.id)));
     let offBill = round2(total - cash);
+    // A walk-in's cheque / wire still pending clearing will pay the rest of the bill: what is left for a
+    // return to take off is the bill less that. Handing back cash for an uncleared cheque is not allowed.
+    const pending = inv.customer_id ? 0 : await pendingOnInvoice(client, inv.id);
+    if (pending > 0 && offBill > Math.max(0, round2(due - pending))) {
+      return {
+        message: `${pending.toFixed(2)} is still pending clearance on this walk-in invoice. Mark the payment cleared (or bounced) first, then make the return.`,
+        errors: { settlement: 'A payment on this invoice is still pending clearance' },
+      };
+    }
     if (!inv.customer_id && offBill > due) {
       if (credit) {
         return {

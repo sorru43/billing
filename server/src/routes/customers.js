@@ -4,8 +4,9 @@ import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate } from '../http.js';
 import { toCsv } from '../pdf.js';
-import { receiveCustomerPayment } from '../balance.js';
+import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
+import { visibleStatuses } from '../invoiceAccess.js';
 
 const r = Router();
 
@@ -38,28 +39,37 @@ const TOTALS_SQL = `
   (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN 0 ELSE (i.total - coalesce(i.paid_amount, 0)) END), 0) FROM invoices i WHERE i.customer_id = c.id) AS inv_unpaid,
   -- Only older credit returns: newer ones are already applied to invoices / credit_balance.
   (SELECT coalesce(sum(total), 0) FROM returns rt WHERE rt.customer_id = c.id AND rt.settlement = 'credit' AND NOT rt.applied) AS credits,
+  -- Owed outside invoices (a bounced cheque whose invoice was archived, bounce charges).
+  (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj_owed,
+  -- Cheques / wires received but not cleared: shown, never taken off the balance.
+  (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending,
   c.credit_balance AS credit_balance`;
 const round2 = (n) => Math.round(n * 100) / 100;
 const totalsOut = (c) => {
   const unpaid = round2(Number(c.inv_unpaid) || 0);
   const credits = round2(Number(c.credits) || 0);
   const creditBalance = round2(Number(c.credit_balance) || 0);
+  const adjustments = round2(Number(c.adj_owed) || 0);
   return {
     invoiceCount: c.inv_count,
     total: round2(Number(c.inv_total) || 0),
     paid: round2(Number(c.inv_paid) || 0),
     unpaid,
     credits,
+    adjustments,
+    pending: round2(Number(c.pending) || 0),
     creditBalance, // money paid in advance, used up by the next invoice
-    balance: Math.max(0, round2(unpaid - credits - creditBalance)),
+    balance: Math.max(0, round2(unpaid + adjustments - credits - creditBalance)),
   };
 };
 
 const paymentSchema = z.object({
   amount: z.coerce.number().positive('Amount must be greater than 0').max(1e11),
-  paymentDate: isoDate.default(() => new Date().toISOString().slice(0, 10)),
-  paymentMethod: z.enum(['cash', 'check', 'zelle', 'bank_transfer', 'card', 'other', 'cheque', 'bank']).default('cash'),
+  paymentDate: isoDate.default(() => localDay()),
+  paymentMethod: z.enum(['cash', 'check', 'zelle', 'bank_transfer', 'ach', 'card', 'other', 'cheque', 'bank', 'wire']).default('cash'),
   reference: z.string().trim().max(200).default(''),
+  bankName: z.string().trim().max(100).default(''),
+  chequeDate: isoDate.optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   notes: z.string().max(2000).default(''),
   invoiceId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
 });
@@ -208,14 +218,21 @@ r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), h(async (req,
 }));
 
 // Customer statement: combined totals plus their unpaid and paid invoices and returns.
+// The invoice lists follow the role's Unpaid / Paid invoices rights and the payments follow Payment
+// History (modules.js), like everywhere else; the totals stay, since taking a payment needs the balance.
 r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Customer not found');
+  const show = {
+    unpaid: can(req, 'invoices_unpaid', 'view'),
+    paid: can(req, 'invoices_paid', 'view'),
+    payments: can(req, 'payment_history', 'view'),
+  };
   const inv = (await query(
     `SELECT id, invoice_number, invoice_date, due_date, total, coalesce(paid_amount, 0) AS paid_amount, status, created_at FROM invoices
-      WHERE customer_id=$1 ORDER BY invoice_date DESC, created_at DESC LIMIT 1000`,
-    [req.params.id],
+      WHERE customer_id=$1 AND status = ANY($2::text[]) ORDER BY invoice_date DESC, created_at DESC LIMIT 1000`,
+    [req.params.id, visibleStatuses(req)],
   )).rows.map((i) => ({
     id: i.id, invoiceNumber: i.invoice_number, invoiceDate: i.invoice_date, dueDate: i.due_date,
     total: i.total, paidAmount: i.paid_amount, status: i.status, createdAt: i.created_at,
@@ -224,13 +241,24 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
     `SELECT id, return_number, invoice_number, settlement, total, created_at FROM returns WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 500`,
     [req.params.id],
   )).rows.map((x) => ({ id: x.id, returnNumber: x.return_number, invoiceNumber: x.invoice_number, settlement: x.settlement, total: x.total, createdAt: x.created_at }));
-  const payments = (await query(
-    `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at FROM customer_payments
+  const payments = (show.payments ? (await query(
+    `SELECT id, payment_number, amount, payment_date, payment_method, reference, bank_name, notes, status, cleared_at, bounced_at, bounce_reason, created_at
+       FROM customer_payments
       WHERE customer_id=$1 ORDER BY payment_date DESC, created_at DESC LIMIT 500`,
     [req.params.id],
-  )).rows.map((p) => ({
+  )).rows : []).map((p) => ({
     id: p.id, paymentNumber: p.payment_number, amount: p.amount, paymentDate: p.payment_date,
-    paymentMethod: p.payment_method, reference: p.reference, notes: p.notes, createdAt: p.created_at,
+    paymentMethod: p.payment_method, reference: p.reference, bankName: p.bank_name, notes: p.notes, createdAt: p.created_at,
+    status: p.status, clearedAt: p.cleared_at, bouncedAt: p.bounced_at, bounceReason: p.bounce_reason,
+  }));
+  // Money owed outside invoices (bounced cheques after their invoice was archived, bounce charges).
+  const adjustments = (await query(
+    `SELECT id, adjustment_number, amount, paid_amount, status, reason, adjustment_date FROM customer_adjustments
+      WHERE customer_id=$1 ORDER BY adjustment_date DESC, created_at DESC LIMIT 500`,
+    [req.params.id],
+  )).rows.map((a) => ({
+    id: a.id, number: a.adjustment_number, amount: Number(a.amount), paidAmount: Number(a.paid_amount), status: a.status,
+    reason: a.reason, date: a.adjustment_date,
   }));
   ok(res, {
     customer: out(rows[0]),
@@ -239,6 +267,8 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
     paid: inv.filter((i) => i.status === 'paid'),
     returns: rets,
     payments,
+    adjustments,
+    show, // which lists the screen may show (the arrays are empty for the others)
   });
 }));
 
@@ -258,17 +288,19 @@ r.post('/:id/payments', h(async (req, res) => {
   if (!canUpdateBalance(req)) return fail(res, 403, 'You do not have permission to update customer balance');
   const b = validate(paymentSchema, req.body, res);
   if (!b) return;
+  // A cheque / wire is saved as pending and settles nothing until it is marked cleared.
   const result = await tx((client) => receiveCustomerPayment(client, {
-    customerId: req.params.id, amount: b.amount, method: b.paymentMethod, date: b.paymentDate,
-    reference: b.reference, notes: b.notes, userId: req.user?.id, invoiceId: b.invoiceId,
+    customerId: req.params.id, amount: b.amount, method: normalizeMethod(b.paymentMethod), date: b.paymentDate,
+    reference: b.reference, notes: b.notes, userId: req.user?.id, invoiceId: b.invoiceId, bankName: b.bankName, chequeDate: b.chequeDate,
   }));
   if (result.error) return fail(res, result.status || 400, result.error);
   ok(res, {
     payment: result.payment,
+    pending: result.pending,
     clearedInvoices: result.applied.map((a) => ({ invoiceNumber: a.number, applied: a.applied, status: a.status })),
     creditAdded: result.creditAdded,
     creditBalance: result.creditBalance,
-  }, 'Payment recorded');
+  }, result.pending ? `Payment ${result.payment.payment_number} recorded as pending: it counts once it clears` : 'Payment recorded');
 }));
 
 r.post('/', requirePerm('customers', 'create'), h(async (req, res) => {
@@ -320,13 +352,17 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
   const open = (await query(
     `SELECT c.credit_balance,
             (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid') AS n,
-            (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid') AS owed
+            (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid') AS owed,
+            (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj,
+            (SELECT count(*)::int FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending
        FROM customers c WHERE c.id = $1`,
     [req.params.id],
   )).rows[0];
-  if (open && (open.n > 0 || Number(open.credit_balance) > 0)) {
+  if (open && (open.n > 0 || Number(open.credit_balance) > 0 || Number(open.adj) > 0 || open.pending > 0)) {
     const parts = [];
     if (open.n > 0) parts.push(`still owes ${Number(open.owed).toFixed(2)} on ${open.n} invoice${open.n === 1 ? '' : 's'}`);
+    if (Number(open.adj) > 0) parts.push(`owes ${Number(open.adj).toFixed(2)} in balance adjustments`);
+    if (open.pending > 0) parts.push(`has ${open.pending} payment${open.pending === 1 ? '' : 's'} pending clearance`);
     if (Number(open.credit_balance) > 0) parts.push(`has ${Number(open.credit_balance).toFixed(2)} credit on account`);
     return fail(res, 409, `This customer ${parts.join(' and ')}. Settle that first, or turn the customer off instead of deleting.`);
   }

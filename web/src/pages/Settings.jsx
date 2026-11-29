@@ -4,6 +4,8 @@ import { api } from '../api.js';
 import { Link, useLocation } from 'react-router';
 import { useAuth, logoUrl } from '../auth.jsx';
 import { Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
+import { Landmark } from 'lucide-react';
+import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMethods.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -88,6 +90,7 @@ export function CompanySettings() {
         />
       </div>
       <InventorySettings editable={editable} />
+      <PaymentSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
     </div>
   );
@@ -127,6 +130,72 @@ function InventorySettings({ editable }) {
             </p>
           </div>
           <Toggle name="allow-oversell" checked={allow} disabled={!editable || saving} onChange={change} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Payment clearance: which methods are saved as "pending" until someone marks them cleared.
+function PaymentSettings({ editable }) {
+  const [methods, setMethods] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.get('/settings/payments').then((r) => setMethods(r.data.clearanceMethods)).catch((e) => toast.error(e.message));
+  }, []);
+  const toggle = async (id) => {
+    const before = methods;
+    const next = methods.includes(id) ? methods.filter((m) => m !== id) : [...methods, id];
+    setMethods(next); // show the change at once; put it back if saving fails
+    setSaving(true);
+    try {
+      const r = await api.put('/settings/payments', { clearanceMethods: next });
+      setMethods(r.data.clearanceMethods);
+      resetPaymentSettings(r.data);
+      toast.success(r.message);
+    } catch (e) {
+      setMethods(before);
+      toast.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const methodBox = (m) => (
+    <label key={m.id} className={`flex items-center gap-2 p-2 rounded-md border text-sm ${methods.includes(m.id) ? 'border-amber-300 bg-amber-50' : 'border-gray-200'}`}>
+      <input
+        type="checkbox"
+        checked={methods.includes(m.id)}
+        disabled={!editable || saving}
+        onChange={() => toggle(m.id)}
+        className="h-4 w-4 accent-purple-600"
+        aria-label={`${m.label} waits for clearing`}
+      />
+      {m.icon} {m.label}
+      {methods.includes(m.id) && <span className="ml-auto text-[11px] font-semibold text-amber-800">pending until cleared</span>}
+    </label>
+  );
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="payment-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-1">Payments</h3>
+      <p className="text-sm text-gray-500 mb-4">
+        Ticked methods are saved as <b>pending</b>: the invoice stays unpaid and the customer's balance unchanged until someone marks the
+        payment cleared on the Pending Payments page (or bounced, if the bank returns it). Untick a method to count it as paid at once.
+      </p>
+      {methods === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {CUSTOMER_METHODS.filter((m) => !m.group).map(methodBox)}
+          </div>
+          <div className="rounded-md border border-gray-200 p-2" role="group" aria-label="Bank Account">
+            <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2 flex items-center gap-1.5">
+              <Landmark size={14} /> Bank Account
+            </p>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {CUSTOMER_METHODS.filter((m) => m.group === 'bank').map(methodBox)}
+            </div>
+          </div>
         </div>
       )}
     </div>

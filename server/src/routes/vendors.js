@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { payVendor } from '../balance.js';
+import { payVendor, localDay } from '../balance.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isIsoDate, BAD_DATE } from '../http.js';
 
@@ -109,12 +109,14 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
 
 // Pay a vendor: applied to the chosen receiving first (if any), then the oldest open
 // receivings; anything left over is kept as credit for the next receiving.
-const payDate = (v) => v || new Date().toISOString().slice(0, 10);
+const payDate = (v) => v || localDay();
 r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
   const amount = Math.round(Number(req.body?.amount) * 100) / 100;
   if (!(amount > 0) || amount > 1e11) return fail(res, 422, 'Enter a valid payment amount greater than 0');
+  // 'bank_account' is the Bank Account button before Check / Zelle / Wire / ACH is picked: not a method
+  if (req.body?.paymentMethod === 'bank_account') return fail(res, 422, 'Choose the bank account type: Check, Zelle, Wire or ACH');
   const result = await tx((client) => payVendor(client, {
     vendorId: req.params.id, amount,
     method: String(req.body?.paymentMethod || 'cash').slice(0, 30),

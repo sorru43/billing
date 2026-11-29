@@ -1,11 +1,12 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowLeft, ArrowRight, Banknote, Building2, CheckSquare, CirclePlus, CreditCard, FileCheck, Grid3x3, HelpCircle, Maximize2, Minimize2, Printer, Send, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare, CirclePlus, Clock, CreditCard, FileCheck, Landmark, Grid3x3, HelpCircle, Maximize2, Minimize2, Printer, Send, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, Logo } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
-import { CancelButton, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
+import { CancelButton, DateInput, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
+import { needsClearing, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
 import { ChromeContext } from '../components/Layout.jsx';
@@ -199,45 +200,87 @@ function CustomerPicker({ onPick }) {
 
 // customerId: the saved customer picked for this invoice, if any. Money above the total is then kept
 // on their account (older bills, then credit) instead of being change, and the footer says so.
+// Cheques and bank wires (Settings → Payments) are saved as pending: the invoice counts them as paid
+// only once someone marks them cleared, so the footer shows them apart from the money received now.
 export function InvoicePaymentSection({ total, payment, setPayment, money, customerId }) {
   const { t } = useI18n();
+  const settings = usePaymentSettings();
   const cashVal = Number(payment.cash) || 0;
   const checkVal = Number(payment.check) || Number(payment.cheque) || 0;
-  const zelleVal = Number(payment.zelle) || Number(payment.bank) || 0;
+  const zelleVal = Number(payment.zelle) || 0;
+  const wireVal = Number(payment.wire) || 0;
+  const achVal = Number(payment.ach) || 0;
   const cardVal = Number(payment.card) || 0;
   const otherVal = Number(payment.other) || 0;
-  const totalPaid = payment.isNotPaid ? 0 : round2(cashVal + checkVal + zelleVal + cardVal + otherVal);
-  const remaining = Math.max(0, round2(total - totalPaid));
+  const byMethod = { cash: cashVal, check: checkVal, zelle: zelleVal, bank_transfer: wireVal, ach: achVal, card: cardVal, other: otherVal };
+  const totalPaid = payment.isNotPaid ? 0 : round2(cashVal + checkVal + zelleVal + wireVal + achVal + cardVal + otherVal);
+  const pendingVal = payment.isNotPaid
+    ? 0
+    : round2(Object.entries(byMethod).filter(([m]) => needsClearing(m, settings)).reduce((a, [, v]) => a + v, 0));
+  const clearedNow = round2(totalPaid - pendingVal);
+  const remaining = Math.max(0, round2(total - totalPaid)); // not entered yet
+  const dueAfter = Math.max(0, round2(total - clearedNow)); // what the invoice owes once saved
 
   const handleFull = (method) => {
-    const currentMethodVal = Number(payment[method]) || 0;
-    const amountToPut = remaining > 0 ? round2(currentMethodVal + remaining) : total;
+    const currentMethodVal = method === 'check' ? checkVal : Number(payment[method]) || 0;
+    const amountToPut = String(remaining > 0 ? round2(currentMethodVal + remaining) : total);
+    // The Check box keeps "check" and the older "cheque" key equal (the server reads either).
     setPayment((p) => ({
       ...p,
       isNotPaid: false,
-      [method]: String(amountToPut),
+      [method]: amountToPut,
+      ...(method === 'check' ? { cheque: amountToPut } : {}),
     }));
   };
 
   const handleNotPaid = () => {
-    setPayment({
-      isNotPaid: true,
-      cash: '',
-      cheque: '',
-      chequeNumber: '',
-      check: '',
-      checkNumber: '',
-      bank: '',
-      bankReference: '',
-      zelle: '',
-      card: '',
-      cardReference: '',
-      other: '',
-      otherNote: '',
-    });
+    setPayment({ ...EMPTY_PAYMENT, isNotPaid: true });
   };
 
-  const isUnpaid = payment.isNotPaid || (totalPaid === 0 && !cashVal && !checkVal && !zelleVal && !cardVal && !otherVal);
+  const isUnpaid = payment.isNotPaid || totalPaid === 0;
+  const fullBtn = (method) => (
+    <button
+      type="button"
+      onClick={() => handleFull(method)}
+      className="text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2 py-0.5 rounded cursor-pointer transition-colors"
+    >
+      {t('inv.full', 'Full')} ({money(remaining > 0 ? remaining : total)})
+    </button>
+  );
+  const pendingTag = (method) =>
+    needsClearing(method, settings) && (
+      <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+        <Clock size={10} /> {t('pay.pending_until_cleared', 'pending until cleared')}
+      </span>
+    );
+  const amountInput = (value, onChange, label) => (
+    <div className="relative">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-sm">$</span>
+      <input
+        type="number"
+        step="0.01"
+        min="0"
+        placeholder="0.00"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full pl-7 pr-3 py-1.5 bg-white border border-gray-300 rounded-md text-sm font-bold text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
+      />
+    </div>
+  );
+  const textInput = (value, onChange, placeholder, label = placeholder) => (
+    <input
+      type="text"
+      maxLength={100}
+      placeholder={placeholder}
+      aria-label={label}
+      value={value || ''}
+      onChange={(e) => onChange(e.target.value)}
+      className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
+    />
+  );
+  const set = (fields) => setPayment((p) => ({ ...p, isNotPaid: false, ...fields }));
+  const box = (on, tone) => `p-2.5 rounded-lg border transition-all ${on ? `${tone} ring-1` : 'bg-gray-50/70 border-gray-200'}`;
 
   return (
     <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs space-y-3">
@@ -245,7 +288,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
       <div className="flex items-center justify-between pb-2 border-b border-gray-100">
         <div>
           <span className="text-base font-bold text-gray-900">{t('inv.payment', 'Payment')}</span>
-          <span className="text-xs text-gray-500 ml-2 hidden sm:inline">(Select method & amount)</span>
+          <span className="text-xs text-gray-500 ml-2 hidden sm:inline">{t('inv.select_method_amount', '(Select method & amount)')}</span>
         </div>
         <button
           type="button"
@@ -263,137 +306,119 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
 
       <div className="space-y-2">
         {/* Cash */}
-        <div className={`p-2.5 rounded-lg border transition-all ${cashVal > 0 ? 'bg-emerald-50/50 border-emerald-300 ring-1 ring-emerald-300' : 'bg-gray-50/70 border-gray-200'}`}>
+        <div className={box(cashVal > 0, 'bg-emerald-50/50 border-emerald-300 ring-emerald-300')}>
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-              <Banknote size={15} className="text-emerald-600" /> {t('inv.cash', 'Cash')}
+              <Banknote size={15} className="text-emerald-600" /> {t('inv.cash', 'Cash')} {pendingTag('cash')}
             </span>
-            <button
-              type="button"
-              onClick={() => handleFull('cash')}
-              className="text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2 py-0.5 rounded cursor-pointer transition-colors"
-            >
-              {t('inv.full', 'Full')} ({money(remaining > 0 ? remaining : total)})
-            </button>
+            {fullBtn('cash')}
           </div>
-          <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-sm">$</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="0.00"
-              value={payment.cash}
-              onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, cash: e.target.value }))}
-              className="w-full pl-7 pr-3 py-1.5 bg-white border border-gray-300 rounded-md text-sm font-bold text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
-            />
-          </div>
+          {amountInput(payment.cash, (v) => set({ cash: v }), 'Cash amount')}
         </div>
 
-        {/* Check */}
-        <div className={`p-2.5 rounded-lg border transition-all ${checkVal > 0 ? 'bg-blue-50/50 border-blue-300 ring-1 ring-blue-300' : 'bg-gray-50/70 border-gray-200'}`}>
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-              <FileCheck size={15} className="text-blue-600" /> {t('inv.check', 'Check')}
-            </span>
-            <button
-              type="button"
-              onClick={() => handleFull('check')}
-              className="text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2 py-0.5 rounded cursor-pointer transition-colors"
-            >
-              {t('inv.full', 'Full')} ({money(remaining > 0 ? remaining : total)})
-            </button>
+        {/* Bank Account (client's payment types): Check, Zelle, Wire, ACH */}
+        <div className="rounded-lg border border-gray-200 p-2 space-y-2" role="group" aria-label="Bank Account">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-gray-500 flex items-center gap-1.5 px-0.5">
+            <Landmark size={13} className="text-sky-700" /> {t('pay.bank_account', 'Bank Account')}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              type="text"
-              placeholder={t('inv.check_num', 'Check # (optional)')}
-              value={payment.checkNumber || payment.chequeNumber || ''}
-              onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, checkNumber: e.target.value, chequeNumber: e.target.value }))}
-              className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
-            />
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-sm">$</span>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="0.00"
-                value={payment.check || payment.cheque || ''}
-                onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, check: e.target.value, cheque: e.target.value }))}
-                className="w-full pl-7 pr-3 py-1.5 bg-white border border-gray-300 rounded-md text-sm font-bold text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
-              />
+
+          {/* Check */}
+          <div className={box(checkVal > 0, 'bg-blue-50/50 border-blue-300 ring-blue-300')}>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <FileCheck size={15} className="text-blue-600" /> {t('inv.check', 'Check')} {pendingTag('check')}
+              </span>
+              {fullBtn('check')}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {textInput(payment.checkNumber || payment.chequeNumber, (v) => set({ checkNumber: v, chequeNumber: v }), t('inv.check_num', 'Check # (optional)'), 'Check number')}
+              {amountInput(payment.check || payment.cheque || '', (v) => set({ check: v, cheque: v }), 'Check amount')}
+              {checkVal > 0 && textInput(payment.checkBank, (v) => set({ checkBank: v }), t('pay.bank_name', 'Bank (optional)'), 'Check bank')}
+              {checkVal > 0 && (
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-500">
+                  <span className="whitespace-nowrap">{t('pay.cheque_date_short', 'Cheque Date')}</span>
+                  <DateInput
+                    value={payment.checkDate}
+                    onChange={(v) => set({ checkDate: v })}
+                    aria-label="Date on cheque"
+                    title={t('pay.cheque_date', 'Date on cheque (optional)')}
+                    className="w-full min-w-0 px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs text-gray-900 font-normal focus:outline-none focus:ring-1 focus:ring-purple-600"
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Zelle: instant */}
+          <div className={box(zelleVal > 0, 'bg-indigo-50/50 border-indigo-300 ring-indigo-300')}>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <Smartphone size={15} className="text-indigo-600" /> {t('inv.zelle_only', 'Zelle')} {pendingTag('zelle')}
+              </span>
+              {fullBtn('zelle')}
+            </div>
+            {amountInput(payment.zelle || '', (v) => set({ zelle: v, bank: '' }), 'Zelle amount')}
+          </div>
+
+          {/* Bank / wire: waits for clearing like a cheque */}
+          <div className={box(wireVal > 0, 'bg-sky-50/50 border-sky-300 ring-sky-300')}>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <Send size={15} className="text-sky-600" /> {t('pay.wire', 'Wire')} {pendingTag('bank_transfer')}
+              </span>
+              {fullBtn('wire')}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {textInput(payment.wireReference, (v) => set({ wireReference: v }), t('pay.wire_ref', 'Wire reference (optional)'), 'Wire reference')}
+              {amountInput(payment.wire || '', (v) => set({ wire: v }), 'Wire amount')}
+            </div>
+          </div>
+
+          {/* ACH: waits for clearing by default, like a cheque */}
+          <div className={box(achVal > 0, 'bg-teal-50/50 border-teal-300 ring-teal-300')}>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <ArrowRightLeft size={15} className="text-teal-600" /> {t('pay.ach', 'ACH')} {pendingTag('ach')}
+              </span>
+              {fullBtn('ach')}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {textInput(payment.achReference, (v) => set({ achReference: v }), t('pay.ach_ref', 'ACH reference (optional)'), 'ACH reference')}
+              {amountInput(payment.ach || '', (v) => set({ ach: v }), 'ACH amount')}
             </div>
           </div>
         </div>
 
-        {/* Zelle */}
-        <div className={`p-2.5 rounded-lg border transition-all ${zelleVal > 0 ? 'bg-indigo-50/50 border-indigo-300 ring-1 ring-indigo-300' : 'bg-gray-50/70 border-gray-200'}`}>
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-              <Smartphone size={15} className="text-indigo-600" /> {t('inv.zelle', 'Zelle')}
-            </span>
-            <button
-              type="button"
-              onClick={() => handleFull('zelle')}
-              className="text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2 py-0.5 rounded cursor-pointer transition-colors"
-            >
-              {t('inv.full', 'Full')} ({money(remaining > 0 ? remaining : total)})
-            </button>
-          </div>
-          <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-sm">$</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="0.00"
-              value={payment.zelle || payment.bank || ''}
-              onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, zelle: e.target.value, bank: e.target.value }))}
-              className="w-full pl-7 pr-3 py-1.5 bg-white border border-gray-300 rounded-md text-sm font-bold text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
-            />
-          </div>
-        </div>
-
         {/* Card */}
-        <div className={`p-2.5 rounded-lg border transition-all ${cardVal > 0 ? 'bg-violet-50/50 border-violet-300 ring-1 ring-violet-300' : 'bg-gray-50/70 border-gray-200'}`}>
+        <div className={box(cardVal > 0, 'bg-violet-50/50 border-violet-300 ring-violet-300')}>
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-              <CreditCard size={15} className="text-violet-600" /> {t('inv.card', 'Card')}
+              <CreditCard size={15} className="text-violet-600" /> {t('inv.card', 'Card')} {pendingTag('card')}
             </span>
-            <button
-              type="button"
-              onClick={() => handleFull('card')}
-              className="text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2 py-0.5 rounded cursor-pointer transition-colors"
-            >
-              {t('inv.full', 'Full')} ({money(remaining > 0 ? remaining : total)})
-            </button>
+            {fullBtn('card')}
           </div>
-          <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-sm">$</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="0.00"
-              value={payment.card}
-              onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, card: e.target.value }))}
-              className="w-full pl-7 pr-3 py-1.5 bg-white border border-gray-300 rounded-md text-sm font-bold text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-600"
-            />
-          </div>
+          {amountInput(payment.card, (v) => set({ card: v }), 'Card amount')}
         </div>
       </div>
 
       {/* Live Calculation Footer */}
-      <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg space-y-1 text-xs">
+      <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg space-y-1 text-xs" data-testid="payment-footer">
         <div className="flex justify-between items-center">
           <span className="text-gray-600 font-medium">{t('inv.total_paid', 'Total Paid')}:</span>
           <span className="font-bold text-emerald-700 text-sm">{money(totalPaid)}</span>
         </div>
+        {pendingVal > 0 && (
+          <div className="flex justify-between items-center text-amber-800">
+            <span className="font-medium flex items-center gap-1">
+              <Clock size={12} /> {t('pay.pending_clearance', 'Pending clearance (not counted yet)')}:
+            </span>
+            <span className="font-bold text-sm">{money(pendingVal)}</span>
+          </div>
+        )}
         <div className="flex justify-between items-center">
           <span className="text-gray-600 font-medium">{t('inv.balance_due', 'Balance Due')}:</span>
-          <span className={`font-bold text-sm ${remaining > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-            {money(remaining)}
+          <span className={`font-bold text-sm ${dueAfter > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+            {money(dueAfter)}
           </span>
         </div>
         {totalPaid > total && (
@@ -412,11 +437,19 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
           <span className={`font-bold text-xs px-2 py-0.5 rounded-full ${
             isUnpaid
               ? 'bg-amber-100 text-amber-800'
-              : remaining === 0
+              : clearedNow >= total
               ? 'bg-emerald-100 text-emerald-800'
+              : pendingVal > 0
+              ? 'bg-amber-100 text-amber-900'
               : 'bg-blue-100 text-blue-800'
           }`}>
-            {isUnpaid ? t('inv.status_unpaid', 'Unpaid') : remaining === 0 ? t('inv.status_paid', 'Paid in Full') : t('inv.status_partial', 'Partial Payment')}
+            {isUnpaid
+              ? t('inv.status_unpaid', 'Unpaid')
+              : clearedNow >= total
+              ? t('inv.status_paid', 'Paid in Full')
+              : pendingVal > 0
+              ? t('pay.status_pending', 'Pending clearance')
+              : t('inv.status_partial', 'Partial Payment')}
           </span>
         </div>
       </div>
@@ -445,12 +478,13 @@ export function InvoicePaymentModal({
   const remaining = Math.max(0, round2(total - totalPaid));
 
   const handleFull = (method) => {
-    const currentMethodVal = Number(payment[method]) || 0;
-    const amountToPut = remaining > 0 ? round2(currentMethodVal + remaining) : total;
+    const currentMethodVal = method === 'cheque' ? chequeVal : Number(payment[method]) || 0;
+    const amountToPut = String(remaining > 0 ? round2(currentMethodVal + remaining) : total);
     setPayment((p) => ({
       ...p,
       isNotPaid: false,
-      [method]: String(amountToPut),
+      [method]: amountToPut,
+      ...(method === 'cheque' ? { check: amountToPut } : {}), // "cheque" and "check" stay equal
     }));
   };
 
@@ -785,8 +819,17 @@ const EMPTY_PAYMENT = {
   cash: '',
   cheque: '',
   chequeNumber: '',
+  check: '',
+  checkNumber: '',
+  checkBank: '',
+  checkDate: '',
   bank: '',
   bankReference: '',
+  zelle: '',
+  wire: '',
+  wireReference: '',
+  ach: '',
+  achReference: '',
   card: '',
   cardReference: '',
   other: '',
@@ -1200,7 +1243,8 @@ export default function InvoiceCreate() {
       }
       const { data } = await api.post('/invoices', { ...form, payment: activePayment, items });
       const kept = data.pricesRemembered;
-      toast.success(`Invoice ${data.invoiceNumber} created${kept ? `. ${kept} price${kept === 1 ? '' : 's'} saved as ${data.customerName}'s own` : ''}`);
+      const pendingNote = data.pendingAmount > 0 ? `. ${money(data.pendingAmount)} is pending clearance: the invoice counts it once it clears` : '';
+      toast.success(`Invoice ${data.invoiceNumber} created${kept ? `. ${kept} price${kept === 1 ? '' : 's'} saved as ${data.customerName}'s own` : ''}${pendingNote}`, { autoClose: pendingNote ? 7000 : 3000 });
       setPaymentModalOpen(false);
       // Staff who can make invoices but not open the invoice list print it from here.
       if (can('invoices', 'view')) navigate(`/admin/invoices/view/${data.id}`);

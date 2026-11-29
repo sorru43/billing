@@ -28,6 +28,7 @@ import ReturnCreate from './pages/ReturnCreate.jsx';
 import ReturnView from './pages/ReturnView.jsx';
 import Invoices from './pages/Invoices.jsx';
 import Payments from './pages/Payments.jsx';
+import PendingPayments from './pages/PendingPayments.jsx';
 import InvoiceCreate from './pages/InvoiceCreate.jsx';
 import InvoiceView from './pages/InvoiceView.jsx';
 import Roles from './pages/Roles.jsx';
@@ -58,6 +59,8 @@ function Home() {
   const order = [
     ['dashboard', null],
     ['invoices', '/admin/invoices'],
+    ['payment_history', '/admin/payments'],
+    ['payment_clearance', '/admin/payments/pending'],
     ['receiving', '/admin/receiving'],
     ['returns', '/admin/returns'],
     ['products', '/admin/products'],
@@ -142,6 +145,7 @@ export default function App() {
               <Route path="invoices/view/:id" element={g('invoices', <InvoiceView />)} />
               <Route path="invoices/edit/:id" element={g('invoices', <InvoiceCreate />, 'edit')} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
+              <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
               <Route
                 path="import-export"
                 element={

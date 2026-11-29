@@ -460,6 +460,82 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_split_2026_11_27', 'true');
   END IF;
 END $$;
+
+-- 2026-11-29: payment clearance (cheque / wire). A payment by a method that needs clearing (setting
+-- payments.clearanceMethods, default check + bank_transfer) is saved as 'pending': it touches no invoice,
+-- balance or credit until someone marks it cleared (balance.js clearPayment). Every payment saved before
+-- this counts as cleared, so nothing changes for old data.
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'cleared';
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS invoice_id uuid;              -- taken against (first bill when it settles)
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS bank_name text NOT NULL DEFAULT '';
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS cheque_date date;             -- date written on the cheque (post-dated)
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS deposited_at date;
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS cleared_at date;
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS bounced_at date;              -- bounced or cancelled on
+ALTER TABLE customer_payments ADD COLUMN IF NOT EXISTS bounce_reason text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'customer_payments_status_ck') THEN
+    ALTER TABLE customer_payments ADD CONSTRAINT customer_payments_status_ck CHECK (status IN ('pending', 'cleared', 'bounced', 'cancelled'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS cp_status_idx ON customer_payments(status) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS cp_invoice_idx ON customer_payments(invoice_id);
+-- Older payments name their invoice only in the notes ("Invoice INV_000123: Cash"): link them once.
+UPDATE customer_payments p SET invoice_id = i.id FROM invoices i
+ WHERE p.invoice_id IS NULL AND i.invoice_number = substring(p.notes from '^Invoice ([^\\s:(]+)');
+
+-- Money a customer owes that is not an invoice: a cleared cheque that bounced after its invoice was archived,
+-- or a bounce charge. Payments settle these like invoices (oldest first) and they count in the balance.
+CREATE SEQUENCE IF NOT EXISTS customer_adjustment_seq START 1;
+CREATE TABLE IF NOT EXISTS customer_adjustments (
+  id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  adjustment_number  text NOT NULL UNIQUE,
+  customer_id        uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  amount             numeric(14,2) NOT NULL CHECK (amount > 0),
+  paid_amount        numeric(14,2) NOT NULL DEFAULT 0,
+  status             text NOT NULL DEFAULT 'unpaid',     -- unpaid | partial | paid
+  reason             text NOT NULL,
+  payment_id         uuid REFERENCES customer_payments(id) ON DELETE SET NULL,
+  adjustment_date    date NOT NULL DEFAULT CURRENT_DATE,
+  created_by         uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS cadj_customer_idx ON customer_adjustments(customer_id);
+
+-- Which bills each cleared payment paid, so bouncing it later takes back exactly that.
+-- reversed = the part already taken back (a bounce, or "Mark Unpaid" on the invoice).
+CREATE TABLE IF NOT EXISTS payment_allocations (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id      uuid NOT NULL REFERENCES customer_payments(id) ON DELETE CASCADE,
+  invoice_id      uuid,                                 -- may point to an archived (deleted) invoice
+  adjustment_id   uuid REFERENCES customer_adjustments(id) ON DELETE SET NULL,
+  invoice_number  text NOT NULL DEFAULT '',             -- or the adjustment number
+  amount          numeric(14,2) NOT NULL,
+  reversed        numeric(14,2) NOT NULL DEFAULT 0,
+  to_credit       boolean NOT NULL DEFAULT false,       -- leftover kept as customer credit
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pa_payment_idx ON payment_allocations(payment_id);
+CREATE INDEX IF NOT EXISTS pa_invoice_idx ON payment_allocations(invoice_id);
+-- Credit a payment left (to_credit rows) is spent on later bills: spent = how much of it, and each bill it
+-- paid gets its own row (from_credit), so "Mark Unpaid" on that bill and a later bounce never take it back twice.
+ALTER TABLE payment_allocations ADD COLUMN IF NOT EXISTS spent numeric(14,2) NOT NULL DEFAULT 0;
+ALTER TABLE payment_allocations ADD COLUMN IF NOT EXISTS from_credit boolean NOT NULL DEFAULT false;
+-- An adjustment that stands for an archived invoice's money (a bounced cheque that had paid it): paying the
+-- adjustment pays that sale again in the permanent sales records.
+ALTER TABLE customer_adjustments ADD COLUMN IF NOT EXISTS sales_invoice_id uuid;
+
+-- Every status change of a payment, for audit.
+CREATE TABLE IF NOT EXISTS payment_status_log (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id  uuid NOT NULL REFERENCES customer_payments(id) ON DELETE CASCADE,
+  from_status text NOT NULL,
+  to_status   text NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  changed_by  uuid REFERENCES users(id) ON DELETE SET NULL,
+  changed_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS psl_payment_idx ON payment_status_log(payment_id);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
@@ -472,6 +548,7 @@ const NUMBER_SEQUENCES = [
   ['customer_payments', 'payment_number', 'customer_payment_seq'],
   ['vendor_payments', 'payment_number', 'vendor_payment_seq'],
   ['purchase_orders', 'po_number', 'purchase_order_seq'],
+  ['customer_adjustments', 'adjustment_number', 'customer_adjustment_seq'],
 ];
 async function syncNumberSequences() {
   for (const [table, column, seq] of NUMBER_SEQUENCES) {

@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { Loader, StatusBadge } from '../components/ui.jsx';
 import PayVendorModal from '../components/PayVendorModal.jsx';
+import { vendorMethodLabel } from '../components/PaymentMethods.jsx';
 
 const th = 'text-left px-3 py-2 text-xs font-semibold text-gray-600 uppercase';
 const td = 'px-3 py-2 text-sm text-gray-600';
@@ -140,7 +141,7 @@ export default function VendorView() {
                 <tr key={p.id} className="border-t border-gray-100">
                   <td className={`${td} font-semibold text-gray-950`}>{p.payment_number}</td>
                   <td className={td}>{formatDate(p.payment_date)}</td>
-                  <td className={`${td} capitalize`}>{String(p.payment_method || '').replace('_', ' ')}</td>
+                  <td className={td}>{vendorMethodLabel(p.payment_method)}</td>
                   <td className={td}>{p.reference || '-'}</td>
                   <td className={td}>{p.notes || '-'}</td>
                   <td className={`${td} text-right font-semibold ${Number(p.amount) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{money(p.amount)}</td>

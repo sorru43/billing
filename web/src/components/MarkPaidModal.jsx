@@ -3,8 +3,8 @@ import { toast } from 'react-toastify';
 import { Info } from 'lucide-react';
 import { api } from '../api.js';
 import { useMoney } from '../auth.jsx';
-import { CancelButton, Field, Modal, inputCls } from './ui.jsx';
-import { CUSTOMER_METHODS, MethodButtons, paymentSummary } from './PaymentMethods.jsx';
+import { CancelButton, DateInput, Field, Modal, inputCls } from './ui.jsx';
+import { BANK_ACCOUNT, BANK_TYPE_ERROR, CUSTOMER_METHODS, ClearanceFields, MethodButtons, needsClearing, paymentSummary, usePaymentSettings } from './PaymentMethods.jsx';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -23,15 +23,20 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
   const [reference, setReference] = useState('');
   const [paymentDate, setPaymentDate] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [notes, setNotes] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [chequeDate, setChequeDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [owed, setOwed] = useState(null); // customer's total owed across all invoices
+  const settings = usePaymentSettings();
 
   useEffect(() => {
     if (!isOpen || !invoice) return;
     setAmount(String(remaining));
     setPaymentMethod('cash');
     setReference('');
+    setBankName('');
+    setChequeDate('');
     setNotes('');
     setError('');
     setOwed(null);
@@ -49,11 +54,18 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
   const owedAfter = customerOwed != null ? Math.max(0, round2(customerOwed - numAmount)) : null;
   const toCredit = customerOwed != null ? Math.max(0, round2(numAmount - customerOwed)) : 0;
   const method = CUSTOMER_METHODS.find((m) => m.id === paymentMethod);
+  const waits = needsClearing(paymentMethod, settings);
+  // a walk-in invoice can't take more than it still owes after the cheques / wires already pending on it
+  const pendingHere = Number(invoice?.pendingAmount) || 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!numAmount || numAmount <= 0) {
       setError('Please enter a payment amount greater than 0');
+      return;
+    }
+    if (paymentMethod === BANK_ACCOUNT) {
+      setError(BANK_TYPE_ERROR);
       return;
     }
     setSaving(true);
@@ -66,9 +78,12 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
         reference,
         paymentDate,
         notes,
+        bankName: paymentMethod === 'check' ? bankName : '',
+        chequeDate: paymentMethod === 'check' ? chequeDate : '',
       });
       const summary = data ? paymentSummary(data, money) : '';
-      toast.success(`Payment of ${money(numAmount)} recorded${summary ? `. ${summary}` : ''}`);
+      const recorded = data?.recorded != null ? data.recorded : numAmount;
+      toast.success(`Payment of ${money(recorded)} recorded${summary ? `. ${summary}` : ''}`, { autoClose: data?.pending ? 6000 : 3000 });
       onDone?.();
       onClose();
     } catch (err) {
@@ -104,7 +119,7 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
 
         <div>
           <label className="block text-xs font-semibold text-gray-700 mb-1.5">Payment Method</label>
-          <MethodButtons methods={CUSTOMER_METHODS} value={paymentMethod} onChange={setPaymentMethod} />
+          <MethodButtons methods={CUSTOMER_METHODS} value={paymentMethod} onChange={(v) => { setPaymentMethod(v); if (error === BANK_TYPE_ERROR) setError(''); }} />
         </div>
 
         <Field label="Amount Paid" required>
@@ -163,9 +178,23 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
             </Field>
           ) : <div className="hidden sm:block" />}
           <Field label="Payment Date">
-            <input type="date" required value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className={inputCls} />
+            <DateInput required value={paymentDate} onChange={setPaymentDate} aria-label="Payment date" />
           </Field>
         </div>
+
+        <ClearanceFields
+          method={paymentMethod}
+          settings={settings}
+          bankName={bankName}
+          onBankName={setBankName}
+          chequeDate={chequeDate}
+          onChequeDate={setChequeDate}
+        />
+        {!customerId && pendingHere > 0 && (
+          <p className="text-xs text-amber-800">
+            {money(pendingHere)} is already pending clearance on this invoice, so at most {money(Math.max(0, round2(remaining - pendingHere)))} more can be recorded.
+          </p>
+        )}
 
         <Field label="Notes (optional)">
           <input type="text" maxLength={500} placeholder="Additional notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} />
@@ -185,7 +214,7 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
             disabled={saving}
             className="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md shadow cursor-pointer disabled:opacity-70 transition-colors flex items-center gap-1.5"
           >
-            {saving ? 'Processing...' : 'Record Payment'}
+            {saving ? 'Processing...' : waits ? 'Record as Pending' : 'Record Payment'}
           </button>
         </div>
       </form>

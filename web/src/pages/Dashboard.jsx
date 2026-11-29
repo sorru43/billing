@@ -104,6 +104,24 @@ export default function Dashboard() {
                 <Stat icon={<CircleAlert size={18} />} label={t('dash.amount_due', 'Amount Due')} value={money(data.invoices.amount - data.invoices.paid, 0)} tone="red" />
               </Card>
             )}
+            {data.pendingPayments && (
+              <Card title={t('dash.pending_payments', 'Pending Payments')} icon={<Clock size={20} />}>
+                <Link to="/admin/payments/pending" className="contents" data-testid="dash-pending">
+                  <Stat
+                    icon={<Clock size={18} />}
+                    label={t('dash.pending_cheques', 'Pending cheques')}
+                    value={`${data.pendingPayments.cheques}`}
+                    tone="yellow"
+                  />
+                  <Stat
+                    icon={<Wallet size={18} />}
+                    label={t('dash.pending_amount', 'Waiting to clear')}
+                    value={`${money(data.pendingPayments.amount, 0)} · ${data.pendingPayments.count}`}
+                    tone="yellow"
+                  />
+                </Link>
+              </Card>
+            )}
             {(data.products || data.users !== undefined) && (
               <Card title={t('dash.overview', 'Overview')} icon={<Users size={20} />}>
                 {data.products && <Stat icon={<Wallet size={18} />} label={t('dash.stock_value', 'Stock Value (Cost)')} value={money(data.products.stock_value, 0)} />}

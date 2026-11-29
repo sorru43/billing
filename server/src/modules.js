@@ -23,6 +23,14 @@ export const MODULE_GROUPS = [
       { slug: 'invoices_unpaid', moduleName: 'Unpaid invoices', actions: ['view', 'edit', 'delete'], note: 'Includes part-paid invoices. Edit also covers taking a payment on them.' },
       { slug: 'invoices_paid', moduleName: 'Paid invoices', actions: ['view', 'edit', 'delete'] },
       { slug: 'payment_history', moduleName: 'Payment History', actions: ['view'], note: 'Every payment received from customers.' },
+      // Cheques / wires are pending until marked cleared (balance.js). Taking back a payment that has
+      // already cleared is admin only, whatever the role says.
+      {
+        slug: 'payment_clearance',
+        moduleName: 'Payment clearance (cheque / wire / ACH)',
+        actions: ['view', 'edit'],
+        note: 'View: the Pending Payments list. Edit: Mark Cleared / Mark Bounced / Cancel on pending payments.',
+      },
       // Without this, staff can open an invoice only right after creating it (until the first print,
       // or 30 minutes) or after an admin approves their request. Only "view" applies.
       { slug: 'invoice_history', moduleName: 'See past invoices (no admin approval needed)', actions: ['view'] },
@@ -51,6 +59,7 @@ export const MODULE_GROUPS = [
       { slug: 'report_low_stock', moduleName: 'Low stock', actions: ['view', 'create'] },
       { slug: 'report_out_of_stock', moduleName: 'Out of stock', actions: ['view', 'create'] },
       { slug: 'report_price_list', moduleName: 'Price list', actions: ['view', 'create'] },
+      { slug: 'report_cheques', moduleName: 'Cheque register', actions: ['view', 'create'] },
     ],
   },
   {
@@ -79,4 +88,5 @@ export const REPORT_SLUGS = {
   'low-stock': 'report_low_stock',
   'out-of-stock': 'report_out_of_stock',
   'price-list': 'report_price_list',
+  cheques: 'report_cheques',
 };

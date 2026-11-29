@@ -9,6 +9,8 @@ import { Avatar, ListToolbar, PageHeader, Pagination, Row, StatusBadge, Table, T
 import { useList } from '../components/useList.js';
 import EmailInvoiceModal from './EmailInvoiceModal.jsx';
 import MarkPaidModal from '../components/MarkPaidModal.jsx';
+import { InvoicePaymentBadge } from '../components/PaymentMethods.jsx';
+import { useI18n } from '../i18n.jsx';
 
 const ACCESS_NOTE = { requested: 'Access requested', declined: 'Request declined' };
 
@@ -88,13 +90,17 @@ export default function Invoices() {
   const navigate = useNavigate();
   const { can, user } = useAuth();
   const money = useMoney();
+  const { t } = useI18n();
   const list = useList('/invoices', 'invoices', ['status']);
   // Rights per status (Role Permissions: Unpaid / Paid invoices). Part-paid counts as unpaid.
   const slugOf = (status) => (status === 'paid' ? 'invoices_paid' : 'invoices_unpaid');
   const tabs = [
-    can('invoices_unpaid') && can('invoices_paid') && { value: '', label: 'All' },
-    can('invoices_unpaid') && { value: 'unpaid', label: 'Unpaid' },
-    can('invoices_paid') && { value: 'paid', label: 'Paid' },
+    can('invoices_unpaid') && can('invoices_paid') && { value: '', label: t('inv.tab_all', 'All') },
+    can('invoices_unpaid') && { value: 'unpaid', label: t('status.unpaid', 'Unpaid') },
+    can('invoices_unpaid') && { value: 'partial', label: t('status.partial', 'Partial') },
+    can('invoices_paid') && { value: 'paid', label: t('status.paid', 'Paid') },
+    // cheques / wires not cleared yet
+    { value: 'pending', label: t('pay.has_pending', 'Has pending payment') },
   ].filter(Boolean);
   const [emailing, setEmailing] = useState(null);
   const [payingInvoice, setPayingInvoice] = useState(null);
@@ -164,7 +170,7 @@ export default function Invoices() {
       )}
       <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by invoice ID or customer..." limit={list.limit} onLimit={list.setLimit}>
         {tabs.length > 1 && (
-          <div className="inline-flex rounded-md border border-gray-300 overflow-hidden self-start" role="tablist" aria-label="Invoice status">
+          <div className="inline-flex max-w-full rounded-md border border-gray-300 overflow-x-auto self-start" role="tablist" aria-label="Invoice status">
             {tabs.map((tab) => (
               <button
                 key={tab.value}
@@ -172,7 +178,7 @@ export default function Invoices() {
                 role="tab"
                 aria-selected={list.filter('status') === tab.value}
                 onClick={() => list.setFilter('status', tab.value)}
-                className={`px-4 py-2 text-sm font-semibold cursor-pointer ${list.filter('status') === tab.value ? 'bg-purple-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+                className={`px-3 sm:px-4 py-2 text-sm font-semibold whitespace-nowrap cursor-pointer ${list.filter('status') === tab.value ? 'bg-purple-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
               >
                 {tab.label}
               </button>
@@ -213,7 +219,10 @@ export default function Invoices() {
                       </Link>,
                       <Avatar name={inv.customerName} sub={inv.customerEmail} />,
                       <span className="text-gray-950">{money(inv.total)}</span>,
-                      <StatusBadge status={inv.status} />,
+                      <span className="flex flex-col items-start gap-1">
+                        <StatusBadge status={inv.status} />
+                        <InvoicePaymentBadge inv={inv} />
+                      </span>,
                       formatDate(inv.createdAt),
                     ]
               }

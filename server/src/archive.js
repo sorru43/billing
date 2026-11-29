@@ -16,10 +16,11 @@ export const startRetentionWindow = (db, invoiceId) =>
     invoiceId,
   ]);
 
-export async function invoiceEmail(inv, to, { archive }) {
+// `pending`: cheques / wires on this invoice not cleared yet (shown on the PDF, not counted as paid).
+export async function invoiceEmail(inv, to, { archive, pending = [] }) {
   const company = await getSetting('company');
   const sym = company.currencySymbol || '$';
-  const pdf = await invoicePdf(inv, company);
+  const pdf = await invoicePdf(inv, company, { pending });
   const subject = archive
     ? `[Archive] Invoice ${inv.invoice_number} – ${inv.customer_name}`
     : `Invoice ${inv.invoice_number} from ${company.companyName || 'us'}`;
@@ -84,7 +85,13 @@ export async function purgeExpiredInvoices() {
   }
   running = true;
   try {
-    const { rows } = await query(`SELECT id, invoice_number FROM invoices WHERE expires_at <= now() AND status = 'paid' ORDER BY expires_at LIMIT 50`);
+    // An invoice with a cheque / wire still pending is kept until that payment is cleared, bounced or cancelled.
+    const { rows } = await query(
+      `SELECT i.id, i.invoice_number FROM invoices i
+        WHERE i.expires_at <= now() AND i.status = 'paid'
+          AND NOT EXISTS (SELECT 1 FROM customer_payments p WHERE p.invoice_id = i.id AND p.status = 'pending')
+        ORDER BY i.expires_at LIMIT 50`,
+    );
     for (const { id, invoice_number } of rows) {
       const r = await archiveAndDelete(id);
       console.log(`[purge] ${invoice_number}: ${r.ok ? 'emailed to archive and deleted' : r.error}`);

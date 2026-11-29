@@ -18,11 +18,12 @@ import {
   CheckCircle2,
   AlertCircle,
   ExternalLink,
+  FileCheck,
   Users,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { Field, Loader, Modal, StatusBadge, SubmitButton, inputCls } from '../components/ui.jsx';
+import { DateInput, Field, Loader, Modal, StatusBadge, SubmitButton, inputCls } from '../components/ui.jsx';
 
 const ICONS = {
   sales: <ReceiptText size={20} />,
@@ -32,10 +33,11 @@ const ICONS = {
   'low-stock': <TriangleAlert size={20} />,
   'out-of-stock': <PackageX size={20} />,
   'price-list': <Tags size={20} />,
+  cheques: <FileCheck size={20} />,
 };
 
 const PRODUCT_REPORTS = ['inventory', 'low-stock', 'out-of-stock', 'price-list'];
-const DATE_REPORTS = ['unpaid', 'paid'];
+const DATE_REPORTS = ['unpaid', 'paid', 'cheques'];
 
 // Any report but Sales, on screen: its summary cards and table (GET /reports/view).
 function ReportResult({ view, loading }) {
@@ -85,12 +87,13 @@ function ReportResult({ view, loading }) {
 
 const DESCRIPTIONS = {
   sales: 'Total sale value, paid and owed with today, 7-day, monthly & custom filters. Deleted invoice sales are permanently recorded.',
-  unpaid: 'Every invoice still owed (part-paid included), oldest first, with how many days late.',
+  unpaid: 'Every invoice still owed (part-paid included), oldest first, with how many days late and any payment (cheque, wire, ACH) pending clearance on it.',
   paid: 'Invoices paid in full, including ones already archived or deleted.',
   inventory: 'Every product with quantity on hand and stock value at cost and selling price.',
   'low-stock': "Products at or below each product's own alert level (or one threshold you choose).",
   'out-of-stock': 'Products with no stock left.',
   'price-list': 'Active products with their Selling, Top Customer and Jobber prices.',
+  cheques: 'Every cheque received, with its bank, date and status: pending, cleared, bounced or cancelled.',
 };
 
 export default function Reports() {
@@ -487,7 +490,7 @@ export default function Reports() {
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 hover:border-gray-300 transition-all">
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Total Paid</p>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Collected (cleared)</p>
                   <h3 className="text-2xl font-bold mt-1 text-gray-900">{money(summary.totalPaid)}</h3>
                 </div>
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -498,6 +501,11 @@ export default function Reports() {
                 {summary.paidCount} fully paid sale{summary.paidCount === 1 ? '' : 's'}
                 {summary.totalReturned > 0 && ' · money kept, after refunds'}
               </p>
+              {summary.totalPending > 0 && (
+                <p className="text-xs font-semibold text-amber-700 mt-1" data-testid="sales-pending">
+                  + {money(summary.totalPending)} pending clearance (not counted yet)
+                </p>
+              )}
             </div>
 
             {/* 3. TOTAL OWED / UNPAID */}
@@ -661,16 +669,15 @@ export default function Reports() {
 
               {DATE_REPORTS.includes(reportType) && (
                 <>
-                  <Field label="Invoice date from (blank = all)" htmlFor="r-from">
-                    <input id="r-from" type="date" value={otherParams.from} onChange={(e) => setOtherParams((p) => ({ ...p, from: e.target.value }))} className={inputCls} />
+                  <Field label={reportType === 'cheques' ? 'Received from (blank = all)' : 'Invoice date from (blank = all)'} htmlFor="r-from">
+                    <DateInput id="r-from" value={otherParams.from} onChange={(v) => setOtherParams((p) => ({ ...p, from: v }))} className={inputCls} />
                   </Field>
-                  <Field label="Invoice date to" htmlFor="r-until">
-                    <input
+                  <Field label={reportType === 'cheques' ? 'Received to' : 'Invoice date to'} htmlFor="r-until">
+                    <DateInput
                       id="r-until"
-                      type="date"
                       min={otherParams.from || undefined}
                       value={otherParams.until}
-                      onChange={(e) => setOtherParams((p) => ({ ...p, until: e.target.value }))}
+                      onChange={(v) => setOtherParams((p) => ({ ...p, until: v }))}
                       className={inputCls}
                     />
                   </Field>

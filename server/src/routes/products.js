@@ -423,7 +423,10 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
 
   // A preview runs the real import and rolls it back, so its counts (matrix items included)
   // are exactly what the import will do.
+  const checkedErrors = errors.length; // tx() may run the import again after a deadlock: it starts from here
   const run = async (client) => {
+    errors.length = checkedErrors;
+    grouped.clear();
     // 0. Rows named "BASE (FLAVOR)" become matrix items when 2+ rows share BASE or a matrix item
     //    named BASE exists (matrixGroups.js). The rest are imported as plain products below.
     const { rows: savedMatrices } = await client.query(`SELECT * FROM product_matrices`);

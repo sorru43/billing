@@ -1,0 +1,58 @@
+// Small builders for test data, all through the real API.
+import { Api, expectStatus, today } from './harness.js';
+
+let n = 0;
+const uniq = (p) => `${p} ${Date.now().toString(36)}${(n++).toString(36)}`;
+
+export async function category(api, name = uniq('Cat')) {
+  return expectStatus(await api.post('/categories', { name }), 201, 'create category').data;
+}
+
+export async function product(api, { name = uniq('Product'), price = 10, cost = 5, quantity = 1000, categoryId } = {}) {
+  const catId = categoryId || (await category(api)).id;
+  const r = await api.post('/products', {
+    name, cost, selling_price: price, top_customer_price: price, jobber_price: price, quantity, category_id: catId,
+  });
+  return expectStatus(r, 201, 'create product').data;
+}
+
+export async function customer(api, { name = uniq('Customer'), email = '' } = {}) {
+  return expectStatus(await api.post('/customers', { name, email }), 201, 'create customer').data;
+}
+
+// An invoice for `amount`: one line of `p`, priced so the total is `amount`.
+// The admin may type any price. payment: the New Invoice payment object, or undefined = Not Paid.
+export async function invoice(api, { customer: c, walkInName, product: p, amount = 1000, quantity = 1, payment, status, invoiceDate = today() }) {
+  const body = {
+    invoiceDate,
+    customerName: c ? c.name : walkInName || 'Walk-in Joe',
+    customerId: c ? c.id : null,
+    priceLevel: 'selling',
+    items: [{ productId: p.id, quantity, rate: Math.round((amount / quantity) * 100) / 100 }],
+    payment: payment || { isNotPaid: true },
+    ...(status ? { status } : {}),
+  };
+  return expectStatus(await api.post('/invoices', body), 201, 'create invoice').data;
+}
+
+export async function getInvoice(api, id) {
+  return expectStatus(await api.get(`/invoices/${id}`), 200, 'get invoice').data;
+}
+
+export async function balance(api, customerId) {
+  return expectStatus(await api.get(`/customers/${customerId}/balance`), 200, 'balance').data.totals;
+}
+
+// A staff role with exactly these rights ({ slug: { view, create, edit, delete } }), a user in it, logged in.
+export async function staff(admin, base, perms) {
+  const role = expectStatus(await admin.post('/roles', { roleName: uniq('Role'), status: true }), 201, 'create role').data;
+  const full = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
+  expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: full }), 200, 'set permissions');
+  const username = uniq('user').replace(/\s+/g, '').toLowerCase().slice(0, 30);
+  const password = 'Staff-Test-12345';
+  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true }), 201, 'create user');
+  const a = await new Api(base).login(username, password);
+  a.username = username;
+  a.password = password;
+  return a;
+}

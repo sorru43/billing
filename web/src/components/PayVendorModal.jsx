@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { toast } from 'react-toastify';
 import { DollarSign, Calendar, FileText } from 'lucide-react';
-import { VENDOR_METHODS, MethodButtons, paymentSummary } from './PaymentMethods.jsx';
+import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons, paymentSummary } from './PaymentMethods.jsx';
 import { api } from '../api.js';
 import { useMoney } from '../auth.jsx';
 
@@ -41,7 +41,8 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
   const remainingAfter = Math.max(0, Math.round((totalOwed - numAmount) * 100) / 100);
 
   const extra = Math.max(0, Math.round((numAmount - totalOwed) * 100) / 100);
-  const m = VENDOR_METHODS.find((x) => x.id === method) || VENDOR_METHODS[0];
+  // Bank Account picked without a type yet: a plain reference box until Check / Zelle / Wire / ACH is chosen
+  const m = VENDOR_METHODS.find((x) => x.id === method) || { label: 'Bank Account', ref: 'Reference #', ph: '' };
   const getRefLabel = () => m.ref;
   const getRefPlaceholder = () => m.ph;
 
@@ -49,6 +50,10 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
     e.preventDefault();
     if (numAmount <= 0) {
       toast.error('Please enter a payment portion greater than 0');
+      return;
+    }
+    if (method === BANK_ACCOUNT) {
+      toast.error(BANK_TYPE_ERROR);
       return;
     }
     setLoading(true);
@@ -87,7 +92,8 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+      {/* scrolls inside the screen on short phones, so the header and Confirm stay reachable */}
+      <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
         {/* Modal Header */}
         <div className="flex justify-between items-center border-b border-gray-100 pb-3">
           <div>

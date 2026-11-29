@@ -21,6 +21,20 @@ export function Field({ label, required, error, children, htmlFor }) {
   );
 }
 
+// The shared date field: pick a day from the calendar or type it. `value` / onChange use YYYY-MM-DD
+// ('' when empty). Use this for every new date field.
+export function DateInput({ value, onChange, className = inputCls, ...rest }) {
+  return (
+    <input
+      type="date"
+      value={value || ''}
+      onChange={(e) => onChange(e.target.value)}
+      className={className}
+      {...rest}
+    />
+  );
+}
+
 export const Loader = ({ size = 36, color = 'text-purple-600', className = '' }) => (
   <div className={`flex items-center justify-center ${className}`}>
     <LoaderCircle className={`animate-spin ${color}`} style={{ width: size, height: size }} />
@@ -381,6 +395,10 @@ const STATUS = {
   open: 'bg-blue-100 text-blue-700',
   received: 'bg-emerald-100 text-emerald-700',
   cancelled: 'bg-gray-100 text-gray-500 line-through',
+  // payment clearance (cheque / wire)
+  pending: 'bg-amber-100 text-amber-800',
+  cleared: 'bg-emerald-100 text-emerald-700',
+  bounced: 'bg-red-100 text-red-700',
 };
 export const StatusBadge = ({ status }) => {
   const { t } = useI18n();

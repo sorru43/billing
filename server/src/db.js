@@ -10,17 +10,26 @@ export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 
 
 export const query = (text, params) => pool.query(text, params);
 
+// Runs fn(client) in one transaction. Postgres may still pick it as the victim of a deadlock (two saves
+// locking the same rows in a different order); everything was rolled back then, so it is run again
+// (up to 3 times in all) instead of failing with a 500. fn must only change the database.
 export async function tx(fn) {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const result = await fn(client);
-    await client.query('COMMIT');
-    return result;
-  } catch (e) {
-    await client.query('ROLLBACK');
-    throw e;
-  } finally {
-    client.release();
+  for (let attempt = 1; ; attempt++) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (e?.code === '40P01' && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 20 * attempt + Math.random() * 30));
+        continue;
+      }
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 }

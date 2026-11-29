@@ -8,6 +8,7 @@ import { getSetting, setSetting } from '../settings.js';
 import { LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, sniffImage, saveLogo, deleteLogo } from '../logos.js';
 import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barcodeLookup.js';
 import { SOURCES } from '../barcodeProviders.js';
+import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
 
 const r = Router();
 
@@ -44,6 +45,20 @@ r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
   if (!b) return;
   await setSetting('inventory', b);
   ok(res, b, b.allowOutOfStockSales ? 'Out-of-stock selling turned ON' : 'Out-of-stock selling turned OFF');
+}));
+
+// Payment clearance: which methods wait as "pending" until someone marks them cleared (balance.js).
+// Anyone signed in may read it (payment screens say "pending until cleared"); settings editors change it.
+r.get('/payments', h(async (req, res) => {
+  ok(res, await paymentSettings());
+}));
+
+r.put('/payments', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({ clearanceMethods: z.array(z.enum(CUSTOMER_METHODS)).max(CUSTOMER_METHODS.length) }), req.body, res);
+  if (!b) return;
+  const clearanceMethods = [...new Set(b.clearanceMethods)];
+  await setSetting('payments', { clearanceMethods });
+  ok(res, { clearanceMethods }, 'Payment settings saved');
 }));
 
 const rawImage = express.raw({ type: () => true, limit: LOGO_MAX_BYTES });

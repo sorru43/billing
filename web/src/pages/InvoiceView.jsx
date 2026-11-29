@@ -8,6 +8,80 @@ import { useAuth, useMoney, formatDate, Logo } from '../auth.jsx';
 import { Loader, StatusBadge } from '../components/ui.jsx';
 import EmailInvoiceModal from './EmailInvoiceModal.jsx';
 import MarkPaidModal from '../components/MarkPaidModal.jsx';
+import { InvoicePaymentBadge, PaymentStatusBadge, methodLabel, useClearanceNoun } from '../components/PaymentMethods.jsx';
+import { usePaymentActions } from '../components/PaymentActions.jsx';
+import { useI18n } from '../i18n.jsx';
+
+// Every payment taken against this invoice or that paid part of it, with its clearance status.
+// Pending cheques / wires can be marked cleared or bounced here (Payment clearance: edit); a cleared
+// one can be taken back by an admin.
+function InvoicePayments({ inv, onChange }) {
+  const money = useMoney();
+  const { t } = useI18n();
+  const { actionsFor, modals } = usePaymentActions(onChange);
+  const pays = inv.payments || [];
+  if (!pays.length) return null;
+  return (
+    <div className="no-print bg-white border border-gray-200 rounded-lg" data-testid="invoice-payments">
+      <h2 className="px-4 py-2 border-b border-gray-200 text-sm font-bold text-gray-950">{t('pay.on_this_invoice', 'Payments on this invoice')}</h2>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-xs uppercase text-gray-600">
+            <tr>
+              <th className="px-3 py-2 text-left">{t('pay.payment', 'Payment')}</th>
+              <th className="px-3 py-2 text-left">{t('pay.date', 'Date')}</th>
+              <th className="px-3 py-2 text-left">{t('pay.method', 'Method')}</th>
+              <th className="px-3 py-2 text-left">{t('pay.reference', 'Reference / Bank')}</th>
+              <th className="px-3 py-2 text-right">{t('pay.amount', 'Amount')}</th>
+              <th className="px-3 py-2 text-right">{t('pay.applied_here', 'On this invoice')}</th>
+              <th className="px-3 py-2 text-left">{t('pay.status', 'Status')}</th>
+              <th className="px-3 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {pays.map((p) => {
+              const actions = actionsFor({ ...p, customerName: inv.customerName });
+              return (
+                <tr key={p.id} className="border-t border-gray-100">
+                  <td className="px-3 py-2 font-semibold text-gray-900">{p.paymentNumber}</td>
+                  <td className="px-3 py-2 text-gray-600">{formatDate(p.paymentDate)}</td>
+                  <td className="px-3 py-2 text-gray-700">{methodLabel(p.method)}</td>
+                  <td className="px-3 py-2 text-gray-600 text-xs">
+                    {p.reference && <span className="block">#{p.reference}</span>}
+                    {p.bankName && <span className="block">{p.bankName}</span>}
+                    {p.chequeDate && <span className="block text-gray-400">{t('pay.cheque_dated', 'dated')} {formatDate(p.chequeDate)}</span>}
+                  </td>
+                  <td className={`px-3 py-2 text-right font-semibold ${p.amount < 0 ? 'text-red-600' : 'text-gray-900'}`}>{money(p.amount)}</td>
+                  <td className="px-3 py-2 text-right text-gray-700">{p.status === 'cleared' && p.amount > 0 ? money(p.appliedHere) : '—'}</td>
+                  <td className="px-3 py-2">
+                    <PaymentStatusBadge status={p.status} />
+                    {p.status === 'cleared' && p.clearedAt && <span className="block text-[11px] text-gray-400">{formatDate(p.clearedAt)}</span>}
+                    {(p.status === 'bounced' || p.status === 'cancelled') && (
+                      <span className="block text-[11px] text-gray-500">{[p.bouncedAt && formatDate(p.bouncedAt), p.bounceReason].filter(Boolean).join(' · ')}</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    {actions.map((a) => (
+                      <button
+                        key={a.label}
+                        type="button"
+                        onClick={a.onClick}
+                        className="inline-flex items-center gap-1 mr-1 px-2 py-1 text-xs font-semibold rounded border border-gray-300 bg-white hover:bg-gray-50 cursor-pointer"
+                      >
+                        {a.icon} {a.label}
+                      </button>
+                    ))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {modals}
+    </div>
+  );
+}
 
 const btn = 'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md cursor-pointer';
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -61,6 +135,8 @@ export default function InvoiceView() {
   const navigate = useNavigate();
   const { can, company, user } = useAuth();
   const money = useMoney();
+  const { t } = useI18n();
+  const noun = useClearanceNoun();
   const [inv, setInv] = useState(null);
   const [error, setError] = useState('');
   const [emailing, setEmailing] = useState(false);
@@ -216,8 +292,9 @@ export default function InvoiceView() {
             {inv.editedAt && (
               <p className="text-[11px] text-gray-400 no-print">Edited {new Date(inv.editedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
             )}
-            <div className="mt-1">
+            <div className="mt-1 flex flex-col items-end gap-1">
               <StatusBadge status={inv.status} />
+              <InvoicePaymentBadge inv={inv} className="justify-end no-print" />
             </div>
           </div>
         </div>
@@ -288,6 +365,16 @@ export default function InvoiceView() {
                 <span>{money(inv.paidAmount)}</span>
               </div>
             )}
+            {/* Cheques / wires received but not cleared: listed, not counted in Balance Due. */}
+            {(inv.payments || []).filter((p) => p.status === 'pending').map((p) => (
+              <div key={p.id} className="flex justify-between gap-2 text-xs text-amber-800" data-testid="pending-line">
+                <span>
+                  {t('pay.received_pending', 'Payment received (pending clearance)')}: {noun(p.method)}
+                  {p.reference ? ` #${p.reference}` : ''}
+                </span>
+                <span className="font-semibold whitespace-nowrap">{money(p.amount)}</span>
+              </div>
+            ))}
             {Number(inv.total) > (Number(inv.paidAmount) || 0) && inv.status !== 'paid' && (
               <div className="flex justify-between text-sm font-bold text-red-600 border-t border-gray-200 pt-1">
                 <span>Balance Due</span>
@@ -297,6 +384,8 @@ export default function InvoiceView() {
           </div>
         </div>
       </div>
+
+      <InvoicePayments inv={inv} onChange={load} />
 
       <EmailInvoiceModal invoice={emailing ? inv : null} onClose={() => setEmailing(false)} onSent={() => restricted && setPrinted(true)} />
       <MarkPaidModal
