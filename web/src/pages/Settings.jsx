@@ -6,6 +6,8 @@ import { useAuth, logoUrl } from '../auth.jsx';
 import { Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 import { Landmark } from 'lucide-react';
 import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMethods.jsx';
+import { resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
+import { WatermarkArt, resetWatermarkSettings, watermarkCapped } from '../components/Watermark.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -59,6 +61,9 @@ export function CompanySettings() {
               <input id="c-prefix" required maxLength={10} value={form.invoicePrefix || ''} onChange={set('invoicePrefix')} className={inputCls} />
             </Field>
           </div>
+          <Field label="Tax Number (optional)" htmlFor="c-tax" error={errors.taxNumber}>
+            <input id="c-tax" maxLength={50} value={form.taxNumber || ''} onChange={set('taxNumber')} className={inputCls} placeholder="Printed in the invoice header" />
+          </Field>
           <div className="md:col-span-2">
             <Field label="Address" htmlFor="c-addr" error={errors.address}>
               <textarea id="c-addr" rows={3} maxLength={1000} value={form.address || ''} onChange={set('address')} className={inputCls} />
@@ -91,6 +96,8 @@ export function CompanySettings() {
       </div>
       <InventorySettings editable={editable} />
       <PaymentSettings editable={editable} />
+      <PrintSettings editable={editable} />
+      <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
     </div>
   );
@@ -197,6 +204,273 @@ function PaymentSettings({ editable }) {
             </div>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+// Invoice Print (Module 7): compact wholesale layout (30+ lines per A4 page) or the classic one, long names,
+// category / brand next to the name, and terms printed under the last page's items. Used by Print and the PDF.
+function PrintSettings({ editable }) {
+  const [s, setS] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api.get('/settings/print').then((r) => setS(r.data)).catch((e) => toast.error(e.message));
+  }, []);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const r = await api.put('/settings/print', s);
+      setS(r.data);
+      resetPrintSettings(r.data);
+      toast.success(r.message);
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const layoutCard = (id, title, text) => (
+    <label className={`flex items-start gap-2 p-3 rounded-md border text-sm cursor-pointer ${s.layout === id ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
+      <input type="radio" name="print-layout" value={id} checked={s.layout === id} onChange={() => setS({ ...s, layout: id })} className="mt-0.5 accent-purple-600" />
+      <span>
+        <span className="block font-semibold text-gray-950">{title}</span>
+        <span className="block text-xs text-gray-500">{text}</span>
+      </span>
+    </label>
+  );
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="print-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-1">Invoice Print</h3>
+      <p className="text-sm text-gray-500 mb-4">How invoices look when printed and in the PDF (download and email).</p>
+      {s === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <form onSubmit={save} className="space-y-4">
+          <fieldset disabled={!editable || saving} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2" role="radiogroup" aria-label="Print layout">
+              {layoutCard('compact', 'Compact wholesale (recommended)', 'Small, light print: 30 or more lines per A4 page, the column header on every page, totals on the last page.')}
+              {layoutCard('classic', 'Classic', 'The older large layout with bold text. Fewer lines per page.')}
+            </div>
+            <div className={s.layout === 'classic' ? 'opacity-50' : ''}>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" checked={s.wrapNames} onChange={(e) => setS({ ...s, wrapNames: e.target.checked })} className="h-4 w-4 accent-purple-600" />
+                  Long product names may take two lines (otherwise cut to one line with “…”)
+                </label>
+                <Field label="Show next to the product name" htmlFor="print-under">
+                  <select id="print-under" value={s.showUnderName} onChange={(e) => setS({ ...s, showUnderName: e.target.value })} className={inputCls}>
+                    <option value="none">Nothing</option>
+                    <option value="category">Category</option>
+                    <option value="brand">Brand</option>
+                  </select>
+                </Field>
+              </div>
+              <Field label="Terms (printed at the bottom of the last page)" htmlFor="print-terms" error={error && /terms/i.test(error) ? error : ''}>
+                <textarea id="print-terms" rows={3} maxLength={2000} value={s.terms} onChange={(e) => setS({ ...s, terms: e.target.value })} className={inputCls} placeholder="e.g. Goods remain our property until paid in full." />
+              </Field>
+            </div>
+          </fieldset>
+          {editable && (
+            <div className="flex justify-end">
+              <SubmitButton isLoading={saving} mode="edit" />
+            </div>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
+
+// Watermark (Module 5): faint text or image on every printed page of an invoice and its PDF. The preview
+// is the same drawing the print uses (Watermark.jsx), on a small A4 sheet.
+const WM_ANGLES = [
+  { value: 0, label: 'Straight (0°)' },
+  { value: -35, label: 'Diagonal (−35°)' },
+  { value: -45, label: 'Steep (−45°)' },
+];
+function WatermarkSettings({ editable }) {
+  const { logos, refreshLogos } = useAuth();
+  const v = logos?.watermark;
+  const [s, setS] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [errors, setErrors] = useState({});
+  const fileRef = useRef(null);
+  useEffect(() => {
+    api.get('/settings/watermark').then((r) => setS(r.data)).catch((e) => toast.error(e.message));
+  }, []);
+  const set = (patch) => setS((x) => ({ ...x, ...patch }));
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setErrors({});
+    try {
+      const r = await api.put('/settings/watermark', s);
+      setS(r.data);
+      resetWatermarkSettings(r.data);
+      toast.success(r.message);
+    } catch (err) {
+      setErrors(err.errors || {});
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const upload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 1024 * 1024) return toast.error('Watermark image must be 1 MB or smaller');
+    setBusy('upload');
+    try {
+      await api.upload('/settings/logo/watermark', file);
+      await refreshLogos();
+      resetWatermarkSettings();
+      setErrors((x) => ({ ...x, image: '' }));
+      toast.success('Watermark image uploaded');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm('Remove the watermark image?')) return;
+    setBusy('remove');
+    try {
+      await api.del('/settings/logo/watermark');
+      await refreshLogos();
+      toast.success('Watermark image removed');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const toggleDoc = (doc, on) => set({ applyTo: on ? [...new Set([...s.applyTo, doc])] : s.applyTo.filter((d) => d !== doc) });
+  const typeCard = (id, title) => (
+    <label className={`flex-1 flex items-center gap-2 p-2.5 rounded-md border text-sm cursor-pointer ${s.type === id ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
+      <input type="radio" name="wm-type" value={id} checked={s.type === id} onChange={() => set({ type: id })} className="accent-purple-600" />
+      <span className="font-medium text-gray-950">{title}</span>
+    </label>
+  );
+  const pct = s ? Math.round(s.opacity * 100) : 0;
+
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="watermark-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-1">Watermark</h3>
+      <p className="text-sm text-gray-500 mb-4">Faint text or a picture across every printed page of an invoice and its PDF (download and email).</p>
+      {s === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <form onSubmit={save} className="grid grid-cols-1 md:grid-cols-[1fr_220px] gap-6">
+          <div className="space-y-4">
+            <fieldset disabled={!editable || saving} className="space-y-4">
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                <input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} className="h-4 w-4 accent-purple-600" />
+                Print a watermark
+              </label>
+              <div className="flex gap-2" role="radiogroup" aria-label="Watermark type">
+                {typeCard('text', 'Text')}
+                {typeCard('image', 'Image')}
+              </div>
+              {s.type === 'text' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
+                  <Field label="Watermark text" htmlFor="wm-text" error={errors.text}>
+                    <input id="wm-text" maxLength={60} value={s.text} onChange={(e) => set({ text: e.target.value })} className={inputCls} placeholder="e.g. ACME DISTRIBUTORS" />
+                  </Field>
+                  <Field label="Colour" htmlFor="wm-color" error={errors.color}>
+                    <input id="wm-color" type="color" value={s.color} onChange={(e) => set({ color: e.target.value })} className="h-10 w-16 rounded-md border border-gray-300 bg-white p-1" />
+                  </Field>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="text-sm text-gray-700">{v ? 'Image uploaded.' : 'No image yet.'} PNG or JPG, up to 1 MB. It prints centred.</p>
+                  {errors.image && <p className="text-sm text-red-600">{errors.image}</p>}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="wm-opacity" className="flex justify-between text-sm font-medium text-gray-700">
+                    <span>Opacity</span>
+                    <span data-testid="wm-opacity-value">{pct}%</span>
+                  </label>
+                  <input id="wm-opacity" type="range" min={3} max={30} step={1} value={pct} onChange={(e) => set({ opacity: Number(e.target.value) / 100 })} className="w-full accent-purple-600" />
+                  <p className="text-xs text-gray-500">Kept light (30% at most) so the invoice stays easy to read.</p>
+                </div>
+                <div>
+                  <label htmlFor="wm-size" className="flex justify-between text-sm font-medium text-gray-700">
+                    <span>Size</span>
+                    <span data-testid="wm-size-value">{s.size}% of the page width</span>
+                  </label>
+                  <input id="wm-size" type="range" min={10} max={100} step={5} value={s.size} onChange={(e) => set({ size: Number(e.target.value) })} className="w-full accent-purple-600" />
+                  {s.type === 'text' && watermarkCapped(s.text.trim(), s.size) && (
+                    <p className="text-xs text-gray-500" data-testid="wm-size-capped">Short text grows little or no more from about here: it is kept no taller than 18% of the page.</p>
+                  )}
+                </div>
+              </div>
+              {s.type === 'text' && (
+                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Angle">
+                  {WM_ANGLES.map((a) => (
+                    <label key={a.value} className={`flex items-center gap-2 px-3 py-1.5 rounded-md border text-sm cursor-pointer ${s.angle === a.value ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
+                      <input type="radio" name="wm-angle" checked={s.angle === a.value} onChange={() => set({ angle: a.value })} className="accent-purple-600" />
+                      {a.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-4 text-sm text-gray-700" role="group" aria-label="Print it on">
+                <span className="font-medium">Print it on:</span>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={s.applyTo.includes('invoice')} onChange={(e) => toggleDoc('invoice', e.target.checked)} className="h-4 w-4 accent-purple-600" />
+                  Invoices
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={s.applyTo.includes('quotation')} onChange={(e) => toggleDoc('quotation', e.target.checked)} className="h-4 w-4 accent-purple-600" />
+                  Quotations (when they are added)
+                </label>
+              </div>
+            </fieldset>
+            {editable && (
+              <div className="flex flex-wrap justify-end gap-2">
+                {s.type === 'image' && (
+                  <>
+                    {v && (
+                      <button type="button" onClick={remove} disabled={!!busy} className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50">
+                        {busy === 'remove' ? 'Removing...' : 'Remove Image'}
+                      </button>
+                    )}
+                    <input ref={fileRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={upload} data-testid="wm-file" />
+                    <button type="button" onClick={() => fileRef.current?.click()} disabled={!!busy} className="px-4 py-2 text-sm font-medium text-purple-700 bg-white border border-purple-600 rounded-md hover:bg-purple-50 disabled:opacity-50">
+                      {busy === 'upload' ? 'Uploading...' : v ? 'Change Image' : 'Upload Image'}
+                    </button>
+                  </>
+                )}
+                <SubmitButton isLoading={saving} mode="edit" />
+              </div>
+            )}
+          </div>
+          <div>
+            <p className="text-xs font-medium text-gray-500 mb-1">Preview (A4)</p>
+            <div className="relative w-full aspect-[210/297] border border-gray-300 bg-white shadow-sm overflow-hidden" data-testid="wm-preview">
+              {/* a sketch of an invoice under the watermark */}
+              <div className="absolute inset-0 p-3 flex flex-col gap-1.5" aria-hidden="true">
+                <div className="flex justify-between"><div className="h-3 w-14 bg-gray-300 rounded-sm" /><div className="h-3 w-10 bg-gray-400 rounded-sm" /></div>
+                <div className="h-6 w-full border border-gray-200 rounded-sm mb-1" />
+                <div className="h-2 w-full bg-gray-200" />
+                {Array.from({ length: 22 }, (_, i) => <div key={i} className={`h-1.5 w-full ${i % 2 ? 'bg-gray-100' : 'bg-gray-50'}`} />)}
+                <div className="ml-auto h-6 w-16 bg-gray-100 rounded-sm" />
+              </div>
+              <WatermarkArt wm={s} imageUrl={v ? logoUrl('watermark', v) : null} className="absolute inset-0 w-full h-full" />
+              {!s.enabled && <span className="absolute bottom-1 left-0 right-0 text-center text-[10px] text-gray-500">Off: not printed</span>}
+            </div>
+          </div>
+        </form>
       )}
     </div>
   );

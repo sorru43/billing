@@ -11,6 +11,8 @@ import MarkPaidModal from '../components/MarkPaidModal.jsx';
 import { InvoicePaymentBadge, PaymentStatusBadge, methodLabel, useClearanceNoun } from '../components/PaymentMethods.jsx';
 import { usePaymentActions } from '../components/PaymentActions.jsx';
 import { useI18n } from '../i18n.jsx';
+import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
+import PrintWatermark from '../components/Watermark.jsx';
 
 // Every payment taken against this invoice or that paid part of it, with its clearance status.
 // Pending cheques / wires can be marked cleared or bounced here (Payment clearance: edit); a cleared
@@ -137,6 +139,8 @@ export default function InvoiceView() {
   const money = useMoney();
   const { t } = useI18n();
   const noun = useClearanceNoun();
+  const printSettings = usePrintSettings();
+  const compact = printSettings.layout !== 'classic';
   const [inv, setInv] = useState(null);
   const [error, setError] = useState('');
   const [emailing, setEmailing] = useState(false);
@@ -281,9 +285,10 @@ export default function InvoiceView() {
         </div>
       )}
 
-      {/* On paper (index.css "invoice-sheet"): the wide layout, and at least one full A4 page tall with the
-          notes and totals at the bottom of the sheet. */}
-      <div className="invoice-sheet bg-white border border-gray-200 rounded-lg p-6 md:p-8 space-y-6">
+      {/* On paper: the compact layout (CompactInvoicePrint, Settings → Invoice Print) replaces this sheet. With
+          the classic layout this sheet prints (index.css "invoice-sheet"): the wide layout, at least one full
+          A4 page tall with the notes and totals at the bottom of the sheet. */}
+      <div className={`invoice-sheet bg-white border border-gray-200 rounded-lg p-6 md:p-8 space-y-6${compact ? ' print-hide' : ''}`}>
         <div className="flex justify-between items-start">
           <Logo kind="invoice" className="w-36" />
           <div className="text-right">
@@ -368,11 +373,12 @@ export default function InvoiceView() {
             {/* Cheques / wires received but not cleared: listed, not counted in Balance Due. */}
             {(inv.payments || []).filter((p) => p.status === 'pending').map((p) => (
               <div key={p.id} className="flex justify-between gap-2 text-xs text-amber-800" data-testid="pending-line">
-                <span>
-                  {t('pay.received_pending', 'Payment received (pending clearance)')}: {noun(p.method)}
+                {/* a long reference wraps instead of pushing the amount off the paper */}
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {t('pay.received_pending', 'Payment received (pending clearance)')}: {p.method === 'other' ? t('pay.other_word', 'Other') : noun(p.method)}
                   {p.reference ? ` #${p.reference}` : ''}
                 </span>
-                <span className="font-semibold whitespace-nowrap">{money(p.amount)}</span>
+                <span className="font-semibold whitespace-nowrap shrink-0">{money(p.amount)}</span>
               </div>
             ))}
             {Number(inv.total) > (Number(inv.paidAmount) || 0) && inv.status !== 'paid' && (
@@ -384,6 +390,10 @@ export default function InvoiceView() {
           </div>
         </div>
       </div>
+
+      {compact && <CompactInvoicePrint inv={inv} company={company} settings={printSettings} />}
+      {/* Settings → Watermark: over every printed page, either layout */}
+      <PrintWatermark doc="invoice" />
 
       <InvoicePayments inv={inv} onChange={load} />
 

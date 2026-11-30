@@ -81,7 +81,8 @@ test('Printing hides the payments table but keeps the pending line', async () =>
   await page.emulateMedia({ media: 'print' });
   try {
     assert.equal(await page.getByTestId('invoice-payments').isVisible(), false, 'payments table is screen only');
-    assert.equal(await page.getByTestId('pending-line').isVisible(), true, 'pending line prints');
+    // the compact print copy (Module 7) carries the pending line on paper
+    assert.equal(await page.getByTestId('print-pending-line').first().isVisible(), true, 'pending line prints');
     await shot(page, '03-invoice-print');
   } finally {
     await page.emulateMedia({ media: 'screen' });
@@ -120,7 +121,8 @@ test('Invoice list: "Has pending payment" tab and badges', async () => {
   await page.waitForURL(/status=pending/);
   // wait for the filtered list itself (the All list may still be on screen for a moment)
   await page.locator('table tbody', { hasText: /Cheque pending \$40\.00 \(#P-1\)/ }).waitFor();
-  assert.match(await page.locator('table tbody').innerText(), /Cheque pending \$300\.00/);
+  // wait for it too: reading the table once could catch it mid-refresh (empty)
+  await page.locator('table tbody', { hasText: /Cheque pending \$300\.00/ }).waitFor();
   await page.getByRole('tab', { name: 'Partial' }).click();
   await page.waitForURL(/status=partial/);
   await shot(page, '05-invoice-list-pending');

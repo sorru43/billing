@@ -41,6 +41,9 @@
     display: flex;
     flex-direction: column;
     min-height: 271mm;
+    /* no margin after it: the page's spacing (space-y) adds 16 px when the payments section follows, and
+       with the 271 mm height that pushed on to a blank extra sheet */
+    margin: 0 !important;
     border-radius: 0;
     box-shadow: none;
   }
@@ -49,4 +52,101 @@
   .invoice-sheet tr { break-inside: avoid; }
   /* The black table heading prints black even with "Background graphics" off in the print window. */
   .print-exact { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  /* Compact layout (Settings → Invoice Print): the screen sheet stays on screen, the .cp copy prints,
+     with 8 mm edges like the PDF. */
+  .print-hide { display: none !important; }
+  .print-only { display: block !important; }
+  body:has(.cp) main { padding: 0 8mm !important; }
+  body:has(.cp) .print-edge > div { height: 8mm; }
+  /* The bottom edge is a footer the browser repeats on every page; it keeps its 8 mm free under the
+     lines, but not under a margin after them. The page's spacing (space-y) gave .cp a 16 px bottom margin,
+     which pushed the edge, alone, on to a blank extra sheet. */
+  body:has(.cp) .cp { margin: 0 !important; }
+}
+
+/* Compact wholesale invoice (CompactInvoicePrint.jsx): same sizes as the PDF (pdf.js compactInvoicePdf). */
+.print-only { display: none; }
+.cp {
+  font-family: 'DejaVu Sans', 'Segoe UI', Verdana, Arial, sans-serif;
+  font-size: 8.5pt;
+  line-height: 1.2;
+  color: #111;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.cp-muted { color: #555; }
+/* width 0 + min-width 100%: long company details never widen the sheet (they are cut with "…") */
+.cp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6mm; width: 0; min-width: 100%; }
+/* logo with the company details beside it, as in the PDF */
+.cp-from { display: flex; align-items: flex-start; gap: 2.8mm; flex: 1 1 auto; min-width: 0; }
+.cp .cp-logo { flex: none; height: 12mm; width: auto; max-width: 42mm; max-height: 12mm; object-fit: contain; object-position: left; }
+.cp-from-text { min-width: 0; }
+.cp-from-text > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-company { font-size: 11pt; }
+.cp-from .cp-muted { font-size: 7.5pt; }
+.cp-meta { flex: none; text-align: right; }
+.cp-title { font-size: 14pt; font-weight: 700; }
+.cp-number { font-size: 9.5pt; font-weight: 700; margin: 0.5mm 0 1mm; }
+.cp-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; margin-top: 1.5mm; }
+.cp-box { border: 0.5pt solid #d4d4d4; padding: 1.2mm 2mm 1.5mm; min-width: 0; }
+.cp-box > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-box h4 { font-size: 7pt; font-weight: 700; color: #555; margin-bottom: 0.6mm; }
+/* Columns size to their content: numbers and codes never cut (.cp-fit), the description takes the rest
+   and is cut with "…" (max-width: 0 lets it shrink below its text). */
+.cp-table { width: 100%; border-collapse: collapse; table-layout: auto; margin-top: 2mm; }
+.cp-table thead { display: table-header-group; }
+.cp-table .cp-fit { width: 1%; }
+.cp-table .cp-desc { width: 100%; max-width: 0; }
+.cp-code { max-width: 46mm; overflow: hidden; text-overflow: ellipsis; }
+.cp-caption th { font-size: 7.5pt; font-weight: 400; color: #888; text-align: left; padding: 0 0 1mm; }
+/* width 0 + min-width 100%: the slim line never widens the table; the names shrink, the number doesn't */
+.cp-cap { display: flex; width: 0; min-width: 100%; white-space: pre; }
+.cp-cap > span { flex: none; }
+.cp-cap > .cp-cap-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cp-cols th { background: #ececec; font-size: 8pt; font-weight: 700; text-align: left; height: 6mm; padding: 0 1mm; white-space: nowrap; overflow: hidden; }
+.cp-table td { height: 5.2mm; padding: 0 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 0.3pt solid #d4d4d4; font-variant-numeric: tabular-nums; }
+.cp-table tr.cp-z td { background: #f7f7f7; }
+.cp-table tr { break-inside: avoid; }
+.cp .cp-r { text-align: right; }
+.cp-desc-in { display: flex; align-items: baseline; gap: 2mm; min-width: 0; }
+.cp-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-extra { flex: 0 1 auto; max-width: 40%; font-size: 7pt; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Settings → "Long product names: two lines" */
+.cp-wrap .cp-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* numbers on the first line of a two-line name, as in the PDF (one-line rows look the same) */
+.cp-wrap .cp-table tbody td { vertical-align: top; padding-top: 0.8mm; }
+.cp-wrap .cp-table .cp-end-row td { padding-top: 0; }
+/* The totals are the table's last row, kept in one block with the last 3 lines: the block moves to a new
+   page whole (under the repeated header and slim line) when it fits on one; longer notes run on. */
+.cp-table .cp-end { break-inside: avoid; }
+.cp-table .cp-end-long, .cp-table .cp-end-long .cp-end-row { break-inside: auto; }
+.cp-table .cp-end-row td { height: auto; padding: 0; border: 0; white-space: normal; overflow: visible; background: none; }
+.cp-bottom { display: flex; justify-content: space-between; gap: 6mm; padding-top: 2mm; width: 0; min-width: 100%; }
+.cp-notes { flex: 1 1 auto; min-width: 0; font-size: 7.5pt; color: #555; }
+.cp-notes h4 { font-weight: 700; color: #111; margin-top: 1mm; }
+.cp-notes p { white-space: pre-line; overflow-wrap: anywhere; }
+/* even when long notes run on to the next page, the money column stays in one piece and a heading keeps
+   its first line (as in the PDF) */
+.cp-totals { width: 74mm; flex: none; break-inside: avoid; }
+.cp-notes h4 { break-after: avoid; }
+/* notes that run on: the money block on top (right), the notes under it at full width */
+.cp-bottom-long { display: block; }
+.cp-bottom-long .cp-totals { margin: 0 0 2mm auto; }
+.cp-t { display: flex; justify-content: space-between; gap: 3mm; color: #555; line-height: 1.3; }
+/* a long reference wraps (printed in full, as in the PDF) instead of pushing the amount out */
+.cp-t > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.cp-t > span:last-child { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cp-strong { color: #111; font-weight: 700; font-size: 9.5pt; border-top: 0.6pt solid #111; margin-top: 0.8mm; padding-top: 0.6mm; }
+.cp-pending { color: #92400e; font-size: 7.5pt; }
+.cp-status { text-align: right; font-size: 7.5pt; color: #888; margin-top: 0.6mm; }
+
+/* Watermark (Watermark.jsx, Settings → Watermark): one fixed layer over the whole sheet, repeated by the
+   browser on every printed page (as pdf.js draws it on every PDF page). Invisible on screen, but kept in
+   the page so an image watermark is already loaded when printing. */
+.wm-print { position: fixed; inset: 0; pointer-events: none; visibility: hidden; z-index: 60; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.wm-print .wm-text { flex: none; font-weight: 700; line-height: 1; white-space: pre; }
+.wm-print .wm-img { flex: none; max-height: 80%; object-fit: contain; }
+@media print {
+  .wm-print { visibility: visible; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

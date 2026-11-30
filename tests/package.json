@@ -9,6 +9,7 @@
     "test:ui": "node --test --test-concurrency=1 \"ui/**/*.test.js\""
   },
   "devDependencies": {
+    "pdfjs-dist": "^5.7.284",
     "playwright-core": "^1.56.0"
   }
 }

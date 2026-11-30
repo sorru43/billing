@@ -3,12 +3,16 @@ import { z } from 'zod';
 import { requirePerm } from '../auth.js';
 import { h, ok, fail, validate } from '../http.js';
 import express from 'express';
-import PDFDocument from 'pdfkit';
 import { getSetting, setSetting } from '../settings.js';
-import { LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, sniffImage, saveLogo, deleteLogo } from '../logos.js';
+import {
+  LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, PDF_LOGO_KINDS, PDF_IMAGE_MAX_SIDE, sniffImage, saveLogo, deleteLogo, getLogo, pdfImageProblem,
+} from '../logos.js';
+import { watermarkSettings, watermarkSchema, WATERMARK_DOCS, mixedDirections } from '../watermark.js';
+import { missingGlyphs } from '../pdf.js';
 import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barcodeLookup.js';
 import { SOURCES } from '../barcodeProviders.js';
 import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
+import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
 
 const r = Router();
 
@@ -21,6 +25,7 @@ const companySchema = z.object({
   email: z.string().trim().max(200).email('Enter a valid email').or(z.literal('')),
   phone: z.string().trim().max(30).default(''),
   address: z.string().trim().max(1000).default(''),
+  taxNumber: z.string().trim().max(50).default(''), // printed in the invoice header when set
   currencySymbol: z.string().trim().min(1).max(5).default('$'),
   invoicePrefix: z.string().trim().min(1).max(10).regex(/^[A-Za-z0-9_\-/]+$/, 'Letters, numbers, _ - / only'),
 });
@@ -61,6 +66,53 @@ r.put('/payments', requirePerm('settings', 'edit'), h(async (req, res) => {
   ok(res, { clearanceMethods }, 'Payment settings saved');
 }));
 
+// Invoice print (Module 7): layout, long names, category / brand next to the name, terms. Anyone signed in
+// may read it (the invoice screen prints with it); settings editors change it.
+r.get('/print', h(async (req, res) => {
+  ok(res, await printSettings());
+}));
+
+r.put('/print', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({
+    layout: z.enum(PRINT_LAYOUTS),
+    wrapNames: z.boolean().default(false),
+    showUnderName: z.enum(SHOW_UNDER_NAME).default('none'),
+    terms: z.string().trim().max(TERMS_MAX, `Terms can be at most ${TERMS_MAX} characters`).default(''),
+  }), req.body, res);
+  if (!b) return;
+  await setSetting('print', b);
+  ok(res, b, 'Print settings saved');
+}));
+
+// Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may
+// read it (the invoice screen prints with it); settings editors change it.
+r.get('/watermark', h(async (req, res) => {
+  ok(res, await watermarkSettings());
+}));
+
+r.put('/watermark', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(watermarkSchema, req.body, res);
+  if (!b) return;
+  b.color = b.color.toLowerCase();
+  b.opacity = Math.round(b.opacity * 100) / 100;
+  b.applyTo = WATERMARK_DOCS.filter((d) => b.applyTo.includes(d)); // no repeats, fixed order
+  if (b.enabled && b.type === 'text' && !b.text) return fail(res, 422, 'Type the watermark text', { text: 'Type the watermark text' });
+  if (mixedDirections(b.text)) {
+    const msg = 'Use Hebrew or Arabic letters on their own: without Latin letters or digits in the same watermark.';
+    return fail(res, 422, msg, { text: msg });
+  }
+  const missing = missingGlyphs(b.text);
+  if (missing.length) {
+    const msg = `The PDF can't print ${missing.join(' ')} (no such letter in its font). Use other characters.`;
+    return fail(res, 422, msg, { text: msg });
+  }
+  if (b.enabled && b.type === 'image' && !(await getLogo('watermark'))) {
+    return fail(res, 422, 'Upload a watermark image first', { image: 'Upload a watermark image first' });
+  }
+  await setSetting('watermark', b);
+  ok(res, b, 'Watermark settings saved');
+}));
+
 const rawImage = express.raw({ type: () => true, limit: LOGO_MAX_BYTES });
 
 r.put('/logo/:kind', requirePerm('settings', 'edit'), rawImage, h(async (req, res) => {
@@ -70,15 +122,13 @@ r.put('/logo/:kind', requirePerm('settings', 'edit'), rawImage, h(async (req, re
   if (!buf.length) return fail(res, 422, 'Choose an image file');
   const mime = sniffImage(buf);
   if (!mime || !LOGO_TYPES[kind].includes(mime)) {
-    return fail(res, 422, kind === 'invoice' ? 'Invoice logo must be a PNG or JPG image' : 'Logo must be a PNG, JPG or WebP image');
+    const what = { invoice: 'Invoice logo', watermark: 'Watermark image' }[kind];
+    return fail(res, 422, what ? `${what} must be a PNG or JPG image` : 'Logo must be a PNG, JPG or WebP image');
   }
-  if (kind === 'invoice') {
-    // Make sure the PDF generator can actually embed it.
-    try {
-      new PDFDocument({ autoFirstPage: false }).openImage(buf);
-    } catch {
-      return fail(res, 422, 'This image could not be read. Try re-saving it as a standard PNG or JPG.');
-    }
+  if (PDF_LOGO_KINDS.includes(kind)) {
+    // The whole picture is checked: a damaged one would otherwise stop the server when a PDF is made.
+    const problem = pdfImageProblem(buf, { maxSide: PDF_IMAGE_MAX_SIDE });
+    if (problem) return fail(res, 422, problem);
   }
   const v = await saveLogo(kind, mime, buf);
   ok(res, { v }, 'Logo updated');

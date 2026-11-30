@@ -7,7 +7,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {} });
   // Logo versions are public (the login page needs them), so they're tracked outside the session state.
-  const [logos, setLogos] = useState({ dashboard: null, invoice: null });
+  const [logos, setLogos] = useState({ dashboard: null, invoice: null, watermark: null });
   const refreshLogos = useCallback(async () => {
     try {
       const { data } = await api.get('/branding');

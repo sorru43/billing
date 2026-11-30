@@ -16,7 +16,8 @@ r.get('/logo/:kind', h(async (req, res) => {
   // Versioned URLs (?v=) are immutable; unversioned ones must revalidate.
   res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
   res.set('X-Content-Type-Options', 'nosniff');
-  if (!logo) return res.type('image/svg+xml').sendFile(DEFAULT_LOGO);
+  // the watermark has no default picture
+  if (!logo) return req.params.kind === 'watermark' ? fail(res, 404, 'No watermark image') : res.type('image/svg+xml').sendFile(DEFAULT_LOGO);
   res.type(logo.mime).send(logo.buffer);
 }));
 

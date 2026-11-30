@@ -1,7 +1,7 @@
 import { query } from './db.js';
 import { getSetting } from './settings.js';
 import { config } from './config.js';
-import { invoicePdf } from './pdf.js';
+import { renderInvoicePdf } from './invoicePrint.js';
 import { sendMail, escapeHtml } from './mailer.js';
 
 const fmt = (sym, n) => `${sym}${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -20,7 +20,7 @@ export const startRetentionWindow = (db, invoiceId) =>
 export async function invoiceEmail(inv, to, { archive, pending = [] }) {
   const company = await getSetting('company');
   const sym = company.currencySymbol || '$';
-  const pdf = await invoicePdf(inv, company, { pending });
+  const pdf = await renderInvoicePdf(inv, { pending });
   const subject = archive
     ? `[Archive] Invoice ${inv.invoice_number} – ${inv.customer_name}`
     : `Invoice ${inv.invoice_number} from ${company.companyName || 'us'}`;

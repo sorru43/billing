@@ -398,7 +398,8 @@ test('fixed: every method ticked to wait names itself in the note; badge and pri
     await go(`/admin/invoices/view/${inv2.id}`);
     const badge = await page.getByText(/pending \$40\.00 \(#GIFT\)/).first().innerText();
     assert.match(badge.trim(), /^Payment pending \$40\.00 \(#GIFT\)$/);
-    assert.match(await page.locator('.invoice-sheet').innerText(), /Payment received \(pending clearance\): Payment #GIFT/);
+    // the print line names it "Other", the same as the PDF
+    assert.match(await page.locator('.invoice-sheet').innerText(), /Payment received \(pending clearance\): Other #GIFT/);
     noProblems();
   } finally {
     expectStatus(await api.put('/settings/payments', { clearanceMethods: ['check', 'bank_transfer', 'ach'] }), 200, 'restore');

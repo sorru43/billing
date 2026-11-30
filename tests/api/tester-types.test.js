@@ -3,9 +3,9 @@
 // billing_autotest_qa_types on 3789.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import zlib from 'node:zlib';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
+import { pdfPages } from '../lib/pdf.js';
 
 let srv;
 let admin;
@@ -33,75 +33,12 @@ const receiving = async (v, cost = 100, { walkIn = false } = {}) => expectStatus
   items: [{ productId: prod.id, quantity: 1, cost }],
 }), 201, 'receiving').data;
 
-// --- tiny PDF text reader (inflates the streams, maps glyphs back through each font's ToUnicode CMap) ---
-function pdfText(buf) {
-  const s = buf.toString('latin1');
-  const objs = new Map();
-  for (const m of s.matchAll(/(\d+) 0 obj\s*([\s\S]*?)endobj/g)) {
-    const body = m[2];
-    const si = body.search(/stream\r?\n/);
-    let dict = body;
-    let data = null;
-    if (si >= 0) {
-      dict = body.slice(0, si);
-      const start = si + body.slice(si).match(/^stream\r?\n/)[0].length;
-      let raw = Buffer.from(body.slice(start, body.lastIndexOf('endstream')), 'latin1');
-      if (/FlateDecode/.test(dict)) {
-        try { raw = zlib.inflateSync(raw); } catch { raw = zlib.inflateSync(raw.subarray(0, raw.length - 1)); }
-      }
-      data = raw.toString('latin1');
-    }
-    objs.set(Number(m[1]), { dict, data });
-  }
-  const hex = (h) => { let o = ''; for (let i = 0; i < h.length; i += 4) o += String.fromCharCode(parseInt(h.slice(i, i + 4), 16)); return o; };
-  const cmapOf = (txt) => {
-    const map = new Map();
-    for (const b of txt.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) for (const x of b[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) map.set(parseInt(x[1], 16), hex(x[2]));
-    for (const b of txt.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-      for (const x of b[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(\[[^\]]*\]|<[0-9a-fA-F]+>)/g)) {
-        const lo = parseInt(x[1], 16);
-        const hi = parseInt(x[2], 16);
-        if (x[3].startsWith('[')) {
-          const arr = [...x[3].matchAll(/<([0-9a-fA-F]+)>/g)].map((y) => hex(y[1]));
-          for (let c = lo; c <= hi; c++) map.set(c, arr[c - lo]);
-        } else {
-          const base = parseInt(x[3].slice(1, -1), 16);
-          for (let c = lo; c <= hi; c++) map.set(c, String.fromCharCode(base + c - lo));
-        }
-      }
-    }
-    return map;
-  };
-  const fontCmap = new Map();
-  for (const [n, o] of objs) {
-    const tu = o.dict.match(/\/ToUnicode (\d+) 0 R/);
-    if (/\/Type \/Font/.test(o.dict) && tu && objs.get(Number(tu[1]))?.data) fontCmap.set(n, cmapOf(objs.get(Number(tu[1])).data));
-  }
-  let text = '';
-  for (const [, o] of objs) {
-    if (!/\/Type \/Page\b/.test(o.dict)) continue;
-    const res = objs.get(Number(o.dict.match(/\/Resources (\d+) 0 R/)[1])).dict;
-    const fonts = Object.fromEntries([...(res.match(/\/Font <<([\s\S]*?)>>/)?.[1] || '').matchAll(/\/(\w+) (\d+) 0 R/g)].map((x) => [x[1], Number(x[2])]));
-    const content = objs.get(Number(o.dict.match(/\/Contents (\d+) 0 R/)[1])).data;
-    let cmap = null;
-    for (const t of content.matchAll(/\/(\w+) [\d.]+ Tf|\[((?:<[0-9a-fA-F]*>|\s|-?[\d.]+)*)\] TJ|<([0-9a-fA-F]*)> Tj|\bET\b/g)) {
-      if (t[1]) cmap = fontCmap.get(fonts[t[1]]);
-      else if (t[0] === 'ET') text += '\n';
-      else {
-        const parts = t[2] != null ? [...t[2].matchAll(/<([0-9a-fA-F]*)>|(-?[\d.]+)/g)] : [[null, t[3]]];
-        for (const p of parts) {
-          if (p[1] == null) { if (p[2] && Number(p[2]) < -200) text += ' '; continue; }
-          for (let i = 0; i < p[1].length; i += 4) text += cmap?.get(parseInt(p[1].slice(i, i + 4), 16)) ?? '?';
-        }
-      }
-    }
-  }
-  return text;
-}
+// The invoice PDF's text (pdfjs, tests/lib/pdf.js). A homemade reader used to be here: it now and then
+// mapped the glyphs through the wrong font and garbled the text.
 const invoicePdfText = async (id) => {
   const res = await fetch(`${srv.url}/api/invoices/${id}/pdf`, { headers: { Cookie: admin.cookie, 'X-Requested-With': 'XMLHttpRequest' } });
   assert.equal(res.status, 200);
-  return pdfText(Buffer.from(await res.arrayBuffer()));
+  return (await pdfPages(Buffer.from(await res.arrayBuffer()))).map((p) => p.text).join('\n');
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -530,9 +467,10 @@ describe('lists, filters, reports, PDF', () => {
     const c = await fx.customer(admin);
     const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 500, payment: { cash: 100, ach: 250, achReference: 'PDF-ACH', wire: 50 } });
     const text = await invoicePdfText(inv.id);
-    assert.match(text, /Received, pending clearance:\s*ACH #PDF-ACH/);
-    assert.match(text, /Received, pending clearance:\s*Wire\n/);
-    assert.match(text, /Balance Due\n\$400\.00/);
+    // compact print (Module 7) wording: "Pending clearance: <method> #ref"
+    assert.match(text, /Pending clearance:\s*ACH #PDF-ACH/);
+    assert.match(text, /Pending clearance:\s*Wire\s/);
+    assert.match(text, /Balance Due\s*\$400\.00/);
     assert.match(text, /Status: PARTIAL/);
   });
 
@@ -678,8 +616,8 @@ describe('round 2: names and module label', () => {
       assert.equal(listRow.pendingCount, 2);
       assert.equal(listRow.pendingMethod, 'zelle');
       const text = await invoicePdfText(inv.id);
-      assert.match(text, /Received, pending clearance:\s*Zelle #Z-9/);
-      assert.match(text, /Received, pending clearance:\s*Card #C-9/);
+      assert.match(text, /Pending clearance:\s*Zelle #Z-9/);
+      assert.match(text, /Pending clearance:\s*Card #C-9/);
       const o = await fx.invoice(admin, { customer: c, product: prod, amount: 10 });
       const r = expectStatus(await admin.patch(`/invoices/${o.id}/status`, { status: 'paid', amount: 10, paymentMethod: 'other', reference: 'gift card' }), 200, 'other');
       assert.equal(r.data.pending, true);

@@ -5,7 +5,7 @@ import { requirePerm, requireSuperAdmin, can } from '../auth.js';
 import { config } from '../config.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 import { getSetting } from '../settings.js';
-import { invoicePdf } from '../pdf.js';
+import { renderInvoicePdf, invoicePrintExtras } from '../invoicePrint.js';
 import { invoiceEmail, startRetentionWindow } from '../archive.js';
 import {
   receiveCustomerPayment, receiveWalkInPayment, useCustomerCredit, pendingOnInvoice, markAllocationsReversed, normalizeMethod, CUSTOMER_METHODS,
@@ -346,7 +346,14 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   const lock = await lockState(req, rows[0].id);
   if (!lock.open) return ok(res, lockedOut(rows[0], lock.request));
   const payments = await invoicePayments({ query }, rows[0].id);
-  ok(res, { ...fullOut(rows[0]), ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null });
+  // for the printed copy: the saved customer's company / tax no. and each line's category / brand
+  const extras = await invoicePrintExtras(rows[0]);
+  const out = fullOut(rows[0]);
+  out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
+  ok(res, {
+    ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber,
+    ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
+  });
 }));
 
 r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
@@ -355,7 +362,7 @@ r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
   const pending = pendingList(await invoicePayments({ query }, rows[0].id));
-  const pdf = await invoicePdf(rows[0], await getSetting('company'), { pending });
+  const pdf = await renderInvoicePdf(rows[0], { pending });
   await closeAfterPrint(req, rows[0].id); // a PDF download counts as printing it
   res.set({
     'Content-Type': 'application/pdf',
