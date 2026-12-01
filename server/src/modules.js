@@ -8,6 +8,8 @@ export const MODULE_GROUPS = [
     children: [
       { slug: 'products', moduleName: 'Products' },
       { slug: 'customers', moduleName: 'Customers' },
+      // Setting a customer's credit limit (rules.js). Admins always can.
+      { slug: 'customer_credit_limit', moduleName: 'Customer credit limit', actions: ['edit'], note: "Set or change a customer's credit limit." },
       { slug: 'categories', moduleName: 'Categories & Brands' },
       { slug: 'returns', moduleName: 'Returns' },
       { slug: 'receiving', moduleName: 'Receiving Inventory & Vendors' },
@@ -60,6 +62,7 @@ export const MODULE_GROUPS = [
       { slug: 'report_out_of_stock', moduleName: 'Out of stock', actions: ['view', 'create'] },
       { slug: 'report_price_list', moduleName: 'Price list', actions: ['view', 'create'] },
       { slug: 'report_cheques', moduleName: 'Cheque register', actions: ['view', 'create'] },
+      { slug: 'report_overrides', moduleName: 'Sales rule overrides', actions: ['view', 'create'] },
     ],
   },
   {
@@ -89,4 +92,5 @@ export const REPORT_SLUGS = {
   'out-of-stock': 'report_out_of_stock',
   'price-list': 'report_price_list',
   cheques: 'report_cheques',
+  overrides: 'report_overrides',
 };

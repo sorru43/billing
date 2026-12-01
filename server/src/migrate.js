@@ -536,6 +536,55 @@ CREATE TABLE IF NOT EXISTS payment_status_log (
   changed_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS psl_payment_idx ON payment_status_log(payment_id);
+
+-- Customer credit limit (Module 3): none, a number of open (unpaid / part-paid) invoices, or an amount owed.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS credit_limit_type text NOT NULL DEFAULT 'none';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS credit_limit_value numeric(14,2);
+DO $$ BEGIN
+  ALTER TABLE customers ADD CONSTRAINT customers_credit_limit_type_ck CHECK (credit_limit_type IN ('none', 'invoice_count', 'amount'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Sales rules (rules.js): staff ask an admin to let one exact invoice through a failed check.
+CREATE TABLE IF NOT EXISTS rule_approvals (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id     uuid REFERENCES customers(id) ON DELETE CASCADE,
+  rules           text[] NOT NULL,
+  problems        jsonb NOT NULL,
+  draft_total     numeric(14,2) NOT NULL,
+  draft_hash      text NOT NULL,              -- the customer, lines, quantities and prices it is for
+  status          text NOT NULL DEFAULT 'requested',
+  note            text NOT NULL DEFAULT '',
+  requested_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  requested_at    timestamptz NOT NULL DEFAULT now(),
+  decided_by      uuid REFERENCES users(id) ON DELETE SET NULL,
+  decided_at      timestamptz,
+  decision_note   text NOT NULL DEFAULT '',
+  valid_until     timestamptz,
+  used_invoice_id uuid
+);
+DO $$ BEGIN
+  ALTER TABLE rule_approvals ADD CONSTRAINT rule_approvals_status_ck CHECK (status IN ('requested', 'approved', 'declined', 'used'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE INDEX IF NOT EXISTS rule_approvals_status_idx ON rule_approvals(status, requested_at DESC);
+ALTER TABLE rule_approvals ADD COLUMN IF NOT EXISTS invoice_id uuid; -- set when the request is for an edit
+
+-- Every invoice let through a failed check (warning accepted, approval used, admin override), for audit.
+CREATE TABLE IF NOT EXISTS rule_overrides_log (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  invoice_id     uuid,
+  invoice_number text,
+  customer_id    uuid,
+  customer_name  text NOT NULL DEFAULT '',
+  rules          text[] NOT NULL,
+  problems       jsonb NOT NULL,
+  mode           text NOT NULL,               -- warn | approval
+  approved_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  requested_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  approval_id    uuid,
+  reason         text NOT NULL DEFAULT '',
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS rule_overrides_log_created_idx ON rule_overrides_log(created_at DESC);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

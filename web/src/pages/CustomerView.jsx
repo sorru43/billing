@@ -11,6 +11,7 @@ import MarkPaidModal from '../components/MarkPaidModal.jsx';
 import CustomerPrices from '../components/CustomerPrices.jsx';
 import { PaymentStatusBadge, methodLabel } from '../components/PaymentMethods.jsx';
 import { usePaymentActions } from '../components/PaymentActions.jsx';
+import { CreditBar } from '../components/SalesRules.jsx';
 
 const th = 'text-left px-3 py-2 text-xs font-semibold text-gray-600 uppercase';
 const td = 'px-3 py-2 text-sm text-gray-600';
@@ -97,6 +98,8 @@ export default function CustomerView() {
         <div>
           <h1 className="text-2xl font-bold text-gray-950">{c.name}</h1>
           <p className="text-sm text-gray-500">{[c.company, c.email, c.phone].filter(Boolean).join(' · ') || 'No contact details'}</p>
+          {/* credit limit use (nothing shows for a customer without a limit) */}
+          <CreditBar customerId={c.id} className="mt-2 max-w-md" />
         </div>
         <div className="flex items-center gap-2 self-start">
           {(can('customers', 'edit') || can('invoices', 'edit') || can('invoices', 'create')) && (

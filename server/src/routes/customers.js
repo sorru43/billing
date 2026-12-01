@@ -1,3 +1,4 @@
+import { creditStatus, CREDIT_LIMIT_TYPES } from '../rules.js';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
@@ -23,12 +24,29 @@ const fields = {
   priceLevel: z.enum(LEVELS, { message: 'Price level must be Selling, Top Customer or Jobber' }).default('selling'),
   notes: z.string().max(5000).default(''),
   status: z.boolean().default(true),
+  // Credit limit (rules.js): set only by admins and roles with "Customer credit limit" edit.
+  creditLimitType: z.enum(CREDIT_LIMIT_TYPES, { message: 'Credit limit must be none, invoice count or amount' }).optional(),
+  creditLimitValue: z.coerce.number().min(0).max(1e11).optional().or(z.null()),
 };
 const schema = z.object(fields);
+
+// The credit limit to save from a customer form, or null to leave it as it is. { error } when not valid.
+function creditLimitFrom(req, b) {
+  if (b.creditLimitType === undefined || !can(req, 'customer_credit_limit', 'edit')) return null;
+  if (b.creditLimitType === 'none') return { type: 'none', value: null };
+  const v = Number(b.creditLimitValue);
+  if (b.creditLimitType === 'invoice_count' && !(Number.isInteger(v) && v >= 1 && v <= 10000)) {
+    return { error: 'Enter how many unpaid invoices are allowed (a whole number, 1 or more)' };
+  }
+  const cents = Math.round(v * 100) / 100;
+  if (b.creditLimitType === 'amount' && !(cents >= 0.01)) return { error: 'Enter the most the customer may owe (at least 0.01)' };
+  return { type: b.creditLimitType, value: b.creditLimitType === 'amount' ? cents : v };
+}
 
 const out = (c) => ({
   id: c.id, name: c.name, company: c.company, email: c.email, phone: c.phone, address: c.address,
   taxNumber: c.tax_number, priceLevel: c.price_level, notes: c.notes, status: c.status, createdAt: c.created_at,
+  creditLimitType: c.credit_limit_type || 'none', creditLimitValue: c.credit_limit_value == null ? null : Number(c.credit_limit_value),
 });
 
 // Combined invoice totals per customer. Credit returns reduce what the customer owes.
@@ -272,6 +290,18 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
   });
 }));
 
+// The customer's credit limit and what counts against it (rules.js): shown on the invoice screen as
+// soon as the customer is picked, and on the customer page. The server checks again on save.
+r.get('/:id/credit-status', h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
+  if (!(can(req, 'invoices', 'create') || can(req, 'invoices', 'edit') || can(req, 'customers', 'view'))) {
+    return fail(res, 403, 'You do not have permission to do this');
+  }
+  const st = await creditStatus({ query }, req.params.id);
+  if (!st) return fail(res, 404, 'Customer not found');
+  ok(res, st);
+}));
+
 // Small balance lookup for payment screens (also allowed for cashiers who take payments on invoices).
 r.get('/:id/balance', h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
@@ -306,11 +336,13 @@ r.post('/:id/payments', h(async (req, res) => {
 r.post('/', requirePerm('customers', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
+  const limit = creditLimitFrom(req, b) || { type: 'none', value: null };
+  if (limit.error) return fail(res, 422, limit.error, { creditLimitValue: limit.error });
   try {
     const { rows } = await query(
-      `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status],
+      `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status, credit_limit_type, credit_limit_value)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, limit.type, limit.value],
     );
     ok(res, out(rows[0]), 'Customer created', 201);
   } catch (e) {
@@ -323,11 +355,16 @@ r.put('/:id', requirePerm('customers', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const b = validate(schema, req.body, res);
   if (!b) return;
+  // left as it is when not sent, or when this user may not set limits
+  const limit = creditLimitFrom(req, b);
+  if (limit?.error) return fail(res, 422, limit.error, { creditLimitValue: limit.error });
   try {
     const { rows } = await query(
-      `UPDATE customers SET name=$1, company=$2, email=$3, phone=$4, address=$5, tax_number=$6, price_level=$7, notes=$8, status=$9, updated_at=now()
+      `UPDATE customers SET name=$1, company=$2, email=$3, phone=$4, address=$5, tax_number=$6, price_level=$7, notes=$8, status=$9, updated_at=now(),
+              credit_limit_type = COALESCE($11, credit_limit_type),
+              credit_limit_value = CASE WHEN $11::text IS NULL THEN credit_limit_value ELSE $12::numeric END
         WHERE id=$10 RETURNING *`,
-      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id],
+      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id, limit ? limit.type : null, limit ? limit.value : null],
     );
     if (!rows.length) return fail(res, 404, 'Customer not found');
     ok(res, out(rows[0]), 'Customer updated');

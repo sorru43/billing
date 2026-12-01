@@ -17,7 +17,15 @@ export const PRICE_LEVELS = [
   { value: 'jobber', label: 'Jobber Price' },
 ];
 const levelLabel = (v) => PRICE_LEVELS.find((l) => l.value === v)?.label || v;
-const EMPTY = { name: '', company: '', email: '', phone: '', address: '', taxNumber: '', priceLevel: 'selling', notes: '', status: true };
+const EMPTY = {
+  name: '', company: '', email: '', phone: '', address: '', taxNumber: '', priceLevel: 'selling', notes: '', status: true,
+  creditLimitType: 'none', creditLimitValue: null,
+};
+const LIMIT_TYPES = [
+  { value: 'none', label: 'No limit' },
+  { value: 'invoice_count', label: 'Max unpaid invoices' },
+  { value: 'amount', label: 'Max amount owed' },
+];
 const round2 = (n) => Math.round(n * 100) / 100;
 const btnCls =
   'border border-gray-300 bg-white hover:bg-gray-100 text-gray-700 px-2 py-1 rounded-md shadow-sm cursor-pointer flex items-center gap-2 text-sm';
@@ -527,6 +535,36 @@ export default function Customers() {
                 <Field label="Address" htmlFor="c-address" error={errors.address}>
                   <textarea id="c-address" rows={2} maxLength={1000} value={editing.address} onChange={set('address')} className={inputCls} />
                 </Field>
+              </div>
+              {/* Credit limit (server rules.js): an invoice that crosses it is blocked, warned or needs an admin (Settings → Sales Rules) */}
+              <div className="md:col-span-2 rounded-md border border-gray-200 p-3" data-testid="credit-limit">
+                <p className="text-sm font-medium text-gray-700 mb-2">Credit limit</p>
+                {can('customer_credit_limit', 'edit') ? (
+                  <div className="flex flex-wrap items-start gap-3">
+                    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Credit limit">
+                      {LIMIT_TYPES.map((t) => (
+                        <label key={t.value} className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm cursor-pointer ${(editing.creditLimitType || 'none') === t.value ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
+                          <input type="radio" name="c-limit-type" checked={(editing.creditLimitType || 'none') === t.value}
+                            onChange={() => setEditing((c) => ({ ...c, creditLimitType: t.value }))} className="accent-purple-600" />
+                          {t.label}
+                        </label>
+                      ))}
+                    </div>
+                    {editing.creditLimitType && editing.creditLimitType !== 'none' && (
+                      <Field label={editing.creditLimitType === 'amount' ? 'Most they may owe ($)' : 'Most unpaid invoices at a time'} htmlFor="c-limit-value" error={errors.creditLimitValue}>
+                        <input id="c-limit-value" type="number" min={editing.creditLimitType === 'amount' ? 0.01 : 1} step={editing.creditLimitType === 'amount' ? 0.01 : 1}
+                          value={editing.creditLimitValue ?? ''} onChange={(e) => setEditing((c) => ({ ...c, creditLimitValue: e.target.value === '' ? null : Number(e.target.value) }))}
+                          className={`${inputCls} w-40`} />
+                      </Field>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-600">
+                    {editing.creditLimitType === 'amount' ? `Up to ${money(editing.creditLimitValue)} owed`
+                      : editing.creditLimitType === 'invoice_count' ? `Up to ${editing.creditLimitValue} unpaid invoices` : 'No limit'}
+                    <span className="text-gray-400"> · set by an admin</span>
+                  </p>
+                )}
               </div>
               <div className="md:col-span-2">
                 <Field label="Notes" htmlFor="c-notes" error={errors.notes}>

@@ -10,6 +10,7 @@ import { needsClearing, usePaymentSettings } from '../components/PaymentMethods.
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
 import { ChromeContext } from '../components/Layout.jsx';
+import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
 
 const LEVELS = [
   { value: 'selling', label: 'Selling Price', field: 'selling_price' },
@@ -916,6 +917,8 @@ export default function InvoiceCreate() {
   const [rows, setRows] = useState([newRow()]);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  // a save the server refused for a sales rule (credit limit): { body, sent, payment }
+  const [ruleRefusal, setRuleRefusal] = useState(null);
   const [grid, setGrid] = useState(null); // { matrixId, rowKey } while the matrix grid is open
   const [allowOversell, setAllowOversell] = useState(false); // admin setting: sell more than is in stock
   const [custPrices, setCustPrices] = useState(NO_PRICES);
@@ -952,6 +955,8 @@ export default function InvoiceCreate() {
     };
   }, [form.customerId]);
 
+  // the invoice's total when it was opened for editing (the credit bar shows the change)
+  const origTotal = useRef(0);
   // Editing: load the invoice into the form.
   useEffect(() => {
     if (!editing) return;
@@ -960,6 +965,7 @@ export default function InvoiceCreate() {
       .then(({ data }) => {
         const byId = new Map(data.products.map((p) => [p.id, p]));
         origQty.current = new Map();
+        origTotal.current = Number(data.total) || 0;
         for (const it of data.items) origQty.current.set(it.productId, (origQty.current.get(it.productId) || 0) + Number(it.quantity));
         setNumber(data.invoiceNumber);
         setForm({
@@ -1218,7 +1224,8 @@ export default function InvoiceCreate() {
     goStep('payment');
   };
 
-  const handleSave = async (overridePayment) => {
+  // ruleExtra: what the sales-rule popup adds when saving again (acknowledge / override / approvalId)
+  const handleSave = async (overridePayment, ruleExtra = {}) => {
     const filled = validateInvoice();
     if (!filled) {
       if (step !== 'items') goStep('items'); // show what's missing
@@ -1233,15 +1240,19 @@ export default function InvoiceCreate() {
       rate: Number(l.rate),
       remember: Boolean(form.customerId) && l.source === 'manual' && l.remember !== false,
     }));
+    // what is sent (kept for the sales-rule popup, which may ask an admin to approve exactly this)
+    const sent = editing ? { ...form, items } : { ...form, payment: activePayment, items };
     try {
       if (editing) {
         // Payments are not part of an edit: they are recorded on the invoice page.
-        const r = await api.put(`/invoices/${editId}`, { ...form, items });
+        const r = await api.put(`/invoices/${editId}`, { ...sent, ...ruleExtra });
+        setRuleRefusal(null);
         toast.success(r.message || `Invoice ${number} updated`);
         navigate(`/admin/invoices/view/${editId}`);
         return;
       }
-      const { data } = await api.post('/invoices', { ...form, payment: activePayment, items });
+      const { data } = await api.post('/invoices', { ...sent, ...ruleExtra });
+      setRuleRefusal(null);
       const kept = data.pricesRemembered;
       const pendingNote = data.pendingAmount > 0 ? `. ${money(data.pendingAmount)} is pending clearance: the invoice counts it once it clears` : '';
       toast.success(`Invoice ${data.invoiceNumber} created${kept ? `. ${kept} price${kept === 1 ? '' : 's'} saved as ${data.customerName}'s own` : ''}${pendingNote}`, { autoClose: pendingNote ? 7000 : 3000 });
@@ -1250,6 +1261,14 @@ export default function InvoiceCreate() {
       if (can('invoices', 'view')) navigate(`/admin/invoices/view/${data.id}`);
       else setSaved({ id: data.id, invoiceNumber: data.invoiceNumber, total: Number(data.total), customerName: data.customerName });
     } catch (err) {
+      // a sales rule (credit limit) stopped it: the popup explains and offers what is allowed
+      if (err.status === 409 && err.body?.problems?.length) {
+        // a new save starts a fresh popup; saving again from the popup keeps its state (the request, the note)
+        const fresh = !Object.keys(ruleExtra).length;
+        setRuleRefusal((old) => ({ body: err.body, sent, payment: activePayment, key: fresh || !old ? Date.now() : old.key }));
+        if (!fresh) toast.error(err.message);
+        return;
+      }
       const mapped = {};
       let onItems = false; // an error the items step shows (a line, the customer)
       for (const [k, v] of Object.entries(err.errors || {})) {
@@ -1394,6 +1413,8 @@ export default function InvoiceCreate() {
                     </p>
                   )}
                   {errors.customerName && <p className="text-xs text-red-600 mt-1">{errors.customerName}</p>}
+                  {/* the customer's credit limit, with this invoice added (the server checks again on save) */}
+                  {form.customerId && <CreditBar customerId={form.customerId} extra={editing ? total - origTotal.current : total} editing={editing} className="mt-2" />}
                 </div>
                 <div>
                   <input type="email" maxLength={200} placeholder="Customer email" value={form.customerEmail} onChange={set('customerEmail')} className={smallCls} />
@@ -1666,6 +1687,15 @@ export default function InvoiceCreate() {
         allowOversell={allowOversell}
       />
       <SavedInvoiceModal saved={saved} money={money} onNext={startNext} />
+      {/* a sales rule (credit limit) stopped the save: block / warn / admin approval */}
+      <SalesRulePopup
+        key={ruleRefusal?.key || 'none'}
+        refusal={ruleRefusal?.body}
+        sent={ruleRefusal?.sent}
+        editId={editing ? editId : null}
+        resend={(extra) => handleSave(ruleRefusal?.payment, extra)}
+        onClose={() => setRuleRefusal(null)}
+      />
       <ScanProblemModal problem={scanProblem} onClose={() => setScanProblem(null)} canCreate={can('products', 'create')} onCreated={addCreatedProduct} />
     </div>
   );

@@ -34,10 +34,11 @@ const ICONS = {
   'out-of-stock': <PackageX size={20} />,
   'price-list': <Tags size={20} />,
   cheques: <FileCheck size={20} />,
+  overrides: <ShieldCheck size={20} />,
 };
 
 const PRODUCT_REPORTS = ['inventory', 'low-stock', 'out-of-stock', 'price-list'];
-const DATE_REPORTS = ['unpaid', 'paid', 'cheques'];
+const DATE_REPORTS = ['unpaid', 'paid', 'cheques', 'overrides'];
 
 // Any report but Sales, on screen: its summary cards and table (GET /reports/view).
 function ReportResult({ view, loading }) {
@@ -94,6 +95,7 @@ const DESCRIPTIONS = {
   'out-of-stock': 'Products with no stock left.',
   'price-list': 'Active products with their Selling, Top Customer and Jobber prices.',
   cheques: 'Every cheque received, with its bank, date and status: pending, cleared, bounced or cancelled.',
+  overrides: 'Invoices saved past a credit limit: after a warning or with an admin approval, who asked, who approved and why.',
 };
 
 export default function Reports() {
@@ -669,10 +671,10 @@ export default function Reports() {
 
               {DATE_REPORTS.includes(reportType) && (
                 <>
-                  <Field label={reportType === 'cheques' ? 'Received from (blank = all)' : 'Invoice date from (blank = all)'} htmlFor="r-from">
+                  <Field label={reportType === 'cheques' ? 'Received from (blank = all)' : reportType === 'overrides' ? 'Date from (blank = all)' : 'Invoice date from (blank = all)'} htmlFor="r-from">
                     <DateInput id="r-from" value={otherParams.from} onChange={(v) => setOtherParams((p) => ({ ...p, from: v }))} className={inputCls} />
                   </Field>
-                  <Field label={reportType === 'cheques' ? 'Received to' : 'Invoice date to'} htmlFor="r-until">
+                  <Field label={reportType === 'cheques' ? 'Received to' : reportType === 'overrides' ? 'Date to' : 'Invoice date to'} htmlFor="r-until">
                     <DateInput
                       id="r-until"
                       min={otherParams.from || undefined}

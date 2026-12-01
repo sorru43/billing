@@ -29,14 +29,15 @@ export const PAYMENT_STATUSES = ['pending', 'cleared', 'bounced', 'cancelled'];
 // Older screens and rows say "cheque" / "bank".
 export const normalizeMethod = (m) => ({ cheque: 'check', bank: 'bank_transfer', wire: 'bank_transfer' })[m] || m;
 
-export async function paymentSettings() {
-  const s = await getSetting('payments');
+export async function paymentSettings(db = null) {
+  const s = await getSetting('payments', db);
   const list = Array.isArray(s.clearanceMethods) ? s.clearanceMethods.filter((m) => CUSTOMER_METHODS.includes(m)) : DEFAULT_CLEARANCE;
   return { clearanceMethods: list };
 }
 // 'pending' when this method waits for the bank, else 'cleared'.
-export async function statusForMethod(method) {
-  return (await paymentSettings()).clearanceMethods.includes(normalizeMethod(method)) ? 'pending' : 'cleared';
+// `db`: the transaction's client when called inside one (see getSetting)
+export async function statusForMethod(method, db = null) {
+  return (await paymentSettings(db)).clearanceMethods.includes(normalizeMethod(method)) ? 'pending' : 'cleared';
 }
 
 // --- Settlement -------------------------------------------------------------------------------
@@ -196,7 +197,7 @@ export async function receiveCustomerPayment(client, {
     if (!own || own.customer_id !== customer.id) return { error: "That invoice isn't one of this customer's invoices", status: 422 };
   }
   const m = normalizeMethod(method);
-  const st = status || (await statusForMethod(m));
+  const st = status || (await statusForMethod(m, client));
   const payment = await insertPayment(client, {
     customerId: customer.id, customerName: customer.name, amount, date, method: m, reference, notes, userId,
     status: st, invoiceId, bankName, chequeDate,
@@ -244,7 +245,7 @@ export async function receiveWalkInPayment(client, inv, {
   amount, method, date, reference = '', notes = '', userId, bankName = '', chequeDate = null, status,
 }) {
   const m = normalizeMethod(method);
-  const st = status || (await statusForMethod(m));
+  const st = status || (await statusForMethod(m, client));
   const room = Math.max(0, round2(Number(inv.total) - (Number(inv.paid_amount) || 0) - (await pendingOnInvoice(client, inv.id))));
   const recorded = Math.min(round2(amount), room);
   if (recorded <= 0) return { recorded: 0, capped: round2(amount), pending: st === 'pending' };

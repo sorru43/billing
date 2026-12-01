@@ -9,6 +9,7 @@ import {
 } from '../logos.js';
 import { watermarkSettings, watermarkSchema, WATERMARK_DOCS, mixedDirections } from '../watermark.js';
 import { missingGlyphs } from '../pdf.js';
+import { salesRules, RULE_MODES } from '../rules.js';
 import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barcodeLookup.js';
 import { SOURCES } from '../barcodeProviders.js';
 import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
@@ -82,6 +83,23 @@ r.put('/print', requirePerm('settings', 'edit'), h(async (req, res) => {
   if (!b) return;
   await setSetting('print', b);
   ok(res, b, 'Print settings saved');
+}));
+
+// Sales rules (rules.js): what happens when an invoice crosses a customer's credit limit, and how long
+// an admin's approval stays usable. Anyone signed in may read it (the invoice screen explains the
+// popup with it); settings editors change it.
+r.get('/sales-rules', h(async (req, res) => {
+  ok(res, await salesRules());
+}));
+
+r.put('/sales-rules', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({
+    creditLimitMode: z.enum(RULE_MODES, { message: 'Choose Block, Warning only or Admin approval' }),
+    approvalMinutes: z.coerce.number().int('Whole minutes only').min(5, 'At least 5 minutes').max(1440, 'At most 24 hours (1440 minutes)').default(60),
+  }), req.body, res);
+  if (!b) return;
+  await setSetting('sales_rules', b);
+  ok(res, await salesRules(), 'Sales rules saved');
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may

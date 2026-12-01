@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'react-toastify';
 import { Check, CircleCheckBig, Eye, KeyRound, Lock, Mail, Trash2, Undo2, X } from 'lucide-react';
 import { api } from '../api.js';
+import { RuleApprovalRequests } from '../components/SalesRules.jsx';
 import { confirmUnpaidInvoice, localToday } from '../unpaid.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { Avatar, ListToolbar, PageHeader, Pagination, Row, StatusBadge, Table, TableState } from '../components/ui.jsx';
@@ -163,6 +164,7 @@ export default function Invoices() {
     <div className="space-y-4">
       <PageHeader title="Invoices" actionLabel={can('invoices', 'create') && 'New Invoice'} onAction={() => navigate('/admin/invoices/create-invoice')} />
       {isAdmin && <AccessRequests onChange={list.reload} />}
+      {isAdmin && <RuleApprovalRequests />}
       {!can('invoice_history') && (
         <p className="text-xs text-gray-500 flex items-center gap-1">
           <Lock size={12} /> Invoices lock after you print, download or email them (or 30 minutes after saving). Use Request access to open one again.

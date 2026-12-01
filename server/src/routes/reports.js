@@ -9,6 +9,7 @@ import { ALERT_SQL } from '../stock.js';
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
+import { localDay } from '../balance.js';
 
 // Reports are generated in memory, emailed as PDF + CSV, and discarded.
 // Nothing about a report (contents, file, or history) is stored.
@@ -23,6 +24,7 @@ export const REPORT_TYPES = {
   'out-of-stock': 'Out of Stock Report',
   'price-list': 'Price List',
   cheques: 'Cheque Register',
+  overrides: 'Sales Rule Overrides',
 };
 
 const schema = z.object({
@@ -190,6 +192,53 @@ async function build(b, sym) {
         pending: Number(i.pending) > 0 ? money(i.pending) : '',
         owed: money(Number(i.total) - Number(i.paid)),
         late: i.days_late > 0 ? i.days_late : '',
+      })),
+    };
+  }
+
+  // Sales rule overrides (rules.js): every invoice let through a failed check, who asked, who approved, why.
+  if (b.type === 'overrides') {
+    const params = [];
+    let where = 'WHERE true';
+    if (b.from) { params.push(b.from); where += ` AND l.created_at >= $${params.length}::date`; }
+    if (b.until) { params.push(b.until); where += ` AND l.created_at < $${params.length}::date + 1`; }
+    const { rows } = await query(
+      `SELECT l.*, trim(concat(a.first_name, ' ', a.last_name)) AS approved_name, trim(concat(q.first_name, ' ', q.last_name)) AS requested_name
+         FROM rule_overrides_log l
+         LEFT JOIN users a ON a.id = l.approved_by
+         LEFT JOIN users q ON q.id = l.requested_by
+        ${where} ORDER BY l.created_at DESC LIMIT 5000`,
+      params,
+    );
+    const names = { credit_limit: 'Credit limit' };
+    return {
+      subtitle: `Invoices saved past a sales rule${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      summary: [
+        { label: 'Invoices', value: rows.length },
+        { label: 'Warnings accepted', value: rows.filter((x) => x.mode === 'warn').length },
+        { label: 'Admin approved', value: rows.filter((x) => x.mode === 'approval').length },
+      ],
+      columns: [
+        { key: 'date', label: 'Date', width: 10 },
+        { key: 'invoice', label: 'Invoice', width: 11 },
+        { key: 'customer', label: 'Customer', width: 16 },
+        { key: 'rule', label: 'Rule', width: 10 },
+        { key: 'details', label: 'Details', width: 26 },
+        { key: 'mode', label: 'How', width: 9 },
+        { key: 'approvedBy', label: 'Approved by', width: 11 },
+        { key: 'requestedBy', label: 'Asked by', width: 11 },
+        { key: 'reason', label: 'Reason', width: 16 },
+      ],
+      rows: rows.map((l) => ({
+        date: localDay(new Date(l.created_at)),
+        invoice: l.invoice_number || '',
+        customer: l.customer_name || '',
+        rule: (l.rules || []).map((x) => names[x] || x).join(', '),
+        details: (Array.isArray(l.problems) ? l.problems : []).map((p) => p.message).join(' | '),
+        mode: l.mode === 'warn' ? 'Warning accepted' : 'Admin approved',
+        approvedBy: l.approved_name || '',
+        requestedBy: l.requested_name || '',
+        reason: l.reason || '',
       })),
     };
   }

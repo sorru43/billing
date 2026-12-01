@@ -1,10 +1,11 @@
 // Thin fetch wrapper. The session lives in an httpOnly cookie, so there is no
 // token to store or attach here; the custom header satisfies the server's CSRF check.
 export class ApiError extends Error {
-  constructor(message, status, errors) {
+  constructor(message, status, errors, body) {
     super(message);
     this.status = status;
     this.errors = errors || {};
+    this.body = body || {}; // the whole reply (e.g. the sales-rule problems of a 409)
   }
 }
 
@@ -31,7 +32,7 @@ async function request(method, url, body, file) {
   }
   if (res.status === 401 && !url.startsWith('/auth/login')) onUnauthorized();
   if (!res.ok || json.success === false) {
-    throw new ApiError(json.message || `Request failed (${res.status})`, res.status, json.errors);
+    throw new ApiError(json.message || `Request failed (${res.status})`, res.status, json.errors, json);
   }
   return json;
 }
