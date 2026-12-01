@@ -14,6 +14,7 @@ import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barc
 import { SOURCES } from '../barcodeProviders.js';
 import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
 import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
+import { quotationSettings } from '../quotes.js';
 
 const r = Router();
 
@@ -111,6 +112,31 @@ r.put('/sales-rules', requirePerm('settings', 'edit'), h(async (req, res) => {
   const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
   await setSetting('sales_rules', { ...(await salesRules()), ...given });
   ok(res, await salesRules(), 'Sales rules saved');
+}));
+
+// Quotations (Module 6): number prefix, how long a quotation stays valid (or never expires), the terms a new
+// one starts with, and whether a sent (not yet approved) one may already become an invoice. Anyone signed
+// in may read it (the quotation screen uses it); settings editors change it. Fields left out keep their value.
+r.get('/quotation', h(async (req, res) => {
+  ok(res, await quotationSettings());
+}));
+
+r.put('/quotation', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const days = z.preprocess(
+    (v) => (v === null || (typeof v === 'string' && v.trim() === '') ? Number.NaN : v),
+    z.coerce.number({ message: 'Enter the number of days (1 to 365)' }).int('Whole days only').min(1, 'At least 1 day').max(365, 'At most 365 days'),
+  );
+  const b = validate(z.object({
+    prefix: z.string().trim().min(1, 'Enter a prefix').max(10, 'At most 10 characters').regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, _ and - only').optional(),
+    validityEnabled: z.boolean().optional(),
+    validityDays: days.optional(),
+    defaultTerms: z.string().max(5000, 'At most 5000 characters').optional(),
+    allowConvertWhenSent: z.boolean().optional(),
+  }), req.body, res);
+  if (!b) return;
+  const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  await setSetting('quotation', { ...(await quotationSettings()), ...given });
+  ok(res, await quotationSettings(), 'Quotation settings saved');
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may

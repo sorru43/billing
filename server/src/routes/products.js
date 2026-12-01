@@ -1,7 +1,7 @@
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { requirePerm, can } from '../auth.js';
+import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import { ALERT_SQL, DEFAULT_ALERT } from '../stock.js';
@@ -89,7 +89,7 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
 
 // Product picker for the invoice editor: active products matching name or barcode.
 r.get('/search', h(async (req, res) => {
-  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create')) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   const q = String(req.query.q || '').trim().slice(0, 100);
   const { rows } = await query(
     `${SELECT} WHERE p.status = true AND (p.matrix_id IS NULL OR m.status) AND ($1 = '' OR p.name ILIKE $2 OR p.barcode = ANY($3::text[]))
@@ -117,7 +117,7 @@ r.get('/search', h(async (req, res) => {
 // A 12-digit UPC and its 13-digit EAN form (leading 0) are the same code, so either matches.
 // When only an inactive product has it, say so: the cashier can't sell it and can't add it again.
 r.get('/scan', h(async (req, res) => {
-  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create')) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   const code = String(req.query.code || '').trim().slice(0, 64);
   if (!code) return fail(res, 422, 'Scan or enter a barcode');
   const { rows } = await query(

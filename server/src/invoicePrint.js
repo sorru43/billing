@@ -5,6 +5,7 @@ import { getSetting } from './settings.js';
 import { printSettings } from './printSettings.js';
 import { invoicePdf } from './pdf.js';
 import { watermarkFor } from './watermark.js';
+import { quoteAsPrintable } from './quotes.js';
 
 export async function invoicePrintExtras(inv) {
   const items = Array.isArray(inv.items) ? inv.items : [];
@@ -36,4 +37,15 @@ export async function renderInvoicePdf(inv, { pending = [] } = {}) {
     getSetting('company'), printSettings(), invoicePrintExtras(inv), watermarkFor('invoice'),
   ]);
   return invoicePdf(inv, company, { pending, print, extras, watermark });
+}
+
+// A quotation row (quotes.js) as a PDF: the compact layout, titled QUOTATION, with "Valid until", the
+// quotation's own terms and the quotation watermark (Settings → Watermark → which documents).
+export async function renderQuotationPdf(q) {
+  const inv = quoteAsPrintable(q);
+  const [company, print, extras, watermark] = await Promise.all([
+    getSetting('company'), printSettings(), invoicePrintExtras(inv), watermarkFor('quotation'),
+  ]);
+  const validUntil = q.valid_until ? String(q.valid_until).slice(0, 10) : null;
+  return invoicePdf(inv, company, { print, extras, watermark, quote: { validUntil, terms: q.terms } });
 }

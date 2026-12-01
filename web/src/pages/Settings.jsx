@@ -99,6 +99,7 @@ export function CompanySettings() {
       <PaymentSettings editable={editable} />
       <SalesRulesSettings editable={editable} />
       <LicenceTypesSettings editable={editable} />
+      <QuotationSettings editable={editable} />
       <PrintSettings editable={editable} />
       <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
@@ -274,6 +275,73 @@ function SalesRulesSettings({ editable }) {
               <input id="rules-minutes" type="number" required min={5} max={1440} step={1} value={s.approvalMinutes}
                 onChange={(e) => setS({ ...s, approvalMinutes: e.target.value === '' ? '' : Number(e.target.value) })} className={`${inputCls} w-32`} />
             </Field>
+          </fieldset>
+          {editable && (
+            <div className="flex justify-end">
+              <SubmitButton isLoading={saving} mode="edit" />
+            </div>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
+
+// Quotations (Module 6): number prefix, how long one stays valid, the terms a new one starts with, and
+// whether a sent (not yet approved) one may already become an invoice.
+function QuotationSettings({ editable }) {
+  const [s, setS] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState({});
+  useEffect(() => {
+    api.get('/settings/quotation').then((r) => setS(r.data)).catch((e) => toast.error(e.message));
+  }, []);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setErrors({});
+    try {
+      // the days box is hidden while quotations don't expire: an emptied one is not sent
+      const { validityDays, ...rest } = s;
+      const r = await api.put('/settings/quotation', !s.validityEnabled && validityDays === '' ? rest : s);
+      setS(r.data);
+      toast.success(r.message);
+    } catch (err) {
+      setErrors(err.errors || {});
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="quotation-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-1">Quotations</h3>
+      <p className="text-sm text-gray-500 mb-4">Quotations change no stock or balance. Past their valid-until date they expire (an admin can extend them).</p>
+      {s === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <form onSubmit={save} className="space-y-4">
+          <fieldset disabled={!editable || saving} className="space-y-4">
+            <Field label="Number prefix" htmlFor="quote-prefix" error={errors.prefix}>
+              <input id="quote-prefix" required maxLength={10} value={s.prefix} onChange={(e) => setS({ ...s, prefix: e.target.value })} className={`${inputCls} w-40`} />
+            </Field>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={s.validityEnabled} onChange={(e) => setS({ ...s, validityEnabled: e.target.checked })} className="h-4 w-4 accent-purple-600" />
+              Quotations expire
+            </label>
+            {s.validityEnabled && (
+              <Field label="Valid for (days)" htmlFor="quote-days" error={errors.validityDays}>
+                <input id="quote-days" type="number" required min={1} max={365} step={1} value={s.validityDays}
+                  onChange={(e) => setS({ ...s, validityDays: e.target.value === '' ? '' : Number(e.target.value) })} className={`${inputCls} w-32`} />
+              </Field>
+            )}
+            <Field label="Terms a new quotation starts with" htmlFor="quote-terms-default" error={errors.defaultTerms}>
+              <textarea id="quote-terms-default" rows={3} maxLength={5000} value={s.defaultTerms} onChange={(e) => setS({ ...s, defaultTerms: e.target.value })} className={inputCls} />
+            </Field>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={s.allowConvertWhenSent} onChange={(e) => setS({ ...s, allowConvertWhenSent: e.target.checked })} className="h-4 w-4 accent-purple-600" />
+              Allow Convert to Invoice on a sent quotation (before it is approved)
+            </label>
           </fieldset>
           {editable && (
             <div className="flex justify-end">

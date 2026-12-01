@@ -1,7 +1,7 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, Box, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, Box, FileText, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
 } from 'lucide-react';
 import { useAuth, Logo } from '../auth.jsx';
 import { useI18n, LanguageSelector } from '../i18n.jsx';
@@ -34,6 +34,17 @@ const MENU = [
     addPath: '/admin/invoices/create-invoice',
     createKey: 'nav.new_invoice',
     createTitle: 'New Invoice',
+  },
+  {
+    type: 'link',
+    to: '/admin/quotations',
+    icon: <FileText size={16} />,
+    key: 'nav.quotations',
+    title: 'Quotations',
+    slug: 'quotations',
+    addPath: '/admin/quotations/create',
+    createKey: 'nav.new_quotation',
+    createTitle: 'New Quotation',
   },
   {
     type: 'collapsible',

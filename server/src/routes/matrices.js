@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { requirePerm, can } from '../auth.js';
+import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
 
@@ -155,7 +155,7 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
 
 // Grid for the invoice editor: allowed for anyone who can make invoices.
 r.get('/:id/grid', h(async (req, res) => {
-  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view')) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   if (!isUuid(req.params.id)) return fail(res, 404, 'Matrix item not found');
   const m = await loadMatrix(req.params.id);
   if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');

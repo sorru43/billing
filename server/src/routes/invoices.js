@@ -12,16 +12,16 @@ import {
   lockInvoice, allocationsToCredit, localDay, paymentSettings,
 } from '../balance.js';
 import { checkInvoiceRules, resolveProblems, recordPass, draftHash, salesRules } from '../rules.js';
-import { rememberPrices, autoRates } from '../customerPrices.js';
+import { rememberPrices } from '../customerPrices.js';
+import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProductOut } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
+import { quotationSettings, convertProblem } from '../quotes.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
 } from '../invoiceAccess.js';
 
 const r = Router();
-const PRICE_FIELD = { selling: 'selling_price', top_customer: 'top_customer_price', jobber: 'jobber_price' };
-const round2 = (n) => Math.round(n * 100) / 100;
 const dateStr = isoDate;
 
 const schema = z.object({
@@ -68,6 +68,8 @@ const schema = z.object({
   acknowledge: z.array(z.string().max(40)).max(10).default([]),
   override: z.object({ rules: z.array(z.string().max(40)).max(10), reason: z.string().trim().max(500).default('') }).optional(),
   approvalId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+  // "Convert to Invoice": the approved quotation this invoice is made from (its prices stand as quoted)
+  quotationId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   items: z
     .array(
       z.object({
@@ -178,6 +180,7 @@ const fullOut = (i) => ({
   taxTotal: i.tax_total,
   notes: i.notes,
   editedAt: i.edited_at || null,
+  quotationId: i.quotation_id || null,
 });
 
 // What a locked-out cashier may see: enough to recognise the invoice and ask for access.
@@ -191,67 +194,8 @@ const lockedOut = (i, request) => ({
   accessRequest: request || null,
 });
 
-// Invoice lines and totals from the posted rows. Totals are always computed here; the screen's are display only.
-function buildLines(b, byId) {
-  let subtotal = 0, discountTotal = 0, taxTotal = 0;
-  const items = b.items.map((it) => {
-    const p = byId.get(it.productId);
-    const gross = round2(it.quantity * it.rate);
-    const discount = Math.min(round2(it.discount), gross);
-    const taxable = gross - discount;
-    const tax = round2((taxable * it.taxRate) / 100);
-    subtotal += gross; discountTotal += discount; taxTotal += tax;
-    return {
-      productId: p.id, name: p.name, barcode: p.barcode || '', description: it.description, quantity: it.quantity,
-      listPrice: Number(p[PRICE_FIELD[b.priceLevel]]), rate: it.rate, discount, taxRate: it.taxRate, tax,
-      amount: round2(taxable + tax),
-    };
-  });
-  return {
-    items,
-    subtotal: round2(subtotal),
-    discountTotal: round2(discountTotal),
-    taxTotal: round2(taxTotal),
-    total: round2(subtotal - discountTotal + taxTotal),
-  };
-}
-
 const pricesNote = (n) => `${n} price${n === 1 ? '' : 's'} saved as this customer's own`;
 
-// Level, for everyone: the picked customer's own level (set on the customer), else Selling. There is no
-// level choice on the invoice screen; an edit may keep the level the invoice was saved with.
-// Prices, for staff without "Change prices on invoices" (modules.js): each line must be the price the
-// screen puts there by itself (autoRates); an edit may also keep a price the product already had on the
-// saved invoice. No discounts, and nothing is remembered as a customer price.
-// Changes b.priceLevel and the items' remember flags; returns line errors or null.
-async function applyPriceRules(client, req, b, byId, saved = null) {
-  const picked = b.customerId ? (await client.query(`SELECT price_level FROM customers WHERE id=$1`, [b.customerId])).rows[0] : null;
-  const own = picked?.price_level || 'selling';
-  if (b.priceLevel !== own && b.priceLevel !== saved?.price_level) b.priceLevel = own;
-  if (can(req, 'invoice_prices', 'view')) return null;
-  const rateOf = await autoRates(client, { customerId: picked ? b.customerId : null, byId, priceLevel: b.priceLevel });
-  const kept = new Map(); // productId -> rates it had on the saved invoice
-  for (const it of saved?.items || []) {
-    if (!kept.has(it.productId)) kept.set(it.productId, new Set());
-    kept.get(it.productId).add(round2(Number(it.rate)));
-  }
-  const errors = {};
-  b.items.forEach((it, idx) => {
-    it.remember = false;
-    const p = byId.get(it.productId);
-    if (!p) return;
-    const auto = rateOf(it.productId);
-    const rate = round2(it.rate);
-    if (rate !== auto && !kept.get(it.productId)?.has(rate)) {
-      errors[`items.${idx}.rate`] = `Your role can't change prices: "${p.name}" is ${auto.toFixed(2)}. Remove the line and add it again.`;
-    } else if (round2(it.discount) > 0) {
-      errors[`items.${idx}.rate`] = `Your role can't give discounts on "${p.name}"`;
-    }
-  });
-  return Object.keys(errors).length ? errors : null;
-}
-
-// Link to the saved customer: the one picked, else a match by email, else by a unique exact name.
 // The payments typed on the invoice screen, one entry per method.
 function paymentEntries(b) {
   const payEntries = [];
@@ -295,19 +239,6 @@ function owedAfterPayments(b, total, clearanceMethods) {
   let paidNow = payEntries.filter((p) => clears(p.method)).reduce((a, p) => a + p.amount, 0);
   if (!notPaid && !payEntries.length && b.status === 'paid' && clears('other')) paidNow = total;
   return round2(total - paidNow);
-}
-
-async function resolveCustomer(client, b) {
-  if (b.customerId) {
-    const picked = (await client.query(`SELECT id FROM customers WHERE id=$1`, [b.customerId])).rows[0]?.id;
-    if (picked) return picked;
-  }
-  if (b.customerEmail) {
-    const byEmail = (await client.query(`SELECT id FROM customers WHERE lower(email)=lower($1)`, [b.customerEmail])).rows[0]?.id;
-    if (byEmail) return byEmail;
-  }
-  const m = (await client.query(`SELECT id FROM customers WHERE lower(trim(name))=lower(trim($1)) LIMIT 2`, [b.customerName])).rows;
-  return m.length === 1 ? m[0].id : null;
 }
 
 // Opening, printing or emailing one invoice. Its creator (and anyone an admin approved) holds an open
@@ -452,6 +383,9 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   const extras = await invoicePrintExtras(rows[0]);
   const out = fullOut(rows[0]);
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
+  if (rows[0].quotation_id) {
+    out.quotationNumber = (await query(`SELECT quote_number FROM quotations WHERE id = $1`, [rows[0].quotation_id])).rows[0]?.quote_number || null;
+  }
   ok(res, {
     ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber,
     ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
@@ -479,10 +413,22 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   if (!b) return;
   // Admin setting: allow selling more than is in stock (stock then goes below zero until received).
   const allowOversell = (await getSetting('inventory')).allowOutOfStockSales === true;
-  const [rules, { clearanceMethods }] = await Promise.all([salesRules(), paymentSettings()]);
+  if (b.quotationId && !can(req, 'quotation_convert', 'view')) return fail(res, 403, 'Your role can\'t convert quotations to invoices');
+  const [rules, { clearanceMethods }, quoteRules] = await Promise.all([salesRules(), paymentSettings(), quotationSettings()]);
   const result = await tx(async (client) => {
+    // Converting a quotation: it is locked first (only quotation routes lock quotations, never with a
+    // customer), so two saves can't both convert it.
+    let quote = null;
+    if (b.quotationId) {
+      quote = (await client.query(`SELECT * FROM quotations WHERE id = $1 FOR UPDATE`, [b.quotationId])).rows[0];
+      const problem = convertProblem(quote, quoteRules);
+      if (problem) return { status: quote ? 422 : 404, message: problem };
+    }
     // Lock order everywhere: customer, invoice, products (see balance.js), so two saves never deadlock.
     const customerId = await resolveCustomer(client, b);
+    if (quote?.customer_id && customerId !== quote.customer_id) {
+      return { status: 422, message: `Quotation ${quote.quote_number} is for ${quote.customer_name}: the invoice has to be for the same customer` };
+    }
     if (customerId) await client.query(`SELECT id FROM customers WHERE id=$1 FOR UPDATE`, [customerId]);
     const ids = [...new Set(b.items.map((i) => i.productId))];
     // Lock the product rows so two invoices cannot oversell the same stock.
@@ -498,7 +444,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       if (!p || !p.status || p.matrix_status === false) errors[`items.${idx}.productId`] = 'Product not found or inactive';
       else if (!allowOversell && needed.get(p.id) > p.quantity) errors[`items.${idx}.quantity`] = `Only ${p.quantity} of "${p.name}" in stock`;
     });
-    Object.assign(errors, (await applyPriceRules(client, req, b, byId)) || {});
+    Object.assign(errors, (await applyPriceRules(client, req, b, byId, null, quote)) || {});
     if (Object.keys(errors).length) return { errors };
 
     const { items, subtotal, discountTotal, taxTotal, total } = buildLines(b, byId);
@@ -574,6 +520,14 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
         if (r.pending) pendingAmount = round2(pendingAmount + r.recorded);
       }
     }
+    if (quote) {
+      await client.query(`UPDATE invoices SET quotation_id = $1 WHERE id = $2`, [quote.id, invoiceId]);
+      await client.query(
+        `UPDATE quotations SET status = 'converted', converted_invoice_id = $1, converted_invoice_number = $2, converted_at = now(), updated_at = now()
+          WHERE id = $3`,
+        [invoiceId, number, quote.id],
+      );
+    }
     rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
     await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });
 
@@ -581,6 +535,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   });
   if (result.refuse) return res.status(result.refuse.status).json(result.refuse.body);
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
+  if (!result.invoice) return fail(res, result.status, result.message);
   let msg = result.remembered ? `Invoice created. ${pricesNote(result.remembered)}` : 'Invoice created';
   if (result.pendingAmount > 0) msg += `. ${result.pendingAmount.toFixed(2)} is pending clearance: the invoice counts it as paid once it clears`;
   ok(res, { ...fullOut(result.invoice), pricesRemembered: result.remembered, pendingAmount: result.pendingAmount }, msg, 201);
@@ -699,19 +654,6 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
 // Stock follows the change (old quantities go back, new ones come off). Money already paid stays
 // paid: if the new total is lower, a saved customer gets the extra as credit (used on their other
 // bills first); for a walk-in the edit is refused, since there is nowhere to keep it.
-
-const editProductOut = (p) => ({
-  id: p.id,
-  name: p.name,
-  barcode: p.barcode || '',
-  description: p.description,
-  quantity: p.quantity,
-  selling_price: p.selling_price,
-  top_customer_price: p.top_customer_price,
-  jobber_price: p.jobber_price,
-  status: p.status,
-  matrix: p.matrix_id ? { id: p.matrix_id, name: p.matrix_name, option1: p.option1, option2: p.option2 } : null,
-});
 
 async function returnsFor(db, invoiceId) {
   return (await db.query(`SELECT return_number FROM returns WHERE invoice_id = $1 ORDER BY created_at`, [invoiceId])).rows.map((x) => x.return_number);

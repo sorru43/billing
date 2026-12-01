@@ -31,6 +31,8 @@ import Payments from './pages/Payments.jsx';
 import PendingPayments from './pages/PendingPayments.jsx';
 import InvoiceCreate from './pages/InvoiceCreate.jsx';
 import InvoiceView from './pages/InvoiceView.jsx';
+import Quotations from './pages/Quotations.jsx';
+import QuotationView from './pages/QuotationView.jsx';
 import Roles from './pages/Roles.jsx';
 import RolePermissions from './pages/RolePermissions.jsx';
 import Users from './pages/Users.jsx';
@@ -144,6 +146,10 @@ export default function App() {
               <Route path="invoices/create-invoice" element={g('invoices', <InvoiceCreate />, 'create')} />
               <Route path="invoices/view/:id" element={g('invoices', <InvoiceView />)} />
               <Route path="invoices/edit/:id" element={g('invoices', <InvoiceCreate />, 'edit')} />
+              <Route path="quotations" element={g('quotations', <Quotations />)} />
+              <Route path="quotations/create" element={g('quotations', <InvoiceCreate key="new-quote" kind="quote" />, 'create')} />
+              <Route path="quotations/edit/:id" element={g('quotations', <InvoiceCreate key="edit-quote" kind="quote" />, 'edit')} />
+              <Route path="quotations/view/:id" element={g('quotations', <QuotationView />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
               <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
               <Route

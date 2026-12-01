@@ -27,6 +27,8 @@ import dashboardRoutes from './routes/dashboard.js';
 import brandingRoutes from './routes/branding.js';
 import ruleApprovalRoutes from './routes/ruleApprovals.js';
 import licenceTypeRoutes from './routes/licenceTypes.js';
+import quotationRoutes from './routes/quotations.js';
+import { expireQuotations } from './quotes.js';
 
 const app = express();
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
@@ -72,6 +74,7 @@ api.use('/customers', customerRoutes);
 api.use('/invoices', invoiceRoutes);
 api.use('/rule-approvals', ruleApprovalRoutes);
 api.use('/licence-types', licenceTypeRoutes);
+api.use('/quotations', quotationRoutes);
 api.use('/payments', paymentRoutes);
 api.use('/vendors', vendorRoutes);
 api.use('/receivings', receivingRoutes);
@@ -110,4 +113,8 @@ app.listen(config.port, '127.0.0.1', () => {
   // Every 5 minutes: email invoices paid more than the retention window ago to the archive address, then delete them.
   purgeExpiredInvoices();
   setInterval(purgeExpiredInvoices, 5 * 60 * 1000).unref();
+  // Quotations past their valid-until date become expired (also checked whenever they are opened).
+  const expire = () => expireQuotations().catch((e) => console.error('quotation expiry:', e.message));
+  expire();
+  setInterval(expire, 5 * 60 * 1000).unref();
 });

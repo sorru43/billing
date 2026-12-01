@@ -102,9 +102,11 @@ const METHOD_NAMES = { check: 'Cheque', cheque: 'Cheque', bank_transfer: 'Wire',
 // but do not count as paid: Balance Due stays the full unpaid amount until they clear.
 // `print`: Settings → Invoice Print (printSettings.js); `extras`: invoicePrintExtras() (invoicePrint.js).
 // `watermark`: watermarkFor('invoice') (watermark.js), or null for none.
-export async function invoicePdf(inv, company, { pending = [], print = {}, extras = {}, watermark = null } = {}) {
-  if (print.layout === 'classic') return classicInvoicePdf(inv, company, { pending, watermark });
-  return compactInvoicePdf(inv, company, { pending, print, extras, watermark });
+// `quote`: { validUntil, terms } prints a quotation (always the compact layout): QUOTATION, "Valid until",
+// its own terms, and no payment lines (quotes.js quoteAsPrintable gives the row the invoice's shape).
+export async function invoicePdf(inv, company, { pending = [], print = {}, extras = {}, watermark = null, quote = null } = {}) {
+  if (print.layout === 'classic' && !quote) return classicInvoicePdf(inv, company, { pending, watermark });
+  return compactInvoicePdf(inv, company, { pending, print, extras, watermark, quote });
 }
 
 // --- Watermark (Module 5) ----------------------------------------------------------------------------
@@ -340,7 +342,7 @@ async function drawCompactLogo(doc, x, y, h, maxW) {
   return 0;
 }
 
-async function compactInvoicePdf(inv, company, { pending = [], print = {}, extras = {}, watermark = null, onPage } = {}) {
+async function compactInvoicePdf(inv, company, { pending = [], print = {}, extras = {}, watermark = null, onPage, quote = null } = {}) {
   const sym = company.currencySymbol || '$';
   const doc = new PDFDocument({ size: 'A4', margin: 0, bufferPages: true });
   doc.registerFont('body', FONT);
@@ -377,13 +379,14 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
   ly = Math.max(ly, y + C.logo);
 
   doc.font('bold').fontSize(14).fillColor(C.ink);
-  txt('INVOICE', L, y, { width: W, align: 'right' });
+  txt(quote ? 'QUOTATION' : 'INVOICE', L, y, { width: W, align: 'right' });
   let ry = y + 19;
   doc.fontSize(9.5);
   txt(inv.invoice_number, L, ry, { width: W, align: 'right' });
   ry += 13;
   doc.font('body').fontSize(C.font).fillColor(C.muted);
   txt(`Date: ${fmtDate(inv.invoice_date)}`, L, ry, { width: W, align: 'right' }); ry += 11;
+  if (quote?.validUntil) { txt(`Valid until: ${fmtDate(quote.validUntil)}`, L, ry, { width: W, align: 'right' }); ry += 11; }
   if (inv.due_date) { txt(`Due: ${fmtDate(inv.due_date)}`, L, ry, { width: W, align: 'right' }); ry += 11; }
   pageTops.push({ x: L, y: ry, w: W, align: 'right' }); // "Page 1 of N"
   ry += 11;
@@ -421,7 +424,7 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
   const caption = (yy) => {
     doc.font('body').fontSize(C.small).fillColor(C.faint);
     const sep = ' · ';
-    const invoice = `Invoice ${inv.invoice_number}`;
+    const invoice = `${quote ? 'Quotation' : 'Invoice'} ${inv.invoice_number}`;
     const names = [company.companyName, inv.customer_name].map((s) => String(s || '').trim());
     const shown = names.filter(Boolean).length;
     let room = W - 90 - doc.widthOfString(invoice) - shown * doc.widthOfString(sep);
@@ -484,9 +487,12 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     ...(Number(inv.discount_total) > 0 ? [['Discount', `−${money2(inv.discount_total)}`]] : []),
     ...(Number(inv.tax_total) > 0 ? [['Tax', money2(inv.tax_total)]] : []),
     ['Total', money2(total), 'bold'],
-    ...(paid > 0 ? [['Paid (cleared)', money2(paid)]] : []),
-    ...pending.map((p) => [`Pending clearance: ${METHOD_NAMES[p.method] || 'Payment'}${p.reference ? ` #${p.reference}` : ''}`, money2(p.amount), 'pending']),
-    ['Balance Due', money2(inv.status === 'paid' ? 0 : due), 'bold'],
+    // a quotation asks for no money yet: no paid / pending / balance lines
+    ...(quote ? [] : [
+      ...(paid > 0 ? [['Paid (cleared)', money2(paid)]] : []),
+      ...pending.map((p) => [`Pending clearance: ${METHOD_NAMES[p.method] || 'Payment'}${p.reference ? ` #${p.reference}` : ''}`, money2(p.amount), 'pending']),
+      ['Balance Due', money2(inv.status === 'paid' ? 0 : due), 'bold'],
+    ]),
   ];
   const TW = 210;
   // a pending line wraps, so a long cheque / wire / ACH reference prints in full; the others are one line
@@ -496,12 +502,12 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     return wrapLines(doc, label, TW - doc.widthOfString(value) - 8);
   });
   const rowH = (i) => (rightRows[i][2] === 'bold' ? 15 : 11 + (rightLines[i].length - 1) * 9);
-  const rightH = rightRows.reduce((a, r, i) => a + rowH(i), 0) + 11; // + the status line
+  const rightH = rightRows.reduce((a, r, i) => a + rowH(i), 0) + (quote ? 0 : 11); // + the status line
   const leftW = W - TW - 16;
   // the left column, line by line: notes and terms are printed in full (never cut)
   doc.font('body').fontSize(C.small);
   const left = [{ kind: 'count', text: `Total items: ${items.length} · Total qty: ${num(totalQty, 0)}`, h: 12 }];
-  for (const [title, body] of [['Notes', inv.notes], ['Terms', print.terms]]) {
+  for (const [title, body] of [['Notes', inv.notes], ['Terms', quote ? quote.terms : print.terms]]) {
     if (!String(body || '').trim()) continue;
     left.push({ kind: 'title', text: title, title, h: 10 });
     const ls = wrapLines(doc, body, leftW);
@@ -580,8 +586,10 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     txt(value, sx, sy, { width: TW, align: 'right' });
     sy += rowH(i) - (kind === 'bold' ? 3 : 0);
   });
-  doc.font('body').fontSize(C.small).fillColor(C.faint);
-  txt(`Status: ${String(inv.status).toUpperCase()}`, sx, sy + 2, { width: TW, align: 'right' });
+  if (!quote) {
+    doc.font('body').fontSize(C.small).fillColor(C.faint);
+    txt(`Status: ${String(inv.status).toUpperCase()}`, sx, sy + 2, { width: TW, align: 'right' });
+  }
 
   let ty = y;
   let restH = leftH;

@@ -55,7 +55,10 @@ function noteLines(text) {
 // Number and code columns are as wide as their longest value, so they are never cut; the description
 // takes the rest. The totals sit in the table's last row, so a page holding only the totals still has
 // the slim line. The browser can't count pages, so "Page x of N" is on the PDF only.
-export default function CompactInvoicePrint({ inv, company, settings }) {
+// `quote`: { validUntil, terms } prints a quotation the same way (pdf.js does too): QUOTATION, "Valid until",
+// the quotation's own terms, and no paid / pending / balance lines.
+export default function CompactInvoicePrint({ inv, company, settings, quote = null }) {
+  const terms = quote ? quote.terms : settings.terms;
   const noun = useClearanceNoun();
   const sym = company?.currencySymbol || '$';
   const items = inv.items || [];
@@ -83,7 +86,7 @@ export default function CompactInvoicePrint({ inv, company, settings }) {
   const keepFrom = Math.max(0, items.length - 3);
   // Notes / terms longer than about a page can't be kept in one piece: then the block isn't held
   // together and simply runs on after the lines (as in the PDF), instead of leaving a page empty.
-  const leftPt = 12 + [inv.notes, settings.terms].reduce((a, t) => a + (String(t || '').trim() ? 13 + noteLines(t) * 9 : 0), 0);
+  const leftPt = 12 + [inv.notes, terms].reduce((a, t) => a + (String(t || '').trim() ? 13 + noteLines(t) * 9 : 0), 0);
   const longEnd = leftPt > 600;
   const row = (it, i) => {
     const extra = extraOf(it);
@@ -106,6 +109,46 @@ export default function CompactInvoicePrint({ inv, company, settings }) {
     );
   };
 
+  const notesBlock = (
+    <div className="cp-notes">
+      <div className="cp-muted">Total items: {items.length} · Total qty: {num(totalQty, 0)}</div>
+      {String(inv.notes || '').trim() && (
+        <>
+          <h4>Notes</h4>
+          <p>{inv.notes}</p>
+        </>
+      )}
+      {String(terms || '').trim() && (
+        <>
+          <h4>Terms</h4>
+          <p>{terms}</p>
+        </>
+      )}
+    </div>
+  );
+  const totalsBlock = (
+    <div className="cp-totals">
+      <div className="cp-t"><span>Subtotal</span><span>{money(inv.subtotal)}</span></div>
+      {Number(inv.discountTotal) > 0 && <div className="cp-t"><span>Discount</span><span>−{money(inv.discountTotal)}</span></div>}
+      {Number(inv.taxTotal) > 0 && <div className="cp-t"><span>Tax</span><span>{money(inv.taxTotal)}</span></div>}
+      <div className="cp-t cp-strong"><span>Total</span><span>{money(total)}</span></div>
+      {/* a quotation asks for no money yet */}
+      {!quote && (
+        <>
+          {paid > 0 && <div className="cp-t"><span>Paid (cleared)</span><span>{money(paid)}</span></div>}
+          {pending.map((p) => (
+            <div key={p.id} className="cp-t cp-pending" data-testid="print-pending-line">
+              <span>Pending clearance: {p.method === 'other' ? 'Other' : noun(p.method)}{p.reference ? ` #${p.reference}` : ''}</span>
+              <span>{money(p.amount)}</span>
+            </div>
+          ))}
+          <div className="cp-t cp-strong"><span>Balance Due</span><span>{money(due)}</span></div>
+          <div className="cp-status">Status: {String(inv.status).toUpperCase()}</div>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className={`cp print-only${settings.wrapNames ? ' cp-wrap' : ''}`} data-testid="compact-print">
       <div className="cp-head">
@@ -119,9 +162,10 @@ export default function CompactInvoicePrint({ inv, company, settings }) {
           </div>
         </div>
         <div className="cp-meta">
-          <div className="cp-title">INVOICE</div>
+          <div className="cp-title">{quote ? 'QUOTATION' : 'INVOICE'}</div>
           <div className="cp-number">{inv.invoiceNumber}</div>
           <div className="cp-muted">Date: {formatDate(inv.invoiceDate)}</div>
+          {quote?.validUntil && <div className="cp-muted">Valid until: {formatDate(quote.validUntil)}</div>}
           {inv.dueDate && <div className="cp-muted">Due: {formatDate(inv.dueDate)}</div>}
         </div>
       </div>
@@ -146,7 +190,7 @@ export default function CompactInvoicePrint({ inv, company, settings }) {
               {/* the invoice number always shows in full; long names are cut first */}
               <div className="cp-cap">
                 {company?.companyName && <><span className="cp-cap-name">{company.companyName}</span><span className="cp-cap-sep">{' · '}</span></>}
-                <span className="cp-cap-inv">Invoice {inv.invoiceNumber}</span>
+                <span className="cp-cap-inv">{quote ? 'Quotation' : 'Invoice'} {inv.invoiceNumber}</span>
                 {inv.customerName && <><span className="cp-cap-sep">{' · '}</span><span className="cp-cap-name">{inv.customerName}</span></>}
               </div>
             </th>
@@ -170,73 +214,7 @@ export default function CompactInvoicePrint({ inv, company, settings }) {
               {/* Notes that run on to another page: the money first (kept whole), the notes under it at full width,
                   so they can start right under the lines. Otherwise the notes sit beside the money. */}
               <div className={`cp-bottom${longEnd ? ' cp-bottom-long' : ''}`} data-testid="print-bottom">
-                {longEnd ? (
-                  <>
-                <div className="cp-totals">
-                  <div className="cp-t"><span>Subtotal</span><span>{money(inv.subtotal)}</span></div>
-                  {Number(inv.discountTotal) > 0 && <div className="cp-t"><span>Discount</span><span>−{money(inv.discountTotal)}</span></div>}
-                  {Number(inv.taxTotal) > 0 && <div className="cp-t"><span>Tax</span><span>{money(inv.taxTotal)}</span></div>}
-                  <div className="cp-t cp-strong"><span>Total</span><span>{money(total)}</span></div>
-                  {paid > 0 && <div className="cp-t"><span>Paid (cleared)</span><span>{money(paid)}</span></div>}
-                  {pending.map((p) => (
-                    <div key={p.id} className="cp-t cp-pending" data-testid="print-pending-line">
-                      <span>Pending clearance: {p.method === 'other' ? 'Other' : noun(p.method)}{p.reference ? ` #${p.reference}` : ''}</span>
-                      <span>{money(p.amount)}</span>
-                    </div>
-                  ))}
-                  <div className="cp-t cp-strong"><span>Balance Due</span><span>{money(due)}</span></div>
-                  <div className="cp-status">Status: {String(inv.status).toUpperCase()}</div>
-                </div>
-                <div className="cp-notes">
-                  <div className="cp-muted">Total items: {items.length} · Total qty: {num(totalQty, 0)}</div>
-                  {String(inv.notes || '').trim() && (
-                    <>
-                      <h4>Notes</h4>
-                      <p>{inv.notes}</p>
-                    </>
-                  )}
-                  {String(settings.terms || '').trim() && (
-                    <>
-                      <h4>Terms</h4>
-                      <p>{settings.terms}</p>
-                    </>
-                  )}
-                </div>
-                  </>
-                ) : (
-                  <>
-                <div className="cp-notes">
-                  <div className="cp-muted">Total items: {items.length} · Total qty: {num(totalQty, 0)}</div>
-                  {String(inv.notes || '').trim() && (
-                    <>
-                      <h4>Notes</h4>
-                      <p>{inv.notes}</p>
-                    </>
-                  )}
-                  {String(settings.terms || '').trim() && (
-                    <>
-                      <h4>Terms</h4>
-                      <p>{settings.terms}</p>
-                    </>
-                  )}
-                </div>
-                <div className="cp-totals">
-                  <div className="cp-t"><span>Subtotal</span><span>{money(inv.subtotal)}</span></div>
-                  {Number(inv.discountTotal) > 0 && <div className="cp-t"><span>Discount</span><span>−{money(inv.discountTotal)}</span></div>}
-                  {Number(inv.taxTotal) > 0 && <div className="cp-t"><span>Tax</span><span>{money(inv.taxTotal)}</span></div>}
-                  <div className="cp-t cp-strong"><span>Total</span><span>{money(total)}</span></div>
-                  {paid > 0 && <div className="cp-t"><span>Paid (cleared)</span><span>{money(paid)}</span></div>}
-                  {pending.map((p) => (
-                    <div key={p.id} className="cp-t cp-pending" data-testid="print-pending-line">
-                      <span>Pending clearance: {p.method === 'other' ? 'Other' : noun(p.method)}{p.reference ? ` #${p.reference}` : ''}</span>
-                      <span>{money(p.amount)}</span>
-                    </div>
-                  ))}
-                  <div className="cp-t cp-strong"><span>Balance Due</span><span>{money(due)}</span></div>
-                  <div className="cp-status">Status: {String(inv.status).toUpperCase()}</div>
-                </div>
-                  </>
-                )}
+                {longEnd ? <>{totalsBlock}{notesBlock}</> : <>{notesBlock}{totalsBlock}</>}
               </div>
             </td>
           </tr>

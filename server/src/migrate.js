@@ -615,6 +615,43 @@ CREATE TABLE IF NOT EXISTS customer_licences (
 );
 CREATE INDEX IF NOT EXISTS customer_licences_cust_idx ON customer_licences(customer_id);
 CREATE INDEX IF NOT EXISTS customer_licences_expiry_idx ON customer_licences(expiry_date);
+
+-- Quotations (Module 6): made like an invoice, sent to the customer, approved / rejected, and converted
+-- into one invoice. They never touch stock, balances or payments (quotes.js, routes/quotations.js).
+CREATE SEQUENCE IF NOT EXISTS quotation_number_seq START 1;
+CREATE TABLE IF NOT EXISTS quotations (
+  id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  quote_number             text NOT NULL UNIQUE,
+  quote_date               date NOT NULL,
+  valid_until              date,                  -- NULL: does not expire
+  customer_id              uuid REFERENCES customers(id) ON DELETE SET NULL,
+  customer_name            text NOT NULL,
+  customer_email           text NOT NULL DEFAULT '',
+  customer_phone           text NOT NULL DEFAULT '',
+  customer_address         text NOT NULL DEFAULT '',
+  price_level              text NOT NULL DEFAULT 'selling',
+  items                    jsonb NOT NULL,        -- same line shape as invoices.items
+  subtotal                 numeric(14,2) NOT NULL,
+  discount_total           numeric(14,2) NOT NULL,
+  tax_total                numeric(14,2) NOT NULL,
+  total                    numeric(14,2) NOT NULL,
+  notes                    text NOT NULL DEFAULT '',
+  terms                    text NOT NULL DEFAULT '',
+  status                   text NOT NULL DEFAULT 'draft', -- draft | sent | approved | rejected | expired | converted
+  sent_at                  timestamptz,
+  decided_at               timestamptz,
+  decision_note            text NOT NULL DEFAULT '',
+  converted_invoice_id     uuid,                  -- the invoice may later be archived / deleted
+  converted_invoice_number text,
+  converted_at             timestamptz,
+  created_by               uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at               timestamptz NOT NULL DEFAULT now(),
+  updated_at               timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS quotations_customer_idx ON quotations(customer_id);
+CREATE INDEX IF NOT EXISTS quotations_status_idx ON quotations(status);
+CREATE INDEX IF NOT EXISTS quotations_created_idx ON quotations(created_at DESC);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quotation_id uuid;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
@@ -628,6 +665,7 @@ const NUMBER_SEQUENCES = [
   ['vendor_payments', 'payment_number', 'vendor_payment_seq'],
   ['purchase_orders', 'po_number', 'purchase_order_seq'],
   ['customer_adjustments', 'adjustment_number', 'customer_adjustment_seq'],
+  ['quotations', 'quote_number', 'quotation_number_seq'],
 ];
 async function syncNumberSequences() {
   for (const [table, column, seq] of NUMBER_SEQUENCES) {

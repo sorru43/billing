@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare, CirclePlus, Clock, CreditCard, FileCheck, Landmark, Grid3x3, HelpCircle, Maximize2, Minimize2, Printer, Send, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { api } from '../api.js';
@@ -21,6 +21,18 @@ const LEVELS = [
 const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in local time
 const newRow = () => ({ key: crypto.randomUUID(), product: null, description: '', quantity: 1, rate: 0 });
 const round2 = (n) => Math.round(n * 100) / 100;
+// A saved / quoted line's discount (per unit, so it follows the quantity) and tax rate. The screen has no
+// box for them: they come only from lines saved with them (e.g. a quotation made through the API).
+const lineExtras = (it) => ({
+  unitDiscount: Number(it.quantity) > 0 ? (Number(it.discount) || 0) / Number(it.quantity) : 0,
+  taxRate: Number(it.taxRate) || 0,
+});
+// YYYY-MM-DD plus n days (local dates)
+const addDays = (day, n) => {
+  const d = new Date(`${day}T00:00:00`);
+  d.setDate(d.getDate() + n);
+  return d.toLocaleDateString('en-CA');
+};
 
 const fieldCls =
   'border border-gray-300 rounded-md px-4 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600';
@@ -39,20 +51,31 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
   const ref = useRef(null);
   const inputRef = useRef(null);
   const money = useMoney();
-  // The list is position:fixed so the table's horizontal-scroll wrapper cannot clip it.
+  // The list is position:fixed so the table's horizontal-scroll wrapper cannot clip it. It follows the box
+  // when the page scrolls, resizes or moves under it (e.g. the credit bar loading above it on a phone), and
+  // opens upward when there is too little room below.
   const [pos, setPos] = useState(null);
   useEffect(() => {
     if (!open) return;
     const place = () => {
       const r = inputRef.current?.getBoundingClientRect();
-      if (r) setPos({ top: r.bottom + 4, left: r.left });
+      if (!r) return;
+      const below = window.innerHeight - r.bottom - 8;
+      const above = r.top - 8;
+      const next = below < 160 && above > below
+        ? { bottom: window.innerHeight - r.top + 4, left: r.left, maxHeight: Math.min(256, above) }
+        : { top: r.bottom + 4, left: r.left, maxHeight: Math.max(120, Math.min(256, below)) };
+      setPos((old) => (old && ['top', 'bottom', 'left', 'maxHeight'].every((k) => old[k] === next[k]) ? old : next));
     };
     place();
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    watch?.observe(document.body);
     return () => {
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
+      watch?.disconnect();
     };
   }, [open]);
 
@@ -118,8 +141,8 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
       )}
       {open && pos && (
         <div
-          style={{ top: pos.top, left: pos.left }}
-          className="fixed z-30 w-[min(28rem,90vw)] bg-white border border-gray-200 rounded-md shadow-lg max-h-64 overflow-y-auto"
+          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, maxHeight: pos.maxHeight }}
+          className="fixed z-30 w-[min(28rem,90vw)] bg-white border border-gray-200 rounded-md shadow-lg overflow-y-auto"
         >
           {results.length === 0 && <p className="px-3 py-2 text-sm text-gray-500">No products found</p>}
           {results.map((p) => (
@@ -860,10 +883,20 @@ const NO_PRICES = { products: new Map(), matrices: new Map(), rise: new Map() };
 // There is no price level choice here: the level is the one set on the customer, else Selling.
 // Without the role permission "Change prices on invoices" (modules.js) the price can't be typed over.
 // The server applies the same rules (invoices.js, applyPriceRules).
-export default function InvoiceCreate() {
+// kind "quote": the same screen makes and edits quotations (Module 6): no payment step, Quote Date / Valid
+// until / Terms, stock for information only, and the credit limit / licences only as the server's warnings.
+// /admin/invoices/create-invoice?fromQuote=<id>: a new invoice filled from an approved quotation (its prices
+// stand as quoted; its customer stays). Saving it converts the quotation.
+export default function InvoiceCreate({ kind = 'invoice' }) {
+  const isQuote = kind === 'quote';
   const navigate = useNavigate();
   const { id: editId } = useParams();
   const editing = Boolean(editId);
+  const [searchParams] = useSearchParams();
+  const fromQuote = !isQuote && !editing ? searchParams.get('fromQuote') : null;
+  const [quoteInfo, setQuoteInfo] = useState(null); // converting: { id, number, customerId }
+  const [validAuto, setValidAuto] = useState(null); // new quotation: its validity days while "Valid until" follows the date
+  const [quoteValidity, setQuoteValidity] = useState(false); // Settings → Quotations: quotations expire (Valid until is required)
   const { company, can } = useAuth();
   const money = useMoney();
   const { t } = useI18n();
@@ -962,16 +995,19 @@ export default function InvoiceCreate() {
   useEffect(() => {
     if (!editing) return;
     api
-      .get(`/invoices/${editId}/edit`)
+      .get(isQuote ? `/quotations/${editId}/edit` : `/invoices/${editId}/edit`)
       .then(({ data }) => {
         const byId = new Map(data.products.map((p) => [p.id, p]));
         origQty.current = new Map();
         origTotal.current = Number(data.total) || 0;
-        for (const it of data.items) origQty.current.set(it.productId, (origQty.current.get(it.productId) || 0) + Number(it.quantity));
-        setNumber(data.invoiceNumber);
+        // a quotation holds no stock: its lines count against what is in stock now
+        if (!isQuote) for (const it of data.items) origQty.current.set(it.productId, (origQty.current.get(it.productId) || 0) + Number(it.quantity));
+        setNumber(isQuote ? data.quoteNumber : data.invoiceNumber);
+        const until = isQuote ? data.validUntil : data.dueDate;
         setForm({
-          invoiceDate: String(data.invoiceDate).slice(0, 10),
-          dueDate: data.dueDate ? String(data.dueDate).slice(0, 10) : '',
+          invoiceDate: String(isQuote ? data.quoteDate : data.invoiceDate).slice(0, 10),
+          dueDate: until ? String(until).slice(0, 10) : '',
+          terms: data.terms || '',
           customerId: data.customerId || '',
           customerName: data.customerName || '',
           customerEmail: data.customerEmail || '',
@@ -984,13 +1020,49 @@ export default function InvoiceCreate() {
         setRows(
           data.items.map((it) => {
             const p = byId.get(it.productId) || { id: it.productId, name: it.name, barcode: it.barcode, quantity: 0, missing: true };
-            return { ...newRow(), product: p, matrixId: p.matrix?.id, description: it.description || '', quantity: it.quantity, rate: it.rate, source: 'saved' };
+            return {
+              ...newRow(), product: p, matrixId: p.matrix?.id, description: it.description || '', quantity: it.quantity, rate: it.rate, source: 'saved',
+              // a discount / tax the line was saved with stays (the screen has no box for them); the discount
+              // goes with the quantity (per unit)
+              ...lineExtras(it),
+            };
           }),
         );
         setEditInfo({ paidAmount: Number(data.paidAmount) || 0, status: data.status });
       })
       .catch((e) => setLoadError(e.message));
-  }, [editing, editId]);
+  }, [editing, editId, isQuote]);
+
+  // Convert to Invoice: the approved quotation's customer, lines and quoted prices (they stay as quoted).
+  useEffect(() => {
+    if (!fromQuote) return;
+    api
+      .get(`/quotations/${fromQuote}/convert-draft`)
+      .then(({ data }) => {
+        const byId = new Map(data.products.map((p) => [p.id, p]));
+        setForm((f) => ({
+          ...f,
+          customerId: data.customerId || '',
+          customerName: data.customerName || '',
+          customerEmail: data.customerEmail || '',
+          customerPhone: data.customerPhone || '',
+          customerAddress: data.customerAddress || '',
+          priceLevel: data.priceLevel || 'selling',
+          notes: data.notes || '',
+        }));
+        setRows(
+          data.items.map((it) => {
+            const p = byId.get(it.productId) || { id: it.productId, name: it.name, barcode: it.barcode, quantity: 0, missing: true };
+            return {
+              ...newRow(), product: p, matrixId: p.matrix?.id, description: it.description || '', quantity: it.quantity, rate: it.rate,
+              ...lineExtras(it), source: 'quoted',
+            };
+          }),
+        );
+        setQuoteInfo({ id: data.id, number: data.quoteNumber, customerId: data.customerId });
+      })
+      .catch((e) => setLoadError(e.message));
+  }, [fromQuote]);
 
   // Barcode scanning (see BarcodeScan.jsx): each scan adds 1 of the item, or a popup says why it couldn't.
   const [scanMode, setScanMode] = useStoredFlag('billing_scan_mode', true);
@@ -1016,16 +1088,32 @@ export default function InvoiceCreate() {
   }, noBoxRef);
 
   const loadNextNumber = () =>
-    api.get('/invoices/next-number').then((r) => {
-      setNumber(r.data.invoiceNumber);
-    }).catch(() => {});
+    isQuote
+      ? api.get('/quotations/next-number').then((r) => {
+        setNumber(r.data.quoteNumber);
+        // a new quotation starts with Settings → Quotations: valid for N days, and the default terms
+        setValidAuto(r.data.validityEnabled ? r.data.validityDays : null);
+        setQuoteValidity(r.data.validityEnabled);
+        setForm((f) => ({ ...f, dueDate: r.data.validityEnabled ? addDays(f.invoiceDate || today(), r.data.validityDays) : '', terms: r.data.defaultTerms || '' }));
+      }).catch(() => {})
+      : api.get('/invoices/next-number').then((r) => {
+        setNumber(r.data.invoiceNumber);
+      }).catch(() => {});
+  useEffect(() => {
+    if (isQuote && editing) api.get('/settings/quotation').then((r) => setQuoteValidity(r.data.validityEnabled)).catch(() => {});
+  }, [isQuote, editing]);
+  // a new quotation's "Valid until" follows its date until it is changed by hand
+  const changeQuoteDate = (e) => {
+    const v = e.target.value;
+    setForm((f) => ({ ...f, invoiceDate: v, ...(validAuto != null && v ? { dueDate: addDays(v, validAuto) } : {}) }));
+  };
   useEffect(() => {
     if (!editing) loadNextNumber();
   }, [editing]);
 
   const level = LEVELS.find((l) => l.value === form.priceLevel);
   // Payments belong to the invoice's customer, so after one the customer stays.
-  const customerLocked = editing && (editInfo?.paidAmount || 0) > 0;
+  const customerLocked = (editing && (editInfo?.paidAmount || 0) > 0) || Boolean(quoteInfo?.customerId);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const setRow = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
@@ -1047,7 +1135,7 @@ export default function InvoiceCreate() {
   const changeLevel = (value) => {
     const field = LEVELS.find((l) => l.value === value).field;
     setForm((f) => ({ ...f, priceLevel: value }));
-    setRows((rs) => rs.map((r) => (r.product && r.source !== 'manual' ? { ...r, ...priceOf(r.product, r.matrixId, field) } : r)));
+    setRows((rs) => rs.map((r) => (r.product && r.source !== 'manual' && r.source !== 'quoted' ? { ...r, ...priceOf(r.product, r.matrixId, field) } : r)));
   };
 
   const pickCustomer = (c) => {
@@ -1086,7 +1174,8 @@ export default function InvoiceCreate() {
       toast.info(`${same.product.name}: quantity +1`, { autoClose: 1200 });
       return true;
     }
-    setRow(key, { product: p, matrixId: p.matrix?.id, ...priceOf(p), description: p.description || '' });
+    // another product on this line: the old line's saved / quoted discount and tax don't carry over
+    setRow(key, { product: p, matrixId: p.matrix?.id, ...priceOf(p), description: p.description || '', unitDiscount: 0, taxRate: 0 });
     return false;
   };
 
@@ -1138,7 +1227,7 @@ export default function InvoiceCreate() {
     const line = rowsRef.current.find((r) => isSameItem(r, p));
     const qty = (line ? Number(line.quantity) || 0 : 0) + 1;
     const stock = stockOf(line?.product || p);
-    if (!allowOversell && qty > stock) {
+    if (!allowOversell && !isQuote && qty > stock) {
       scanFailed({ kind: 'noStock', code: p.barcode, name: p.name, stock }, `${p.name}: ${t('scan.only', 'only')} ${stock} ${t('scan.in_stock', 'in stock')}`);
       return;
     }
@@ -1197,7 +1286,12 @@ export default function InvoiceCreate() {
   const lines = useMemo(
     () =>
       rows.map((r) => {
-        return { ...r, amount: round2((Number(r.quantity) || 0) * (Number(r.rate) || 0)) };
+        // a saved / quoted line may carry a discount (per unit, so it follows the quantity) and tax: counted
+        // as the server does
+        const gross = round2((Number(r.quantity) || 0) * (Number(r.rate) || 0));
+        const discount = Math.min(round2((Number(r.unitDiscount) || 0) * (Number(r.quantity) || 0)), gross);
+        const taxable = gross - discount;
+        return { ...r, discount, amount: round2(taxable + round2((taxable * (Number(r.taxRate) || 0)) / 100)) };
       }),
     [rows],
   );
@@ -1214,6 +1308,12 @@ export default function InvoiceCreate() {
     }
     if (!form.customerName.trim()) {
       setErrors({ customerName: 'Customer name is required' });
+      return null;
+    }
+    // while quotations expire (Settings → Quotations), each one needs its date
+    if (isQuote && quoteValidity && !form.dueDate) {
+      setErrors({ validUntil: 'Pick the date this quotation is valid until' });
+      toast.error('Pick the date this quotation is valid until');
       return null;
     }
     return filled;
@@ -1239,11 +1339,22 @@ export default function InvoiceCreate() {
       description: l.description,
       quantity: Number(l.quantity),
       rate: Number(l.rate),
+      ...(l.discount || l.taxRate ? { discount: l.discount, taxRate: Number(l.taxRate) || 0 } : {}),
       remember: Boolean(form.customerId) && l.source === 'manual' && l.remember !== false,
     }));
     // what is sent (kept for the sales-rule popup, which may ask an admin to approve exactly this)
-    const sent = editing ? { ...form, items } : { ...form, payment: activePayment, items };
+    const sent = editing ? { ...form, items } : { ...form, payment: activePayment, items, ...(quoteInfo ? { quotationId: quoteInfo.id } : {}) };
     try {
+      if (isQuote) {
+        const { terms, invoiceDate, dueDate, status, ...customer } = form;
+        const quote = { ...customer, quoteDate: invoiceDate, validUntil: dueDate || null, terms, items: items.map(({ remember, ...it }) => it) };
+        const r = editing ? await api.put(`/quotations/${editId}`, quote) : await api.post('/quotations', quote);
+        // the credit limit / licences / stock are only warnings on a quotation: the message lists them
+        const warned = (r.data.warnings || []).length + (r.data.stockShort || []).length > 0;
+        (warned ? toast.warn : toast.success)(r.message, { autoClose: warned ? 8000 : 3000 });
+        navigate(can('quotations', 'view') ? `/admin/quotations/view/${r.data.id}` : '/admin');
+        return;
+      }
       if (editing) {
         // Payments are not part of an edit: they are recorded on the invoice page.
         const r = await api.put(`/invoices/${editId}`, { ...sent, ...ruleExtra });
@@ -1289,7 +1400,7 @@ export default function InvoiceCreate() {
   // Enter in a field, or the main button: a new invoice goes from the items to the payment, then saves.
   const handleDone = (e) => {
     if (e) e.preventDefault();
-    if (!editing && step === 'items') return goToPayment();
+    if (!editing && step === 'items' && !isQuote) return goToPayment();
     const filled = validateInvoice();
     if (!filled) return;
     handleSave();
@@ -1330,8 +1441,12 @@ export default function InvoiceCreate() {
     return (
       <div className="p-6 text-center">
         <p className="text-red-600 font-semibold">{loadError}</p>
-        <button type="button" onClick={() => navigate(`/admin/invoices/view/${editId}`)} className="text-purple-600 text-sm mt-2 cursor-pointer">
-          ← Back to the invoice
+        <button
+          type="button"
+          onClick={() => navigate(isQuote ? (editId ? `/admin/quotations/view/${editId}` : '/admin/quotations') : fromQuote ? `/admin/quotations/view/${fromQuote}` : `/admin/invoices/view/${editId}`)}
+          className="text-purple-600 text-sm mt-2 cursor-pointer"
+        >
+          ← {isQuote || fromQuote ? 'Back to the quotation' : 'Back to the invoice'}
         </button>
       </div>
     );
@@ -1343,7 +1458,9 @@ export default function InvoiceCreate() {
         <div className="max-w-7xl mx-auto space-y-4 p-2">
           <div className="flex justify-between items-center gap-3 mb-2">
             <h1 className="text-2xl font-bold text-gray-950 ">
-              {editing ? `${t('inv.edit_invoice', 'Edit Invoice')} ${number}` : t('inv.new_invoice', 'New Invoice')}
+              {isQuote
+                ? (editing ? `Edit Quotation ${number}` : 'New Quotation')
+                : editing ? `${t('inv.edit_invoice', 'Edit Invoice')} ${number}` : quoteInfo ? `New Invoice from ${quoteInfo.number}` : t('inv.new_invoice', 'New Invoice')}
               {!editing && step === 'payment' && <span className="text-gray-400 font-semibold"> · {t('inv.payment', 'Payment')}</span>}
             </h1>
             <div className="flex items-center gap-3">
@@ -1351,22 +1468,45 @@ export default function InvoiceCreate() {
               <Logo kind="invoice" alt="" />
             </div>
           </div>
+          {quoteInfo && (
+            <div className="rounded-md border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900" data-testid="from-quote">
+              Made from quotation <Link to={`/admin/quotations/view/${quoteInfo.id}`} className="font-semibold underline">{quoteInfo.number}</Link>: its prices
+              stand as quoted. Saving this invoice marks the quotation converted.
+            </div>
+          )}
           {onItems && (
           <>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
             <div>
-              <label className="block text-sm font-medium text-gray-900">{t('inv.invoice_number', 'Invoice Number')}</label>
+              <label className="block text-sm font-medium text-gray-900">{isQuote ? 'Quotation Number' : t('inv.invoice_number', 'Invoice Number')}</label>
               <input readOnly value={number} className={`${fieldCls} mt-1 bg-gray-50`} title={editing ? 'The invoice number stays the same' : 'Assigned automatically when saved'} />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">
-                {t('inv.invoice_date', 'Invoice Date')} <span className="text-red-500">*</span>
+                {isQuote ? 'Quote Date' : t('inv.invoice_date', 'Invoice Date')} <span className="text-red-500">*</span>
               </label>
-              <input type="date" required value={form.invoiceDate} onChange={set('invoiceDate')} className={`${fieldCls} mt-1`} />
+              <input
+                type="date"
+                required
+                aria-label={isQuote ? 'Quote Date' : undefined}
+                value={form.invoiceDate}
+                onChange={isQuote ? changeQuoteDate : set('invoiceDate')}
+                className={`${fieldCls} mt-1`}
+              />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700">{t('inv.due_date', 'Due Date')}</label>
-              <input type="date" min={form.invoiceDate} value={form.dueDate} onChange={set('dueDate')} className={`${fieldCls} mt-1`} />
+              <label className="block text-sm font-medium text-gray-700">{isQuote ? 'Valid until' : t('inv.due_date', 'Due Date')}</label>
+              <input
+                type="date"
+                aria-label={isQuote ? 'Valid until' : undefined}
+                required={isQuote && quoteValidity}
+                min={form.invoiceDate}
+                value={form.dueDate}
+                onChange={(e) => { if (isQuote) setValidAuto(null); set('dueDate')(e); }}
+                className={`${fieldCls} mt-1 ${errors.validUntil ? 'border-red-500' : ''}`}
+              />
+              {isQuote && !quoteValidity && !form.dueDate && <p className="text-xs text-gray-500 mt-1">Empty: does not expire</p>}
+              {errors.validUntil && <p className="text-xs text-red-600 mt-1">{errors.validUntil}</p>}
             </div>
           </div>
 
@@ -1387,11 +1527,14 @@ export default function InvoiceCreate() {
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {customerLocked ? (
                   <p className="sm:col-span-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
-                    {money(editInfo.paidAmount)} has been paid on this invoice, so its customer can&apos;t be changed. You can still correct the
-                    contact details.
+                    {quoteInfo
+                      ? `This invoice is made from quotation ${quoteInfo.number}, so its customer stays. You can still correct the contact details.`
+                      : <>{money(editInfo.paidAmount)} has been paid on this invoice, so its customer can&apos;t be changed. You can still correct the contact details.</>}
                   </p>
                 ) : (
-                  (can('customers', 'view') || can('invoices', 'create')) && <CustomerPicker onPick={pickCustomer} />
+                  (can('customers', 'view') || can('invoices', 'create') || (isQuote && (can('quotations', 'create') || can('quotations', 'edit')))) && (
+                    <CustomerPicker onPick={pickCustomer} />
+                  )
                 )}
                 <div className="sm:col-span-2">
                   <input
@@ -1415,7 +1558,7 @@ export default function InvoiceCreate() {
                   )}
                   {errors.customerName && <p className="text-xs text-red-600 mt-1">{errors.customerName}</p>}
                   {/* the customer's credit limit, with this invoice added (the server checks again on save) */}
-                  {form.customerId && <CreditBar customerId={form.customerId} extra={editing ? total - origTotal.current : total} editing={editing} className="mt-2" />}
+                  {form.customerId && <CreditBar customerId={form.customerId} extra={editing && !isQuote ? total - origTotal.current : total} editing={editing && !isQuote} className="mt-2" />}
                   {form.customerId && <LicenceNote customerId={form.customerId} className="mt-2" />}
                 </div>
                 <div>
@@ -1468,9 +1611,9 @@ export default function InvoiceCreate() {
                           onPick={(p) => pickProduct(l.key, p)}
                         />
                         {l.product && (
-                          <p className={`text-xs mt-1 ${Number(l.quantity) > stockOf(l.product) ? (allowOversell ? 'text-amber-700' : 'text-red-600') : 'text-gray-500'}`}>
+                          <p className={`text-xs mt-1 ${Number(l.quantity) > stockOf(l.product) ? (allowOversell || isQuote ? 'text-amber-700' : 'text-red-600') : 'text-gray-500'}`}>
                             {stockOf(l.product)} {editing ? t('inv.available', 'available') : t('prod.in_stock', 'in stock')}
-                            {Number(l.quantity) > stockOf(l.product) && (allowOversell ? ' · selling more than in stock' : ' · not enough stock')}
+                            {Number(l.quantity) > stockOf(l.product) && (isQuote ? ' · more than in stock now' : allowOversell ? ' · selling more than in stock' : ' · not enough stock')}
                           </p>
                         )}
                       </td>
@@ -1508,6 +1651,13 @@ export default function InvoiceCreate() {
                           className={`${smallCls} ${!canPrice ? 'bg-gray-50 cursor-not-allowed' : ''} ${l.source === 'customer' ? 'border-emerald-400 bg-emerald-50/40' : ''} ${errors[`${l.key}.rate`] ? 'border-red-500' : ''}`}
                         />
                         {errors[`${l.key}.rate`] && <p className="text-xs text-red-600 mt-1 max-w-[14rem]">{errors[`${l.key}.rate`]}</p>}
+                        {l.product && (l.discount > 0 || l.taxRate > 0) && (
+                          <p className="text-[11px] text-gray-600 mt-1 whitespace-nowrap" data-testid="line-extras">
+                            {l.discount > 0 && `Discount −${money(l.discount)}`}
+                            {l.discount > 0 && l.taxRate > 0 && ' · '}
+                            {l.taxRate > 0 && `Tax ${l.taxRate}%`}
+                          </p>
+                        )}
                         {l.product && l.source === 'customer' && (
                           <p className="text-[11px] text-emerald-700 mt-1 whitespace-nowrap">
                             {t('inv.customer_price', 'Customer price')}
@@ -1562,18 +1712,31 @@ export default function InvoiceCreate() {
                   className="mt-1 border border-gray-300 rounded-md px-4 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600"
                 />
               </div>
+              {isQuote && (
+                <div>
+                  <label htmlFor="quote-terms" className="block text-sm font-medium text-gray-700">Terms (printed on the quotation)</label>
+                  <textarea
+                    id="quote-terms"
+                    rows={3}
+                    maxLength={5000}
+                    value={form.terms || ''}
+                    onChange={set('terms')}
+                    className="mt-1 border border-gray-300 rounded-md px-4 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-5 space-y-4">
               {/* Total Card */}
               <div className="bg-gradient-to-br from-purple-50 to-white p-4 rounded-xl border border-purple-200 shadow-2xs">
-                <p className="text-xs font-bold uppercase tracking-wider text-purple-700 mb-1">{t('inv.invoice_total', 'Invoice Total')}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-purple-700 mb-1">{isQuote ? 'Quotation Total' : t('inv.invoice_total', 'Invoice Total')}</p>
                 <p className="text-3xl font-extrabold text-gray-950 tracking-tight">{money(total)}</p>
                 <p className="text-xs text-gray-500 mt-1">
                   {lines.filter((l) => l.product).length} item(s) · Subtotal {money(subtotal)}
                 </p>
               </div>
-              {editing && (
+              {editing && !isQuote && (
                 <div className="bg-white p-4 rounded-lg border border-gray-200 text-sm text-gray-700 space-y-1">
                   <p className="font-bold text-gray-950">{t('inv.payments', 'Payments')}</p>
                   <p>
@@ -1626,7 +1789,19 @@ export default function InvoiceCreate() {
             </div>
           )}
 
-          {editing ? (
+          {isQuote ? (
+          <div className="flex justify-end items-center gap-3 pt-3 border-t border-gray-200">
+            <CancelButton onClick={() => navigate(editing ? `/admin/quotations/view/${editId}` : '/admin/quotations')} label={t('action.cancel', 'Cancel')} />
+            <button
+              type="button"
+              disabled={saving || (editing && !editInfo)}
+              onClick={handleDone}
+              className="px-8 py-2.5 text-base font-bold text-white bg-purple-600 hover:bg-purple-700 active:bg-gray-950 rounded-lg shadow-md cursor-pointer transition-colors disabled:opacity-60"
+            >
+              {saving ? t('action.saving', 'Saving...') : editing ? t('action.save_changes', 'Save Changes') : 'Save Quotation'}
+            </button>
+          </div>
+          ) : editing ? (
           <div className="flex justify-end items-center gap-3 pt-3 border-t border-gray-200">
             <CancelButton onClick={() => navigate(`/admin/invoices/view/${editId}`)} label={t('action.cancel', 'Cancel')} />
             <button
@@ -1686,7 +1861,7 @@ export default function InvoiceCreate() {
         priceOf={(v) => priceOf(v, grid?.matrixId).rate}
         onClose={() => setGrid(null)}
         onAdd={addFromGrid}
-        allowOversell={allowOversell}
+        allowOversell={allowOversell || isQuote}
       />
       <SavedInvoiceModal saved={saved} money={money} onNext={startNext} />
       {/* a sales rule (credit limit) stopped the save: block / warn / admin approval */}

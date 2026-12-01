@@ -98,6 +98,9 @@ export function can(req, slug, action) {
   return req.user?.user_type === 1 || Boolean(req.permissions?.[slug]?.[action]);
 }
 
+// Making or editing a quotation (Module 6): the quotation screen's product / customer pickers are open to it.
+export const writesQuotes = (req) => can(req, 'quotations', 'create') || can(req, 'quotations', 'edit');
+
 export const requirePerm = (slug, action) => (req, res, next) =>
   can(req, slug, action)
     ? next()

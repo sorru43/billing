@@ -2,7 +2,7 @@ import { creditStatus, CREDIT_LIMIT_TYPES, salesRules, licenceState } from '../r
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { requirePerm, can } from '../auth.js';
+import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate } from '../http.js';
 import { toCsv } from '../pdf.js';
 import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
@@ -115,7 +115,7 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
 
 // Picker on the invoice screen: invoice creators may search customers without the Customers module.
 r.get('/options', h(async (req, res) => {
-  if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create')) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   const search = String(req.query.search || '').trim().slice(0, 100);
   const params = search ? [likeEscape(search)] : [];
   const { rows } = await query(
@@ -198,7 +198,7 @@ const priceOut = (x) => ({
 });
 
 r.get('/:id/prices', h(async (req, res) => {
-  if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !can(req, 'invoices', 'edit')) {
+  if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !can(req, 'invoices', 'edit') && !writesQuotes(req)) {
     return fail(res, 403, 'You do not have permission to do this');
   }
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
@@ -294,7 +294,7 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
 // soon as the customer is picked, and on the customer page. The server checks again on save.
 r.get('/:id/credit-status', h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
-  if (!(can(req, 'invoices', 'create') || can(req, 'invoices', 'edit') || can(req, 'customers', 'view'))) {
+  if (!(can(req, 'invoices', 'create') || can(req, 'invoices', 'edit') || can(req, 'customers', 'view') || writesQuotes(req))) {
     return fail(res, 403, 'You do not have permission to do this');
   }
   const st = await creditStatus({ query }, req.params.id);
@@ -305,7 +305,7 @@ r.get('/:id/credit-status', h(async (req, res) => {
 // A customer's licences (Module 4), each with its state today: valid, expiring (within Settings → Sales
 // Rules → expiry warning days) or expired. Shown on the customer form and page, and on New Invoice.
 const mayReadLicences = (req) => can(req, 'customer_licences', 'view') || can(req, 'customer_licences', 'edit') || can(req, 'customers', 'view')
-  || can(req, 'invoices', 'create') || can(req, 'invoices', 'edit');
+  || can(req, 'invoices', 'create') || can(req, 'invoices', 'edit') || writesQuotes(req);
 async function licencesOut(customerId) {
   const { expiryWarningDays } = await salesRules();
   const day = localDay();

@@ -252,7 +252,7 @@ export function Modal({ isOpen, onClose, title, children, size = '2xl' }) {
     <>
       <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-4 py-10" onClick={onClose}>
-        <div className={`w-full ${SIZES[size]} rounded-lg bg-white shadow-lg`} onClick={(e) => e.stopPropagation()}>
+        <div className={`w-full ${SIZES[size]} rounded-lg bg-white shadow-lg`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2">
             <h2 className="text-xl font-bold text-gray-600 font-sans">{title}</h2>
             <button onClick={onClose} className="text-gray-500 hover:text-gray-700 cursor-pointer" aria-label="Close modal">
