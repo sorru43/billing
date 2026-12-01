@@ -12,6 +12,7 @@ import CustomerPrices from '../components/CustomerPrices.jsx';
 import { PaymentStatusBadge, methodLabel } from '../components/PaymentMethods.jsx';
 import { usePaymentActions } from '../components/PaymentActions.jsx';
 import { CreditBar } from '../components/SalesRules.jsx';
+import { LicenceChips } from '../components/Licences.jsx';
 
 const th = 'text-left px-3 py-2 text-xs font-semibold text-gray-600 uppercase';
 const td = 'px-3 py-2 text-sm text-gray-600';
@@ -25,6 +26,15 @@ function Stat({ label, value, tone = 'text-gray-950', sub }) {
       {sub && <p className="text-xs text-gray-500">{sub}</p>}
     </div>
   );
+}
+
+// The customer's licences (Valid / Expires in N days / Expired).
+function CustomerLicences({ customerId }) {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    api.get(`/customers/${customerId}/licences`).then((r) => setList(r.data)).catch(() => setList([]));
+  }, [customerId]);
+  return list.length ? <div className="mt-2"><LicenceChips licences={list} /></div> : null;
 }
 
 // One customer: combined invoice totals, then their unpaid and paid invoices and returns.
@@ -100,6 +110,7 @@ export default function CustomerView() {
           <p className="text-sm text-gray-500">{[c.company, c.email, c.phone].filter(Boolean).join(' · ') || 'No contact details'}</p>
           {/* credit limit use (nothing shows for a customer without a limit) */}
           <CreditBar customerId={c.id} className="mt-2 max-w-md" />
+          <CustomerLicences customerId={c.id} />
         </div>
         <div className="flex items-center gap-2 self-start">
           {(can('customers', 'edit') || can('invoices', 'edit') || can('invoices', 'create')) && (

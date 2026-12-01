@@ -26,6 +26,7 @@ import settingsRoutes from './routes/settings.js';
 import dashboardRoutes from './routes/dashboard.js';
 import brandingRoutes from './routes/branding.js';
 import ruleApprovalRoutes from './routes/ruleApprovals.js';
+import licenceTypeRoutes from './routes/licenceTypes.js';
 
 const app = express();
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
@@ -70,6 +71,7 @@ api.use('/brands', brandRoutes);
 api.use('/customers', customerRoutes);
 api.use('/invoices', invoiceRoutes);
 api.use('/rule-approvals', ruleApprovalRoutes);
+api.use('/licence-types', licenceTypeRoutes);
 api.use('/payments', paymentRoutes);
 api.use('/vendors', vendorRoutes);
 api.use('/receivings', receivingRoutes);

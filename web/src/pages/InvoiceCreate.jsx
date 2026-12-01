@@ -11,6 +11,7 @@ import MatrixGridModal from '../components/MatrixGridModal.jsx';
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
 import { ChromeContext } from '../components/Layout.jsx';
 import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
+import { LicenceNote } from '../components/Licences.jsx';
 
 const LEVELS = [
   { value: 'selling', label: 'Selling Price', field: 'selling_price' },
@@ -1415,6 +1416,7 @@ export default function InvoiceCreate() {
                   {errors.customerName && <p className="text-xs text-red-600 mt-1">{errors.customerName}</p>}
                   {/* the customer's credit limit, with this invoice added (the server checks again on save) */}
                   {form.customerId && <CreditBar customerId={form.customerId} extra={editing ? total - origTotal.current : total} editing={editing} className="mt-2" />}
+                  {form.customerId && <LicenceNote customerId={form.customerId} className="mt-2" />}
                 </div>
                 <div>
                   <input type="email" maxLength={200} placeholder="Customer email" value={form.customerEmail} onChange={set('customerEmail')} className={smallCls} />
@@ -1695,6 +1697,21 @@ export default function InvoiceCreate() {
         editId={editing ? editId : null}
         resend={(extra) => handleSave(ruleRefusal?.payment, extra)}
         onClose={() => setRuleRefusal(null)}
+        lineLabel={(n) => {
+          // the server counts the filled lines; the screen may have blank rows between them
+          const key = lines.filter((l) => l.product)[n - 1]?.key;
+          const at = key ? lines.findIndex((l) => l.key === key) : -1;
+          return at >= 0 ? at + 1 : n;
+        }}
+        onRemoveLines={(lineNumbers) => {
+          // the popup's line numbers count the filled lines that were sent, in order
+          const filled = lines.filter((l) => l.product);
+          const drop = new Set(lineNumbers.map((n) => filled[n - 1]?.key).filter(Boolean));
+          setRows((rs) => { const left = rs.filter((r) => !drop.has(r.key)); return left.length ? left : [newRow()]; });
+          setRuleRefusal(null);
+          if (step !== 'items') goStep('items');
+          toast.info(`${drop.size} line${drop.size === 1 ? '' : 's'} removed. Check the invoice and save again.`);
+        }}
       />
       <ScanProblemModal problem={scanProblem} onClose={() => setScanProblem(null)} canCreate={can('products', 'create')} onCreated={addCreatedProduct} />
     </div>

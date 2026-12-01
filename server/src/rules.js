@@ -1,10 +1,11 @@
-// Sales rules (Module 3 credit limit; Module 4 licences will join): checks an invoice must pass before it
+// Sales rules (Module 3 credit limit, Module 4 customer licences): checks an invoice must pass before it
 // is saved, and what happens when one fails, per Settings → Sales Rules:
 //   block     nobody can save it (change the limit, or the invoice)
 //   warn      anyone can save it once they have seen the warning (the request says acknowledge: [rule])
 //   approval  an admin saves it with a reason (override); staff ask an admin (rule_approvals) and save
 //             with the approval's id once it is approved. An approval is for one exact invoice: the
-//             customer, lines, quantities and prices (draftHash) must not change after it is asked for.
+//             customer, lines, quantities, prices, what it leaves owing and the date (draftHash) must not
+//             change after it is asked for.
 // Every invoice let through a failed check is logged (rule_overrides_log).
 //
 // The checks run inside the invoice transaction, after the totals are worked out and before anything is
@@ -14,7 +15,7 @@ import { getSetting } from './settings.js';
 
 export const RULE_MODES = ['block', 'warn', 'approval'];
 export const CREDIT_LIMIT_TYPES = ['none', 'invoice_count', 'amount'];
-export const RULE_NAMES = { credit_limit: 'Credit limit' };
+export const RULE_NAMES = { credit_limit: 'Credit limit', licence: 'Licence' };
 const round2 = (n) => Math.round(n * 100) / 100;
 const money = (n) => `$${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -22,10 +23,23 @@ const money = (n) => `$${round2(n).toLocaleString('en-US', { minimumFractionDigi
 export async function salesRules() {
   const s = (await getSetting('sales_rules')) || {};
   const minutes = Number(s.approvalMinutes);
+  const days = Number(s.expiryWarningDays);
   return {
     creditLimitMode: RULE_MODES.includes(s.creditLimitMode) ? s.creditLimitMode : 'approval',
+    licenceMode: RULE_MODES.includes(s.licenceMode) ? s.licenceMode : 'approval',
+    // a licence shows "Expires in N days" this many days before it runs out
+    expiryWarningDays: Number.isInteger(days) && days >= 0 && days <= 365 ? days : 30,
     approvalMinutes: Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440 ? minutes : 60,
   };
+}
+
+// A licence on a given day (YYYY-MM-DD): valid, expiring (within `warnDays`) or expired. No expiry date = valid.
+export function licenceState(expiry, day, warnDays) {
+  if (!expiry) return { state: 'valid', daysLeft: null };
+  const e = String(expiry).slice(0, 10);
+  const daysLeft = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86400000);
+  if (daysLeft < 0) return { state: 'expired', daysLeft };
+  return { state: daysLeft <= warnDays ? 'expiring' : 'valid', daysLeft };
 }
 
 // A customer's credit: the limit and what counts against it. `excludeInvoiceId`: an invoice being edited
@@ -102,16 +116,70 @@ export async function checkCreditLimit(db, { customerId, newOwed, excludeInvoice
   };
 }
 
+// The licence problem for an invoice, or null. Every line whose product is in a category linked to a
+// (active) licence type needs, for each such type, a licence of the customer's that has not expired on the
+// invoice date. A walk-in has no licences. `onlyProducts`: check just these products (an edit checks
+// the lines it adds).
+export async function checkLicences(db, { customerId, customerName, items, invoiceDate, onlyProducts = null, mode }) {
+  const ids = [...new Set(items.map((it) => it.productId))].filter((id) => !onlyProducts || onlyProducts.has(id));
+  if (!ids.length) return null;
+  const { rows: needs } = await db.query(
+    `SELECT p.id AS product_id, p.name AS product_name, c.name AS category_name, lt.id AS type_id, lt.name AS type_name
+       FROM products p
+       JOIN categories c ON c.id = p.category_id
+       JOIN licence_type_categories ltc ON ltc.category_id = p.category_id
+       JOIN licence_types lt ON lt.id = ltc.licence_type_id AND lt.status
+      WHERE p.id = ANY($1::uuid[])
+      ORDER BY lt.name`,
+    [ids],
+  );
+  if (!needs.length) return null;
+  const held = customerId
+    ? (await db.query(`SELECT licence_type_id, licence_number, expiry_date FROM customer_licences WHERE customer_id = $1`, [customerId])).rows
+    : [];
+  const day = String(invoiceDate).slice(0, 10);
+  const lines = [];
+  items.forEach((it, i) => {
+    for (const n of needs.filter((x) => x.product_id === it.productId)) {
+      const mine = held.filter((h) => h.licence_type_id === n.type_id);
+      if (mine.some((h) => !h.expiry_date || String(h.expiry_date).slice(0, 10) >= day)) continue;
+      const last = mine.sort((a, b) => String(b.expiry_date).localeCompare(String(a.expiry_date)))[0];
+      lines.push({
+        line: i + 1, productId: it.productId, product: n.product_name, category: n.category_name, licenceType: n.type_name,
+        status: last ? 'expired' : 'missing', number: last?.licence_number || '', expiry: last ? String(last.expiry_date).slice(0, 10) : null,
+      });
+    }
+  });
+  if (!lines.length) return null;
+  const name = customerName || 'Walk-in customer';
+  const say = (l) => `Line ${l.line} "${l.product}" (${l.category}) needs ${l.licenceType}: ${l.status === 'missing' ? 'not on file' : `#${l.number} expired ${l.expiry}`}`;
+  return {
+    rule: 'licence',
+    mode,
+    title: `Licence missing or expired – ${name}`,
+    message: lines.map(say).join(' · '),
+    details: { customerName: name, lines },
+  };
+}
+
 // All the checks for an invoice. `newOwed`: what it leaves owing; `owedBefore`: for an edit, what it owed
 // before (an edit is checked only when it owes more than before). `rules`: salesRules(), loaded by the
 // caller BEFORE its transaction: reading settings from the pool while a transaction holds a connection can
 // starve the pool under load (every request then hangs).
-export async function checkInvoiceRules(db, { customerId, newOwed, owedBefore = null, excludeInvoiceId = null, rules }) {
+// Licences: `items` and `invoiceDate` of the invoice; `licenceProducts`: for an edit, only the products it
+// adds are checked.
+export async function checkInvoiceRules(db, {
+  customerId, newOwed, owedBefore = null, excludeInvoiceId = null, rules, items = [], invoiceDate = null, customerName = '', licenceProducts = null,
+}) {
   if (!rules) throw new Error('checkInvoiceRules needs the sales rules (load them before the transaction)');
   const problems = [];
   if (owedBefore == null || newOwed > owedBefore) {
     const credit = await checkCreditLimit(db, { customerId, newOwed, excludeInvoiceId, mode: rules.creditLimitMode });
     if (credit) problems.push(credit);
+  }
+  if (items.length && invoiceDate) {
+    const licence = await checkLicences(db, { customerId, customerName, items, invoiceDate, onlyProducts: licenceProducts, mode: rules.licenceMode });
+    if (licence) problems.push(licence);
   }
   return problems;
 }
@@ -119,11 +187,12 @@ export async function checkInvoiceRules(db, { customerId, newOwed, owedBefore = 
 // The exact invoice an approval is for: customer, the invoice being edited (if any), what it leaves owing
 // (so the payment can't change after the admin saw the numbers), every line's product, quantity, price,
 // discount and tax rate.
-export function draftHash(customerId, items, invoiceId = null, owed = 0) {
+export function draftHash(customerId, items, invoiceId = null, owed = 0, invoiceDate = null) {
   const key = JSON.stringify([
     customerId || null,
     invoiceId || null,
     round2(Number(owed) || 0),
+    invoiceDate ? String(invoiceDate).slice(0, 10) : null,
     items.map((it) => [it.productId, Number(it.quantity), round2(Number(it.rate) || 0), round2(Number(it.discount) || 0), Number(it.taxRate) || 0]),
   ]);
   return crypto.createHash('sha256').update(key).digest('hex');
@@ -138,7 +207,9 @@ export async function resolveProblems(client, req, b, problems, { customerId, ha
     refuse: { status: 409, body: { success: false, message, problems, ...extra } },
   });
   if (problems.some((p) => p.mode === 'block')) {
-    return refuse(`${problems.find((p) => p.mode === 'block').title}. This invoice can't be saved: change the invoice or the customer's limit.`, { blocked: true });
+    const b0 = problems.find((p) => p.mode === 'block');
+    const fix = b0.rule === 'licence' ? "remove those lines or add the customer's licence" : "change the invoice or the customer's limit";
+    return refuse(`${b0.title}. This invoice can't be saved: ${fix}.`, { blocked: true });
   }
   const approval = problems.filter((p) => p.mode === 'approval');
   const warn = problems.filter((p) => p.mode === 'warn');

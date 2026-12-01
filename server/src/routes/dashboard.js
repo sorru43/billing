@@ -4,6 +4,8 @@ import { requirePerm, can } from '../auth.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { h, ok } from '../http.js';
 import { ALERT_SQL } from '../stock.js';
+import { salesRules } from '../rules.js';
+import { localDay } from '../balance.js';
 
 const r = Router();
 
@@ -36,6 +38,39 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
     data.pendingPayments = await one(`SELECT count(*)::int count, coalesce(sum(amount), 0) AS amount,
         count(*) FILTER (WHERE payment_method IN ('check', 'cheque'))::int cheques
       FROM customer_payments WHERE status = 'pending'`);
+  }
+  // Customer licences running out (or already out) within Settings → Sales Rules → expiry warning days.
+  // One row per customer and licence type, judged by the newest licence of that type the customer holds
+  // (a renewed licence hides the old one). Soonest to run out first, then the ones already expired
+  // (most recent first); `total` / `expired` count them all, the list stops at 50.
+  if (can(req, 'customers', 'view') || can(req, 'customer_licences', 'view') || can(req, 'customer_licences', 'edit')) {
+    const { expiryWarningDays } = await salesRules();
+    const day = localDay();
+    const { rows } = await query(
+      `WITH best AS (
+         SELECT DISTINCT ON (cl.customer_id, cl.licence_type_id) cl.customer_id, cl.licence_type_id, cl.licence_number, cl.expiry_date
+           FROM customer_licences cl
+          ORDER BY cl.customer_id, cl.licence_type_id, cl.expiry_date DESC NULLS FIRST
+       )
+       SELECT b.customer_id, c.name AS customer_name, lt.name AS licence_type, b.licence_number, b.expiry_date,
+              b.expiry_date < $1::date AS expired,
+              count(*) OVER () AS total, count(*) FILTER (WHERE b.expiry_date < $1::date) OVER () AS expired_total
+         FROM best b JOIN customers c ON c.id = b.customer_id JOIN licence_types lt ON lt.id = b.licence_type_id AND lt.status
+        WHERE b.expiry_date IS NOT NULL AND b.expiry_date <= $1::date + $2::int
+        ORDER BY (b.expiry_date < $1::date), CASE WHEN b.expiry_date >= $1::date THEN b.expiry_date END, b.expiry_date DESC, lower(c.name)
+        LIMIT 50`,
+      [day, expiryWarningDays],
+    );
+    data.licencesExpiring = {
+      days: expiryWarningDays,
+      total: Number(rows[0]?.total) || 0,
+      expired: Number(rows[0]?.expired_total) || 0,
+      list: rows.map((l) => ({
+        customerId: l.customer_id, customerName: l.customer_name, licenceType: l.licence_type, licenceNumber: l.licence_number,
+        expiryDate: String(l.expiry_date).slice(0, 10), expired: l.expired,
+        daysLeft: Math.round((Date.parse(String(l.expiry_date).slice(0, 10)) - Date.parse(day)) / 86400000),
+      })),
+    };
   }
   if (can(req, 'users', 'view')) data.users = (await one(`SELECT count(*)::int total FROM users WHERE user_type=2`)).total;
   ok(res, data);

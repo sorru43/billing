@@ -294,7 +294,8 @@ test('Settings → Sales Rules: minutes are checked, the choice is kept', async 
   await page.waitForTimeout(500);
   assert.equal(await box.getByLabel(/approval can be used for/).evaluate((el) => el.validity.rangeUnderflow), true, 'the browser flags 3');
   assert.equal((await api.get('/settings/sales-rules')).data.approvalMinutes, 60, 'not saved');
-  await box.getByRole('radio', { name: /^Block/ }).check();
+  const creditGroup = box.getByRole('radiogroup', { name: 'Credit limit crossed' });
+  await creditGroup.getByRole('radio', { name: /^Block/ }).check();
   await box.getByLabel(/approval can be used for/).fill('30');
   await box.getByRole('button', { name: /Save|Update/ }).click();
   await toast(page, /Sales rules saved/);
@@ -302,7 +303,7 @@ test('Settings → Sales Rules: minutes are checked, the choice is kept', async 
   await box.waitFor();
   await box.getByLabel(/approval can be used for/).waitFor();
   assert.equal(await box.getByLabel(/approval can be used for/).inputValue(), '30');
-  assert.equal(await box.getByRole('radio', { name: /^Block/ }).isChecked(), true);
+  assert.equal(await creditGroup.getByRole('radio', { name: /^Block/ }).isChecked(), true);
   await rules('approval');
   noProblems();
 });

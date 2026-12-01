@@ -210,9 +210,9 @@ async function build(b, sym) {
         ${where} ORDER BY l.created_at DESC LIMIT 5000`,
       params,
     );
-    const names = { credit_limit: 'Credit limit' };
+    const names = { credit_limit: 'Credit limit', licence: 'Licence' };
     return {
-      subtitle: `Invoices saved past a sales rule${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      subtitle: `Invoices saved past a sales rule (credit limit, licences)${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
       summary: [
         { label: 'Invoices', value: rows.length },
         { label: 'Warnings accepted', value: rows.filter((x) => x.mode === 'warn').length },

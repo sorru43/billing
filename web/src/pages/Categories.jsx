@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import { SquarePen, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
@@ -26,6 +26,15 @@ export default function Categories() {
           : setToDelete(c),
     },
   ].filter(Boolean);
+  // which licence types each category needs (Settings → Licence Types), shown under its name
+  const [needs, setNeeds] = useState({});
+  useEffect(() => {
+    api.get('/licence-types').then((r) => {
+      const m = {};
+      for (const t of r.data.filter((x) => x.status)) for (const id of t.categoryIds) (m[id] ||= []).push(t.name);
+      setNeeds(m);
+    }).catch(() => setNeeds({}));
+  }, []);
   const headers = ['#', 'Category Name', 'Slug', 'Products', 'Created On', 'Status'];
   if (actions.length) headers.push('Actions');
 
@@ -84,7 +93,10 @@ export default function Categories() {
               index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
               row={c}
               columns={[
-                <span className="text-gray-950 capitalize">{c.name}</span>,
+                <span className="text-gray-950">
+                  <span className="capitalize">{c.name}</span>
+                  {needs[c.id] && <span className="block text-xs text-amber-700" data-testid="category-needs">Requires: {needs[c.id].join(', ')}</span>}
+                </span>,
                 c.slug,
                 c.productCount,
                 formatDate(c.createdAt),

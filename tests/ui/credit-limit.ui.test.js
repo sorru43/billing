@@ -159,7 +159,7 @@ test('admin over the limit: "Approve & continue" needs a reason; the overrides r
 test('Settings → Sales Rules: Warning only lets staff save anyway; Block stops everyone', async () => {
   await page.goto(`${srv.url}/admin/settings/company-settings`);
   const box = page.getByTestId('sales-rules-settings');
-  await box.getByRole('radio', { name: /Warning only/ }).check();
+  await box.getByRole('radiogroup', { name: 'Credit limit crossed' }).getByRole('radio', { name: /Warning only/ }).check();
   await box.scrollIntoViewIfNeeded();
   await shot(page, 'credit-05-settings');
   await box.getByRole('button', { name: /Save|Update/ }).click();

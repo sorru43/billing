@@ -92,13 +92,24 @@ r.get('/sales-rules', h(async (req, res) => {
   ok(res, await salesRules());
 }));
 
+// A whole number from a field; an emptied field is refused (it is not read as 0).
+const wholeNumber = (message) => z.preprocess(
+  (v) => (v === null || (typeof v === 'string' && v.trim() === '') ? Number.NaN : v),
+  z.coerce.number({ message }).int(message),
+);
+// Fields left out keep their saved value.
 r.put('/sales-rules', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const mode = z.enum(RULE_MODES, { message: 'Choose Block, Warning only or Admin approval' });
   const b = validate(z.object({
-    creditLimitMode: z.enum(RULE_MODES, { message: 'Choose Block, Warning only or Admin approval' }),
-    approvalMinutes: z.coerce.number().int('Whole minutes only').min(5, 'At least 5 minutes').max(1440, 'At most 24 hours (1440 minutes)').default(60),
+    creditLimitMode: mode.optional(),
+    licenceMode: mode.optional(),
+    expiryWarningDays: wholeNumber('Enter the number of days (0 to 365)').pipe(z.number().min(0, 'At least 0 days').max(365, 'At most 365 days')).optional(),
+    approvalMinutes: wholeNumber('Enter the minutes (5 to 1440)')
+      .pipe(z.number().min(5, 'At least 5 minutes').max(1440, 'At most 24 hours (1440 minutes)')).optional(),
   }), req.body, res);
   if (!b) return;
-  await setSetting('sales_rules', b);
+  const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  await setSetting('sales_rules', { ...(await salesRules()), ...given });
   ok(res, await salesRules(), 'Sales rules saved');
 }));
 

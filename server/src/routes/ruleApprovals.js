@@ -14,7 +14,8 @@ const r = Router();
 const out = (a) => ({
   id: a.id,
   customerId: a.customer_id,
-  customerName: a.customer_name || '',
+  // a walk-in has no customer row: the name the request was made with is kept in its problems
+  customerName: a.customer_name || (a.problems || []).map((p) => p.details?.customerName).find(Boolean) || '',
   rules: a.rules,
   problems: a.problems,
   draftTotal: Number(a.draft_total),

@@ -401,6 +401,7 @@ r.post('/rule-approvals', h(async (req, res) => {
     let customerId = await resolveCustomer(client, b);
     let newOwed;
     let owedBefore = null;
+    let licenceProducts = null; // an edit: only the products it adds need licences checked
     const ids = [...new Set(b.items.map((i) => i.productId))];
     const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[])`, [ids]);
     const byId = new Map(products.map((p) => [p.id, p]));
@@ -413,16 +414,21 @@ r.post('/rule-approvals', h(async (req, res) => {
       if (paid > 0 || (await pendingOnInvoice(client, inv.id)) > 0) customerId = inv.customer_id;
       newOwed = round2(total - paid);
       owedBefore = inv.customer_id === customerId ? round2(Number(inv.total) - paid) : 0;
+      // as on save: only the products the edit adds, or every line when it moves to another customer
+      const had = new Set((inv.items || []).map((it) => it.productId));
+      licenceProducts = inv.customer_id === customerId ? new Set(b.items.map((it) => it.productId).filter((id) => !had.has(id))) : null;
     } else {
       newOwed = owedAfterPayments(b, total, clearanceMethods);
     }
-    const problems = (await checkInvoiceRules(client, { customerId, newOwed, owedBefore, excludeInvoiceId: b.invoiceId, rules }))
-      .filter((p) => p.mode === 'approval');
+    const problems = (await checkInvoiceRules(client, {
+      customerId, newOwed, owedBefore, excludeInvoiceId: b.invoiceId, rules,
+      items: b.items, invoiceDate: b.invoiceDate, customerName: b.customerName, licenceProducts,
+    })).filter((p) => p.mode === 'approval');
     if (!problems.length) return { status: 422, message: 'This invoice needs no admin approval' };
     const { rows } = await client.query(
       `INSERT INTO rule_approvals (customer_id, rules, problems, draft_total, draft_hash, note, requested_by, invoice_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, status, requested_at`,
-      [customerId, problems.map((p) => p.rule), JSON.stringify(problems), total, draftHash(customerId, b.items, b.invoiceId, newOwed), b.note, req.user.id,
+      [customerId, problems.map((p) => p.rule), JSON.stringify(problems), total, draftHash(customerId, b.items, b.invoiceId, newOwed, b.invoiceDate), b.note, req.user.id,
         b.invoiceId],
     );
     return { approval: rows[0] };
@@ -499,8 +505,8 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
 
     // Sales rules: refused invoices change nothing, so this comes before the stock update.
     const newOwed = owedAfterPayments(b, total, clearanceMethods);
-    const problems = await checkInvoiceRules(client, { customerId, newOwed, rules });
-    const verdict = await resolveProblems(client, req, b, problems, { customerId, hash: draftHash(customerId, b.items, null, newOwed) });
+    const problems = await checkInvoiceRules(client, { customerId, newOwed, rules, items: b.items, invoiceDate: b.invoiceDate, customerName: b.customerName });
+    const verdict = await resolveProblems(client, req, b, problems, { customerId, hash: draftHash(customerId, b.items, null, newOwed, b.invoiceDate) });
     if (verdict.refuse) return { refuse: verdict.refuse };
 
     for (const [pid, qty] of needed) {
@@ -781,10 +787,15 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const { items, subtotal, discountTotal, taxTotal, total } = buildLines(b, byId);
 
     // Sales rules, before anything is written. What it owes now vs before (a pending cheque is not paid).
+    // licences: only the products this edit adds (or all of them when it moves to another customer)
+    const licenceProducts = customerId === inv.customer_id ? new Set([...newQty.keys()].filter((id) => !oldQty.has(id))) : null;
     const problems = await checkInvoiceRules(client, {
       customerId, newOwed: round2(total - paid), owedBefore: inv.customer_id === customerId ? round2(Number(inv.total) - paid) : 0, excludeInvoiceId: inv.id, rules,
+      items: b.items, invoiceDate: b.invoiceDate, customerName: b.customerName, licenceProducts,
     });
-    const verdict = await resolveProblems(client, req, b, problems, { customerId, hash: draftHash(customerId, b.items, inv.id, round2(total - paid)) });
+    const verdict = await resolveProblems(client, req, b, problems, {
+      customerId, hash: draftHash(customerId, b.items, inv.id, round2(total - paid), b.invoiceDate),
+    });
     if (verdict.refuse) return { refuse: verdict.refuse };
 
     if (!customerId && pend > 0 && round2(paid + pend) > total) {

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'react-toastify';
 import { Check, CreditCard, Download, Eye, FileSpreadsheet, Info, SquarePen, Trash2, Upload } from 'lucide-react';
 import { api } from '../api.js';
+import { CustomerLicencesEditor } from '../components/Licences.jsx';
 import { useAuth, useMoney } from '../auth.jsx';
 import {
   Avatar, CancelButton, ConfirmModal, DateInput, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls,
@@ -20,6 +21,7 @@ const levelLabel = (v) => PRICE_LEVELS.find((l) => l.value === v)?.label || v;
 const EMPTY = {
   name: '', company: '', email: '', phone: '', address: '', taxNumber: '', priceLevel: 'selling', notes: '', status: true,
   creditLimitType: 'none', creditLimitValue: null,
+  licences: [],
 };
 const LIMIT_TYPES = [
   { value: 'none', label: 'No limit' },
@@ -389,21 +391,65 @@ export default function Customers() {
   const actions = [
     canTakePayment && { label: 'Update Balance', icon: <CreditCard size={14} />, onClick: (c) => setPayingCustomer(c) },
     can('invoices', 'view') && { label: 'View Invoices', icon: <Eye size={14} />, onClick: (c) => navigate(`/admin/customers/${c.id}`) },
-    can('customers', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing({ ...EMPTY, ...c })) },
+    can('customers', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing({ ...EMPTY, ...c, licences: undefined })) },
     can('customers', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
   const headers = ['#', 'Customer', 'Contact', 'Price Level', 'Invoices Total', 'Paid', 'Owed', 'Update Balance', 'Status'];
   if (actions.length) headers.push('Actions');
   const set = (k) => (e) => setEditing((c) => ({ ...c, [k]: e.target.value }));
 
+  // the customer's licences, loaded when an existing customer is opened for editing
+  const editingId = editing?.id;
+  useEffect(() => {
+    if (!editingId) return;
+    api.get(`/customers/${editingId}/licences`)
+      .then((r) => setEditing((c) => (c && c.id === editingId && c.licences === undefined ? { ...c, licences: r.data } : c)))
+      .catch(() => setEditing((c) => (c && c.id === editingId && c.licences === undefined ? { ...c, licences: [] } : c)));
+  }, [editingId]);
+
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
     setErrors({});
     try {
-      const { id, createdAt, totals, ...body } = editing;
+      const { id, createdAt, totals, licences, ...body } = editing;
+      const withLicences = licences && can('customer_licences', 'edit');
+      // a half-filled licence row is pointed out before anything is saved
+      const filled = withLicences ? licences.map((l, i) => [l, i]).filter(([l]) => l.licenceTypeId || String(l.licenceNumber || '').trim()) : [];
+      const rowErrors = {};
+      for (const [l, i] of filled) {
+        if (!l.licenceTypeId) rowErrors[i] = { ...rowErrors[i], licenceTypeId: 'Choose the licence type' };
+        if (!String(l.licenceNumber || '').trim()) rowErrors[i] = { ...rowErrors[i], licenceNumber: 'Enter the licence number' };
+      }
+      if (Object.keys(rowErrors).length) {
+        setErrors({ licences: rowErrors });
+        const [at, errs] = Object.entries(rowErrors)[0];
+        toast.error(`Licence ${Number(at) + 1}: ${Object.values(errs).join(', ').toLowerCase()}`);
+        return;
+      }
+      let savedId = id;
       if (id) await api.put(`/customers/${id}`, body);
-      else await api.post('/customers', body);
+      else savedId = (await api.post('/customers', body)).data.id;
+      // licences are saved separately (Customer licences right); a problem there keeps the form open
+      if (withLicences) {
+        const rows = filled.map(([l]) => ({ licenceTypeId: l.licenceTypeId, licenceNumber: l.licenceNumber, expiryDate: l.expiryDate || null, notes: l.notes || '' }));
+        try {
+          await api.put(`/customers/${savedId}/licences`, { licences: rows });
+        } catch (err) {
+          // "licences.2.expiryDate" → the third filled row → its place on the form
+          const mapped = {};
+          for (const [k, msg] of Object.entries(err.errors || {})) {
+            const m = /^licences\.(\d+)\.(\w+)$/.exec(k);
+            const at = m && filled[Number(m[1])]?.[1];
+            if (at != null) mapped[at] = { ...mapped[at], [m[2]]: msg };
+          }
+          setErrors(Object.keys(mapped).length ? { licences: mapped } : {});
+          setEditing((c) => ({ ...c, id: savedId }));
+          toast.error(`Customer saved, but the licences were not: ${Object.keys(mapped).length ? 'fix the highlighted licence rows' : err.message}`);
+          list.reload();
+          return;
+        }
+      }
       toast.success(id ? 'Customer updated successfully' : 'Customer added successfully');
       setEditing(null);
       list.reload();
@@ -566,6 +612,21 @@ export default function Customers() {
                   </p>
                 )}
               </div>
+              {(can('customer_licences', 'view') || can('customer_licences', 'edit') || can('customers', 'view')) && (
+                <div className="md:col-span-2 rounded-md border border-gray-200 p-3" data-testid="licences-section">
+                  <p className="text-sm font-medium text-gray-700 mb-2">Licences (tobacco, vape, …)</p>
+                  {editing.licences === undefined ? (
+                    <p className="text-xs text-gray-500">Loading…</p>
+                  ) : (
+                    <CustomerLicencesEditor
+                      value={editing.licences}
+                      errors={errors.licences}
+                      onChange={(v) => (setEditing((c) => ({ ...c, licences: v })), setErrors((er) => (er.licences ? { ...er, licences: undefined } : er)))}
+                      editable={can('customer_licences', 'edit')}
+                    />
+                  )}
+                </div>
+              )}
               <div className="md:col-span-2">
                 <Field label="Notes" htmlFor="c-notes" error={errors.notes}>
                   <textarea id="c-notes" rows={2} maxLength={5000} value={editing.notes} onChange={set('notes')} className={inputCls} />

@@ -1,4 +1,4 @@
-import { creditStatus, CREDIT_LIMIT_TYPES } from '../rules.js';
+import { creditStatus, CREDIT_LIMIT_TYPES, salesRules, licenceState } from '../rules.js';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
@@ -300,6 +300,69 @@ r.get('/:id/credit-status', h(async (req, res) => {
   const st = await creditStatus({ query }, req.params.id);
   if (!st) return fail(res, 404, 'Customer not found');
   ok(res, st);
+}));
+
+// A customer's licences (Module 4), each with its state today: valid, expiring (within Settings → Sales
+// Rules → expiry warning days) or expired. Shown on the customer form and page, and on New Invoice.
+const mayReadLicences = (req) => can(req, 'customer_licences', 'view') || can(req, 'customer_licences', 'edit') || can(req, 'customers', 'view')
+  || can(req, 'invoices', 'create') || can(req, 'invoices', 'edit');
+async function licencesOut(customerId) {
+  const { expiryWarningDays } = await salesRules();
+  const day = localDay();
+  const { rows } = await query(
+    `SELECT cl.*, lt.name AS type_name, lt.status AS type_active FROM customer_licences cl JOIN licence_types lt ON lt.id = cl.licence_type_id
+      WHERE cl.customer_id = $1 ORDER BY lower(lt.name), cl.expiry_date NULLS LAST`,
+    [customerId],
+  );
+  return rows.map((l) => ({
+    id: l.id,
+    licenceTypeId: l.licence_type_id,
+    licenceType: l.type_name,
+    typeActive: l.type_active,
+    licenceNumber: l.licence_number,
+    expiryDate: l.expiry_date ? String(l.expiry_date).slice(0, 10) : null,
+    notes: l.notes,
+    ...licenceState(l.expiry_date, day, expiryWarningDays),
+  }));
+}
+r.get('/:id/licences', h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
+  if (!mayReadLicences(req)) return fail(res, 403, 'You do not have permission to do this');
+  const c = (await query(`SELECT id FROM customers WHERE id = $1`, [req.params.id])).rows[0];
+  if (!c) return fail(res, 404, 'Customer not found');
+  ok(res, await licencesOut(c.id));
+}));
+
+// Replace a customer's licences with the list sent (admins, or "Customer licences" edit).
+const licenceRow = z.object({
+  licenceTypeId: z.string().uuid('Choose the licence type'),
+  licenceNumber: z.string().trim().min(1, 'Enter the licence number').max(100),
+  expiryDate: isoDate.optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+  notes: z.string().trim().max(500).default(''),
+});
+r.put('/:id/licences', requirePerm('customer_licences', 'edit'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
+  const b = validate(z.object({ licences: z.array(licenceRow).max(50) }), req.body, res);
+  if (!b) return;
+  const result = await tx(async (client) => {
+    const c = (await client.query(`SELECT id FROM customers WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+    if (!c) return { status: 404, message: 'Customer not found' };
+    const types = [...new Set(b.licences.map((l) => l.licenceTypeId))];
+    if (types.length) {
+      const { rows } = await client.query(`SELECT count(*)::int AS n FROM licence_types WHERE id = ANY($1::uuid[])`, [types]);
+      if (rows[0].n !== types.length) return { status: 422, message: 'A licence type was not found' };
+    }
+    await client.query(`DELETE FROM customer_licences WHERE customer_id = $1`, [c.id]);
+    for (const l of b.licences) {
+      await client.query(
+        `INSERT INTO customer_licences (customer_id, licence_type_id, licence_number, expiry_date, notes) VALUES ($1, $2, $3, $4, $5)`,
+        [c.id, l.licenceTypeId, l.licenceNumber, l.expiryDate, l.notes],
+      );
+    }
+    return { ok: true };
+  });
+  if (!result.ok) return fail(res, result.status, result.message);
+  ok(res, await licencesOut(req.params.id), 'Licences saved');
 }));
 
 // Small balance lookup for payment screens (also allowed for cashiers who take payments on invoices).

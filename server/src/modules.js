@@ -10,6 +10,8 @@ export const MODULE_GROUPS = [
       { slug: 'customers', moduleName: 'Customers' },
       // Setting a customer's credit limit (rules.js). Admins always can.
       { slug: 'customer_credit_limit', moduleName: 'Customer credit limit', actions: ['edit'], note: "Set or change a customer's credit limit." },
+      // A customer's licences (tobacco, vape, …) checked on invoices (rules.js). Admins always can.
+      { slug: 'customer_licences', moduleName: 'Customer licences', actions: ['view', 'edit'], note: "See / change a customer's licence numbers and expiry dates." },
       { slug: 'categories', moduleName: 'Categories & Brands' },
       { slug: 'returns', moduleName: 'Returns' },
       { slug: 'receiving', moduleName: 'Receiving Inventory & Vendors' },

@@ -300,7 +300,7 @@ describe('round 1 fixes', () => {
 describe('settings and report', () => {
   test('Sales Rules: defaults, checks, only settings editors save', async () => {
     await admin.put('/settings/sales-rules', { creditLimitMode: 'approval', approvalMinutes: 60 });
-    assert.deepEqual((await staff.get('/settings/sales-rules')).data, { creditLimitMode: 'approval', approvalMinutes: 60 });
+    assert.deepEqual((await staff.get('/settings/sales-rules')).data, { creditLimitMode: 'approval', licenceMode: 'approval', expiryWarningDays: 30, approvalMinutes: 60 });
     assert.equal((await admin.put('/settings/sales-rules', { creditLimitMode: 'maybe' })).status, 422);
     assert.equal((await admin.put('/settings/sales-rules', { creditLimitMode: 'warn', approvalMinutes: 2 })).status, 422);
     assert.equal((await staff.put('/settings/sales-rules', { creditLimitMode: 'warn' })).status, 403);

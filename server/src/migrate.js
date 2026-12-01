@@ -585,6 +585,36 @@ CREATE TABLE IF NOT EXISTS rule_overrides_log (
   created_at     timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS rule_overrides_log_created_idx ON rule_overrides_log(created_at DESC);
+
+-- Customer licences (Module 4): licence types (tobacco, vape, …), the categories each one is needed for,
+-- and the licences a customer holds. An invoice line in such a category needs a licence of every type
+-- linked to it, not expired on the invoice date (rules.js).
+CREATE TABLE IF NOT EXISTS licence_types (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  status      boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS licence_types_name_uq ON licence_types (lower(name));
+CREATE TABLE IF NOT EXISTS licence_type_categories (
+  licence_type_id uuid NOT NULL REFERENCES licence_types(id) ON DELETE CASCADE,
+  category_id     uuid NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  PRIMARY KEY (licence_type_id, category_id)
+);
+CREATE INDEX IF NOT EXISTS licence_type_categories_cat_idx ON licence_type_categories(category_id);
+CREATE TABLE IF NOT EXISTS customer_licences (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id     uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  licence_type_id uuid NOT NULL REFERENCES licence_types(id),
+  licence_number  text NOT NULL,
+  expiry_date     date,                       -- NULL = does not expire
+  notes           text NOT NULL DEFAULT '',
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS customer_licences_cust_idx ON customer_licences(customer_id);
+CREATE INDEX IF NOT EXISTS customer_licences_expiry_idx ON customer_licences(expiry_date);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

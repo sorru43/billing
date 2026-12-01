@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { Box, Calendar, CircleAlert, Clock, FolderTree, KeyRound, PackageX, ReceiptText, Users, Wallet } from 'lucide-react';
 import { api } from '../api.js';
-import { useAuth, useMoney } from '../auth.jsx';
+import { formatDate, useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 import { Loader, StatusBadge } from '../components/ui.jsx';
 
@@ -37,6 +37,38 @@ function Card({ title, icon, children }) {
   );
 }
 
+// Licences running out soonest first, then the ones already expired. Five at first, "Show all" for the rest.
+function LicencesCard({ info }) {
+  const [all, setAll] = useState(false);
+  const { list, days } = info;
+  const total = info.total ?? list.length;
+  const expired = info.expired ?? list.filter((l) => l.expired).length;
+  const soon = total - expired;
+  const shown = all ? list : list.slice(0, 5);
+  return (
+    <Card title={`Licences expiring in ${days} days`} icon={<CircleAlert size={20} />}>
+      <div className="col-span-2 space-y-1 text-sm" data-testid="dash-licences">
+        <p className="font-semibold text-gray-950">
+          {soon} expiring{expired > 0 && <span className="text-red-700"> · {expired} expired</span>}
+        </p>
+        {shown.map((l) => (
+          <Link key={`${l.customerId}-${l.licenceType}-${l.licenceNumber}`} to={`/admin/customers/${l.customerId}`}
+            className="flex justify-between gap-2 text-xs text-gray-700 hover:text-purple-700">
+            <span className="min-w-0 truncate" title={`${l.customerName} · ${l.licenceType} #${l.licenceNumber}`}>{l.customerName} · {l.licenceType} #{l.licenceNumber}</span>{' '}
+            <span className={`shrink-0 ${l.expired ? 'font-semibold text-red-700' : 'text-amber-700'}`}>
+              {l.expired ? `Expired ${formatDate(l.expiryDate)}` : `${l.daysLeft === 0 ? 'Today' : formatDate(l.expiryDate)}`}
+            </span>
+          </Link>
+        ))}
+        {list.length > 5 && (
+          <button type="button" onClick={() => setAll((v) => !v)} className="text-xs font-medium text-purple-700 hover:underline">
+            {all ? 'Show fewer' : `Show all (${list.length}${total > list.length ? ` of ${total}` : ''})`}
+          </button>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 export default function Dashboard() {
   const { user, can } = useAuth();
@@ -121,6 +153,10 @@ export default function Dashboard() {
                   />
                 </Link>
               </Card>
+            )}
+            {/* customer licences running out (Settings → Sales Rules → expiry warning days) */}
+            {data.licencesExpiring && data.licencesExpiring.list.length > 0 && (
+              <LicencesCard info={data.licencesExpiring} />
             )}
             {(data.products || data.users !== undefined) && (
               <Card title={t('dash.overview', 'Overview')} icon={<Users size={20} />}>

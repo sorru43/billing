@@ -8,6 +8,7 @@ import { Landmark } from 'lucide-react';
 import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMethods.jsx';
 import { resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
 import { WatermarkArt, resetWatermarkSettings, watermarkCapped } from '../components/Watermark.jsx';
+import { LicenceTypesSettings } from '../components/Licences.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -97,6 +98,7 @@ export function CompanySettings() {
       <InventorySettings editable={editable} />
       <PaymentSettings editable={editable} />
       <SalesRulesSettings editable={editable} />
+      <LicenceTypesSettings editable={editable} />
       <PrintSettings editable={editable} />
       <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
@@ -213,7 +215,7 @@ function PaymentSettings({ editable }) {
 // Sales rules (server rules.js): what happens when an invoice goes over a customer's credit limit, and
 // how long an admin's approval can be used.
 const RULE_MODE_CHOICES = [
-  { value: 'block', title: 'Block', text: 'Nobody can save it. Change the invoice or the limit.' },
+  { value: 'block', title: 'Block', text: 'Nobody can save it. Change the invoice, the limit or the licence.' },
   { value: 'warn', title: 'Warning only', text: 'A warning; anyone may continue. Kept in the overrides report.' },
   { value: 'approval', title: 'Admin approval', text: 'Staff ask an admin; an admin continues with a reason. (Recommended)' },
 ];
@@ -242,28 +244,34 @@ function SalesRulesSettings({ editable }) {
   return (
     <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="sales-rules-settings">
       <h3 className="text-xl font-bold text-gray-950 mb-1">Sales Rules</h3>
-      <p className="text-sm text-gray-500 mb-4">What happens when an invoice goes over a customer's credit limit (set on each customer).</p>
+      <p className="text-sm text-gray-500 mb-4">What happens when an invoice goes over a customer's credit limit, or sells something the customer has no valid licence for.</p>
       {s === null ? (
         <Loader className="h-16" />
       ) : (
         <form onSubmit={save} className="space-y-4">
           <fieldset disabled={!editable || saving} className="space-y-4">
-            <div>
-              <p className="text-sm font-medium text-gray-700 mb-2">Credit limit crossed</p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2" role="radiogroup" aria-label="Credit limit crossed">
-                {RULE_MODE_CHOICES.map((m) => (
-                  <label key={m.value} className={`flex items-start gap-2 p-3 rounded-md border text-sm cursor-pointer ${s.creditLimitMode === m.value ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
-                    <input type="radio" name="credit-mode" checked={s.creditLimitMode === m.value} onChange={() => setS({ ...s, creditLimitMode: m.value })} className="mt-0.5 accent-purple-600" />
-                    <span>
-                      <span className="block font-semibold text-gray-950">{m.title}</span>
-                      <span className="block text-xs text-gray-500">{m.text}</span>
-                    </span>
-                  </label>
-                ))}
+            {[['creditLimitMode', 'Credit limit crossed'], ['licenceMode', 'Licence missing / expired']].map(([key, title]) => (
+              <div key={key}>
+                <p className="text-sm font-medium text-gray-700 mb-2">{title}</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2" role="radiogroup" aria-label={title}>
+                  {RULE_MODE_CHOICES.map((m) => (
+                    <label key={m.value} className={`flex items-start gap-2 p-3 rounded-md border text-sm cursor-pointer ${s[key] === m.value ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
+                      <input type="radio" name={key} checked={s[key] === m.value} onChange={() => setS({ ...s, [key]: m.value })} className="mt-0.5 accent-purple-600" />
+                      <span>
+                        <span className="block font-semibold text-gray-950">{m.title}</span>
+                        <span className="block text-xs text-gray-500">{m.text}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </div>
-            </div>
+            ))}
+            <Field label="Warn about a licence this many days before it expires" htmlFor="rules-expiry-days" error={errors.expiryWarningDays}>
+              <input id="rules-expiry-days" type="number" required min={0} max={365} step={1} value={s.expiryWarningDays}
+                onChange={(e) => setS({ ...s, expiryWarningDays: e.target.value === '' ? '' : Number(e.target.value) })} className={`${inputCls} w-32`} />
+            </Field>
             <Field label="An admin's approval can be used for (minutes)" htmlFor="rules-minutes" error={errors.approvalMinutes}>
-              <input id="rules-minutes" type="number" min={5} max={1440} step={1} value={s.approvalMinutes}
+              <input id="rules-minutes" type="number" required min={5} max={1440} step={1} value={s.approvalMinutes}
                 onChange={(e) => setS({ ...s, approvalMinutes: e.target.value === '' ? '' : Number(e.target.value) })} className={`${inputCls} w-32`} />
             </Field>
           </fieldset>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { api } from '../api.js';
-import { useMoney } from '../auth.jsx';
+import { formatDate, useMoney } from '../auth.jsx';
 
 // Sales rules (server rules.js). When the server refuses an invoice (409 with `problems`), this popup
 // shows why and offers what the mode and the user allow:
@@ -11,7 +11,9 @@ import { useMoney } from '../auth.jsx';
 //   approval, staff      a note + Request admin approval → waits (checks every 10 s) → Save invoice (approvalId)
 // `refusal`: the 409 body; `sent`: the invoice that was sent (asked to be approved as it is);
 // `resend(extra)`: save again with extra fields; `editId`: the invoice being edited.
-export function SalesRulePopup({ refusal, sent, editId, resend, onClose }) {
+// `onRemoveLines(lineNumbers)`: drop the lines a licence check stopped (quick fix), when the screen allows it.
+// `lineLabel(n)`: the row number on the screen for the server's line n (blank rows are not sent).
+export function SalesRulePopup({ refusal, sent, editId, resend, onClose, onRemoveLines, lineLabel = (n) => n }) {
   const money = useMoney();
   const problems = refusal?.problems || [];
   const [reason, setReason] = useState('');
@@ -84,20 +86,50 @@ export function SalesRulePopup({ refusal, sent, editId, resend, onClose }) {
     }
     return [];
   };
-  const customerId = problems[0]?.details && sent?.customerId;
+  // "View open invoices" only helps with the credit limit
+  const customerId = problems.some((p) => p.rule === 'credit_limit') && sent?.customerId;
+  // the server's message starts with one of the titles shown above it: show only the rest
+  const lead = problems.map((p) => p.title).find((t) => t && refusal.message?.startsWith(t)) || '';
+  const message = lead ? refusal.message.slice(lead.length).replace(/^[.\s]+/, '') : refusal.message;
+  // two rules at once (credit limit and licence): each block gets its own heading
+  const several = problems.length > 1;
+  const heading = several ? `${problems.length} sales rules not met` : problems[0]?.title || 'Sales rule';
+  const blockedHelp = problems.some((p) => p.mode === 'block' && p.rule === 'licence')
+    ? "This invoice can't be saved: remove those lines or add the customer's licence."
+    : "This invoice can't be saved. Change the invoice, or ask an admin to change the customer's limit.";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="rule-title" data-testid="rule-popup">
       <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-lg bg-white shadow-xl">
         <div className="border-b border-gray-200 px-5 py-4">
-          <h2 id="rule-title" className="text-lg font-bold text-gray-950">{problems[0]?.title || 'Sales rule'}</h2>
-          {refusal.blocked && <p className="mt-1 text-sm text-red-700">This invoice can't be saved. Change the invoice, or ask an admin to change the customer's limit.</p>}
+          <h2 id="rule-title" className="text-lg font-bold text-gray-950">{heading}</h2>
+          {refusal.blocked && <p className="mt-1 text-sm text-red-700">{message && /can't be saved/.test(message) ? message : blockedHelp}</p>}
           {/* (an approval problem is shown once, in the approval status below) */}
-          {!refusal.blocked && refusal.message && !refusal.approvalProblem && <p className="mt-1 text-sm text-gray-600" data-testid="rule-message">{refusal.message}</p>}
+          {!refusal.blocked && message && !refusal.approvalProblem && <p className="mt-1 text-sm text-gray-600" data-testid="rule-message">{message}</p>}
         </div>
         <div className="space-y-4 px-5 py-4">
-          {problems.map((p, i) => (
+          {problems.filter((p) => p.rule === 'licence').map((p, i) => (
+            <div key={`lic${i}`} className="rounded-md bg-amber-50 p-3 text-sm" data-testid="licence-lines">
+              {several && <p className="mb-1 font-semibold text-gray-950">{p.title}</p>}
+              <ul className="space-y-1">
+                {p.details.lines.map((l, k) => (
+                  <li key={k}>
+                    Line {lineLabel(l.line)} "{l.product}" ({l.category}) needs <b>{l.licenceType}</b>:{' '}
+                    {l.status === 'missing' ? 'not on file' : <span className="text-red-700">#{l.number} expired {formatDate(l.expiry)}</span>}
+                  </li>
+                ))}
+              </ul>
+              {onRemoveLines && (
+                <button type="button" onClick={() => onRemoveLines([...new Set(p.details.lines.map((l) => l.line))])}
+                  className="mt-2 rounded-md border border-amber-600 px-3 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100">
+                  Remove these lines
+                </button>
+              )}
+            </div>
+          ))}
+          {problems.filter((p) => p.rule !== 'licence').map((p, i) => (
             <dl key={i} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-md bg-amber-50 p-3 text-sm" data-testid="rule-problem">
+              {several && <div className="col-span-2 font-semibold text-gray-950">{p.title}</div>}
               {describe(p).map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="text-gray-600">{k}</dt>
