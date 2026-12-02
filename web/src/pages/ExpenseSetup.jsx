@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { Pencil, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { CancelButton, Field, Loader, Modal, PageHeader, SubmitButton, inputCls } from '../components/ui.jsx';
+import { CancelButton, DateInput, Field, Loader, Modal, PageHeader, SubmitButton, inputCls } from '../components/ui.jsx';
 import { VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { KindChip, WEEKDAYS, methodName, today, useExpenseCategories } from '../components/Expenses.jsx';
 
@@ -28,6 +28,7 @@ function RecurringFormModal({ item, onClose, onSaved }) {
   }, [item, editing]);
   if (!item) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const setDay = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -90,10 +91,10 @@ function RecurringFormModal({ item, onClose, onSaved }) {
           </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Starts" required htmlFor="re-start" error={errors.startDate}>
-              <input id="re-start" type="date" required value={f.startDate} onChange={set('startDate')} className={inputCls} />
+              <DateInput id="re-start" required value={f.startDate} onChange={setDay('startDate')} className={inputCls} />
             </Field>
             <Field label="Ends (optional)" htmlFor="re-end" error={errors.endDate}>
-              <input id="re-end" type="date" min={f.startDate || undefined} value={f.endDate} onChange={set('endDate')} className={inputCls} />
+              <DateInput id="re-end" min={f.startDate || undefined} value={f.endDate} onChange={setDay('endDate')} className={inputCls} />
             </Field>
           </div>
         </div>

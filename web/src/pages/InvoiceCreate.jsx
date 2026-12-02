@@ -1113,8 +1113,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
     if (isQuote && editing) api.get('/settings/quotation').then((r) => setQuoteValidity(r.data.validityEnabled)).catch(() => {});
   }, [isQuote, editing]);
   // a new quotation's "Valid until" follows its date until it is changed by hand
-  const changeQuoteDate = (e) => {
-    const v = e.target.value;
+  const changeQuoteDate = (v) => {
     setForm((f) => ({ ...f, invoiceDate: v, ...(validAuto != null && v ? { dueDate: addDays(v, validAuto) } : {}) }));
   };
   useEffect(() => {
@@ -1500,24 +1499,22 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
               <label className="block text-sm font-medium text-gray-700">
                 {isQuote ? 'Quote Date' : t('inv.invoice_date', 'Invoice Date')} <span className="text-red-500">*</span>
               </label>
-              <input
-                type="date"
+              <DateInput
                 required
                 aria-label={isQuote ? 'Quote Date' : undefined}
                 value={form.invoiceDate}
-                onChange={isQuote ? changeQuoteDate : set('invoiceDate')}
+                onChange={isQuote ? changeQuoteDate : (v) => setForm((f) => ({ ...f, invoiceDate: v }))}
                 className={`${fieldCls} mt-1`}
               />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">{isQuote ? 'Valid until' : t('inv.due_date', 'Due Date')}</label>
-              <input
-                type="date"
+              <DateInput
                 aria-label={isQuote ? 'Valid until' : undefined}
                 required={isQuote && quoteValidity}
                 min={form.invoiceDate}
                 value={form.dueDate}
-                onChange={(e) => { if (isQuote) setValidAuto(null); set('dueDate')(e); }}
+                onChange={(v) => { if (isQuote) setValidAuto(null); setForm((f) => ({ ...f, dueDate: v })); }}
                 className={`${fieldCls} mt-1 ${errors.validUntil ? 'border-red-500' : ''}`}
               />
               {isQuote && !quoteValidity && !form.dueDate && <p className="text-xs text-gray-500 mt-1">Empty: does not expire</p>}

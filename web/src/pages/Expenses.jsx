@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { Ban, Banknote, FileImage, Pencil, Trash2, Wallet } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { ListToolbar, PageHeader, Pagination, Row, Table, TableState } from '../components/ui.jsx';
+import { DateInput, ListToolbar, PageHeader, Pagination, Row, Table, TableState } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
 import { MethodOptions, VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { ExpenseFormModal, ExpenseStatus, KindChip, PayExpensesModal, methodName, useExpenseCategories } from '../components/Expenses.jsx';
@@ -94,8 +94,8 @@ export default function Expenses() {
               </button>
             ))}
           </div>
-          <input type="date" aria-label="From date" value={list.filter('from')} onChange={(e) => list.setFilter('from', e.target.value)} className={selectCls} />
-          <input type="date" aria-label="To date" value={list.filter('to')} onChange={(e) => list.setFilter('to', e.target.value)} className={selectCls} />
+          <DateInput aria-label="From date" value={list.filter('from')} onChange={(v) => list.setFilter('from', v)} className={selectCls} />
+          <DateInput aria-label="To date" value={list.filter('to')} onChange={(v) => list.setFilter('to', v)} className={selectCls} />
           <select aria-label="Category" value={list.filter('category')} onChange={(e) => list.setFilter('category', e.target.value)} className={selectCls}>
             <option value="">All categories</option>
             {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}

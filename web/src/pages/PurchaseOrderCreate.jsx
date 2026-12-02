@@ -5,7 +5,7 @@ import { Check, CirclePlus, Mail, RotateCcw, Send, Split, TriangleAlert, Trash2 
 import { api } from '../api.js';
 import { useMoney, formatDate } from '../auth.jsx';
 import EmailPoModal from '../components/EmailPoModal.jsx';
-import { CancelButton, Field, Modal, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
+import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
 
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -549,7 +549,7 @@ export default function PurchaseOrderCreate() {
             </Field>
           )}
           <Field label="Order Date" required htmlFor="po-date">
-            <input id="po-date" type="date" required value={orderDate} onChange={(e) => setOrderDate(e.target.value)} className={inputCls} />
+            <DateInput id="po-date" required value={orderDate} onChange={setOrderDate} className={inputCls} />
           </Field>
           <Field label="Notes" htmlFor="po-notes">
             <input id="po-notes" maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Delivery date, terms..." />

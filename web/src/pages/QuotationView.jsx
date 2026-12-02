@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { ArrowLeft, CalendarPlus, Check, Copy, Download, FileOutput, Mail, Pencil, Printer, Send, Trash2, X } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate, Logo } from '../auth.jsx';
-import { CancelButton, Loader, Modal } from '../components/ui.jsx';
+import { CancelButton, DateInput, Loader, Modal } from '../components/ui.jsx';
 import EmailInvoiceModal from './EmailInvoiceModal.jsx';
 import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
 import PrintWatermark from '../components/Watermark.jsx';
@@ -46,7 +46,7 @@ function DecideModal({ decide, quote, onClose, onDone }) {
         {extend ? (
           <label className="block text-sm text-gray-700">
             Valid until
-            <input type="date" required min={earliest} value={date} onChange={(e) => setDate(e.target.value)} aria-label="New valid until"
+            <DateInput required min={earliest} value={date} onChange={setDate} aria-label="New valid until"
               className="mt-1 block border border-gray-300 rounded-md px-3 py-2 w-full" />
           </label>
         ) : (

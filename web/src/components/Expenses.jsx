@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons } from './PaymentMethods.jsx';
-import { CancelButton, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
+import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
 
 // Expenses (Module 2, server routes/expenses.js): money going out, Fixed or Variable, paid or due, with how
 // it was paid (the Pay Vendor methods) and an optional bill / receipt.
@@ -84,6 +84,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
   if (!expense) return null;
   const cat = cats.find((c) => c.id === f.categoryId);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const setDay = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const shown = cats.filter((c) => (c.status || c.id === f.categoryId) && (!c.isSalary || can('staff')));
   const ref = refOf(f.payMethod);
 
@@ -148,7 +149,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
             </Field>
           )}
           <Field label="Date" required htmlFor="ex-date" error={errors.expenseDate}>
-            <input id="ex-date" type="date" required value={f.expenseDate} onChange={set('expenseDate')} className={inputCls} />
+            <DateInput id="ex-date" required value={f.expenseDate} onChange={setDay('expenseDate')} className={inputCls} />
           </Field>
         </div>
         <div className="flex flex-wrap items-center gap-4" role="radiogroup" aria-label="Expense status">
@@ -165,7 +166,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
             {errors.payMethod && <p className="text-xs text-red-600">{errors.payMethod}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Paid on" htmlFor="ex-paid" error={errors.paidDate}>
-                <input id="ex-paid" type="date" value={f.paidDate} onChange={set('paidDate')} className={inputCls} />
+                <DateInput id="ex-paid" value={f.paidDate} onChange={setDay('paidDate')} className={inputCls} />
               </Field>
               <Field label={ref.ref || 'Reference #'} htmlFor="ex-ref" error={errors.reference}>
                 <input id="ex-ref" maxLength={100} value={f.reference} onChange={set('reference')} className={inputCls} placeholder={ref.ph || ''} />
@@ -231,7 +232,7 @@ export function PayExpensesModal({ expenses, onClose, onPaid }) {
         <MethodButtons methods={VENDOR_METHODS} value={method} onChange={setMethod} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Paid on" required htmlFor="pay-date">
-            <input id="pay-date" type="date" required value={paidDate} onChange={(e) => setPaidDate(e.target.value)} className={inputCls} />
+            <DateInput id="pay-date" required value={paidDate} onChange={setPaidDate} className={inputCls} />
           </Field>
           <Field label={ref.ref || 'Reference #'} htmlFor="pay-ref">
             <input id="pay-ref" maxLength={100} value={reference} onChange={(e) => setReference(e.target.value)} className={inputCls} placeholder={ref.ph || ''} />

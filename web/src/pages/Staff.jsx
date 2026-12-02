@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { ArrowLeft, Banknote, Eye, Pencil, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { CancelButton, Field, ListToolbar, Loader, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, inputCls } from '../components/ui.jsx';
+import { CancelButton, DateInput, Field, ListToolbar, Loader, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, inputCls } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
 import { VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { ExpenseStatus, PayExpensesModal, methodName, today } from '../components/Expenses.jsx';
@@ -25,6 +25,7 @@ function StaffFormModal({ person, onClose, onSaved }) {
   }, [person, editing]);
   if (!person) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const setDay = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -70,10 +71,10 @@ function StaffFormModal({ person, onClose, onSaved }) {
             <input id="st-email" type="email" maxLength={200} value={f.email} onChange={set('email')} className={inputCls} />
           </Field>
           <Field label="Start date" htmlFor="st-start" error={errors.startDate}>
-            <input id="st-start" type="date" value={f.startDate} onChange={set('startDate')} className={inputCls} />
+            <DateInput id="st-start" value={f.startDate} onChange={setDay('startDate')} className={inputCls} />
           </Field>
           <Field label="End date (left the company)" htmlFor="st-end" error={errors.endDate}>
-            <input id="st-end" type="date" min={f.startDate || undefined} value={f.endDate} onChange={set('endDate')} className={inputCls} />
+            <DateInput id="st-end" min={f.startDate || undefined} value={f.endDate} onChange={setDay('endDate')} className={inputCls} />
           </Field>
         </div>
         <Field label="Notes" htmlFor="st-notes" error={errors.notes}>
