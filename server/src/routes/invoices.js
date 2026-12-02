@@ -136,6 +136,7 @@ const paymentOut = (p) => ({
   reference: p.reference || '',
   bankName: p.bank_name || '',
   chequeDate: p.cheque_date,
+  depositedAt: p.deposited_at || null,
   status: p.status,
   clearedAt: p.cleared_at,
   bouncedAt: p.bounced_at,

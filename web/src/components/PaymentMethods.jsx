@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRightLeft, Banknote, CircleAlert, Clock, CreditCard, FileCheck, Landmark, Layers, Send, Smartphone } from 'lucide-react';
 import { api } from '../api.js';
-import { useMoney } from '../auth.jsx';
+import { useMoney, formatDate } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 import { DateInput, Field, StatusBadge, inputCls } from './ui.jsx';
 
@@ -140,7 +140,17 @@ export const resetPaymentSettings = (v) => {
 export const needsClearing = (method, settings) => (settings?.clearanceMethods || []).includes(methodId(method));
 
 // pending / cleared / bounced / cancelled
-export const PaymentStatusBadge = ({ status }) => <StatusBadge status={status} />;
+// A pending cheque already taken to the bank says so: "Pending (deposited 02/12/2026)".
+export function PaymentStatusBadge({ status, depositedAt }) {
+  const { t } = useI18n();
+  if (status !== 'pending' || !depositedAt) return <StatusBadge status={status} />;
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <StatusBadge status={status} />
+      <span className="text-[11px] text-amber-800 whitespace-nowrap" data-testid="deposited-note">({t('pay.deposited', 'deposited')} {formatDate(depositedAt)})</span>
+    </span>
+  );
+}
 
 // What a pending payment is called in badges and notes: "Cheque", "Wire", "ACH", "Zelle", "Card", "Cash",
 // else "Payment" (any method can be set to wait in Settings → Payments).

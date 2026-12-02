@@ -271,14 +271,14 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
     [req.params.id],
   )).rows.map((x) => ({ id: x.id, returnNumber: x.return_number, invoiceNumber: x.invoice_number, settlement: x.settlement, total: x.total, createdAt: x.created_at }));
   const payments = (show.payments ? (await query(
-    `SELECT id, payment_number, amount, payment_date, payment_method, reference, bank_name, notes, status, cleared_at, bounced_at, bounce_reason, created_at
+    `SELECT id, payment_number, amount, payment_date, payment_method, reference, bank_name, notes, status, deposited_at, cleared_at, bounced_at, bounce_reason, created_at
        FROM customer_payments
       WHERE customer_id=$1 ORDER BY payment_date DESC, created_at DESC LIMIT 500`,
     [req.params.id],
   )).rows : []).map((p) => ({
     id: p.id, paymentNumber: p.payment_number, amount: p.amount, paymentDate: p.payment_date,
     paymentMethod: p.payment_method, reference: p.reference, bankName: p.bank_name, notes: p.notes, createdAt: p.created_at,
-    status: p.status, clearedAt: p.cleared_at, bouncedAt: p.bounced_at, bounceReason: p.bounce_reason,
+    status: p.status, depositedAt: p.deposited_at || null, clearedAt: p.cleared_at, bouncedAt: p.bounced_at, bounceReason: p.bounce_reason,
   }));
   // Money owed outside invoices (bounced cheques after their invoice was archived, bounce charges).
   const adjustments = (await query(
