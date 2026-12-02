@@ -42,6 +42,21 @@ export function licenceState(expiry, day, warnDays) {
   return { state: daysLeft <= warnDays ? 'expiring' : 'valid', daysLeft };
 }
 
+// "Credit used %" for a customer row aliased `c`, worked out as creditStatus does (null without a limit).
+// For the customer list, where it is shown and filtered on for a whole page of customers at once.
+export const CREDIT_USED_SQL = `(CASE
+  WHEN c.credit_limit_type = 'invoice_count' AND c.credit_limit_value > 0 THEN round(
+    (SELECT count(*) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid' AND i.total - coalesce(i.paid_amount, 0) > 0)
+    * 100.0 / c.credit_limit_value, 1)
+  WHEN c.credit_limit_type = 'amount' AND c.credit_limit_value > 0 THEN round(GREATEST(0, round(
+    (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid')
+    + (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid')
+    - (SELECT coalesce(sum(total), 0) FROM returns rt WHERE rt.customer_id = c.id AND rt.settlement = 'credit' AND NOT rt.applied)
+    - coalesce(c.credit_balance, 0), 2)) * 100.0 / c.credit_limit_value, 1)
+END)`;
+// "Near limit" on the customer list starts here.
+export const NEAR_LIMIT_PERCENT = 90;
+
 // A customer's credit: the limit and what counts against it. `excludeInvoiceId`: an invoice being edited
 // (its old amount is replaced by the new one). Outstanding is worked out as on the customer screen:
 // what open invoices and charges still owe, less credit notes and the credit balance. A pending cheque

@@ -1,4 +1,4 @@
-import { creditStatus, CREDIT_LIMIT_TYPES, salesRules, licenceState } from '../rules.js';
+import { creditStatus, CREDIT_LIMIT_TYPES, CREDIT_USED_SQL, NEAR_LIMIT_PERCENT, salesRules, licenceState } from '../rules.js';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
@@ -100,17 +100,28 @@ const canUpdateBalance = (req) => can(req, 'customers', 'edit') || can(req, 'inv
 
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
+// credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
 r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  const where = search ? `WHERE name ILIKE $1 OR company ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1` : '';
-  const params = search ? [likeEscape(search)] : [];
-  const total = (await query(`SELECT count(*)::int n FROM customers ${where}`, params)).rows[0].n;
+  const conds = [];
+  const params = [];
+  if (search) {
+    params.push(likeEscape(search));
+    conds.push('(c.name ILIKE $1 OR c.company ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1)');
+  }
+  const near = req.query.credit === 'near';
+  if (near) conds.push(`${CREDIT_USED_SQL} >= ${NEAR_LIMIT_PERCENT}`);
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const total = (await query(`SELECT count(*)::int n FROM customers c ${where}`, params)).rows[0].n;
   const { rows } = await query(
-    `SELECT c.*, ${TOTALS_SQL} FROM customers c ${where.replace(/\b(name|company|email|phone) ILIKE/g, 'c.$1 ILIKE')}
-      ORDER BY c.created_at DESC, c.name LIMIT ${limit} OFFSET ${offset}`,
+    `SELECT c.*, ${TOTALS_SQL}, ${CREDIT_USED_SQL} AS credit_used FROM customers c ${where}
+      ORDER BY ${near ? 'credit_used DESC, ' : ''}c.created_at DESC, c.name LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { customers: rows.map((c) => ({ ...out(c), totals: totalsOut(c) })), pagination: pagination(total, page, limit) });
+  ok(res, {
+    customers: rows.map((c) => ({ ...out(c), totals: totalsOut(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })),
+    pagination: pagination(total, page, limit),
+  });
 }));
 
 // Picker on the invoice screen: invoice creators may search customers without the Customers module.

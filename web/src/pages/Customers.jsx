@@ -373,11 +373,26 @@ export function CustomerImportModal({ isOpen, onClose, onDone }) {
   );
 }
 
+// Share of the customer's credit limit in use (amount owed, or open invoices against the count limit).
+function CreditUsed({ percent }) {
+  if (percent == null) return <span className="text-gray-400" title="No credit limit">—</span>;
+  const tone = percent >= 100 ? 'bg-red-600' : percent >= 90 ? 'bg-amber-500' : 'bg-emerald-600';
+  const text = percent >= 100 ? 'text-red-600 font-semibold' : percent >= 90 ? 'text-amber-700 font-semibold' : 'text-gray-700';
+  return (
+    <span className="block min-w-20" data-testid="credit-used">
+      <span className={text}>{percent}%</span>
+      <span className="block h-1.5 mt-1 rounded bg-gray-200 overflow-hidden">
+        <span className={`block h-full ${tone}`} style={{ width: `${Math.min(100, percent)}%` }} />
+      </span>
+    </span>
+  );
+}
+
 export default function Customers() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const money = useMoney();
-  const list = useList('/customers', 'customers');
+  const list = useList('/customers', 'customers', ['credit']);
   const [editing, setEditing] = useState(null);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -394,7 +409,7 @@ export default function Customers() {
     can('customers', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing({ ...EMPTY, ...c, licences: undefined })) },
     can('customers', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Customer', 'Contact', 'Price Level', 'Invoices Total', 'Paid', 'Owed', 'Update Balance', 'Status'];
+  const headers = ['#', 'Customer', 'Contact', 'Price Level', 'Invoices Total', 'Paid', 'Owed', 'Credit Used', 'Update Balance', 'Status'];
   if (actions.length) headers.push('Actions');
   const set = (k) => (e) => setEditing((c) => ({ ...c, [k]: e.target.value }));
 
@@ -499,7 +514,13 @@ export default function Customers() {
           </button>
         )}
       </PageHeader>
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by name, company, email or phone..." limit={list.limit} onLimit={list.setLimit} />
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by name, company, email or phone..." limit={list.limit} onLimit={list.setLimit}>
+        <select aria-label="Credit limit" value={list.filter('credit')} onChange={(e) => list.setFilter('credit', e.target.value)}
+          className="border border-gray-300 px-3 py-2 rounded-md bg-white text-gray-950 focus:outline-none focus:ring-2 focus:ring-purple-600">
+          <option value="">All customers</option>
+          <option value="near">Over / near limit (90%+)</option>
+        </select>
+      </ListToolbar>
       <Table headers={headers}>
         {!list.loading &&
           list.rows.map((c, i) => (
@@ -523,6 +544,7 @@ export default function Customers() {
                 </span>,
                 <span className="text-emerald-700">{money(c.totals?.paid || 0)}</span>,
                 <span className={c.totals?.balance > 0 ? 'text-red-600 font-semibold' : 'text-gray-500'}>{money(c.totals?.balance || 0)}</span>,
+                <CreditUsed percent={c.creditUsedPercent} />,
                 <div>
                   {!canTakePayment ? (
                     <span className={`text-xs font-medium ${c.totals?.balance > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{c.totals?.balance > 0 ? 'Owes' : 'Settled'}</span>

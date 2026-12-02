@@ -79,7 +79,7 @@ Last checked: 2026-12-03.
 | REQ-3.08 | Done | `SalesRules.jsx` CreditBar | api/credit-limit "credit-status: limit, outstanding…"; ui/credit-limit "customer form: admin sets 'Max amount owed'…" |
 | REQ-3.09 | Done | `SalesRules.jsx` | ui/tester-credit "popup per mode and role…" |
 | REQ-3.10 | Done | `Customers.jsx`, `CustomerView.jsx` | ui/tester-credit "customer form: Max unpaid invoices, No limit…" |
-| REQ-3.11 | Missing | | No column or filter on the customer list. |
+| REQ-3.11 | Done | `rules.js` CREDIT_USED_SQL, `routes/customers.js`, `Customers.jsx` | api/credit-limit "percent used per customer as on its credit status…"; ui/credit-limit "customer list: Credit Used column…" |
 | REQ-3.12 | Done | `modules.js` | api/tester-credit "setting limits: customer_credit_limit edit…" |
 | REQ-3.13 | Done | `rules.js` | api/credit-limit "mode warn: anyone saves after confirming…" |
 
