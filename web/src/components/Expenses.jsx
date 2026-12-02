@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
+import { LocationSelect, useLocationOptions } from './Locations.jsx';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons } from './PaymentMethods.jsx';
 import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
 
@@ -54,12 +55,13 @@ export async function uploadReceipt(expenseId, file) {
   return json;
 }
 
-const EMPTY = { categoryId: '', title: '', payee: '', amount: '', expenseDate: '', status: 'paid', paidDate: '', payMethod: 'cash', reference: '', notes: '', staffId: '' };
+const EMPTY = { categoryId: '', title: '', payee: '', amount: '', expenseDate: '', status: 'paid', paidDate: '', payMethod: 'cash', reference: '', notes: '', staffId: '', locationId: '' };
 
 // Add or edit an expense. `expense`: null (closed), {} (new) or the expense to edit. `onSaved(expense)`.
 export function ExpenseFormModal({ expense, onClose, onSaved }) {
   const { can } = useAuth();
   const cats = useExpenseCategories();
+  const locations = useLocationOptions();
   const [f, setF] = useState(EMPTY);
   const [file, setFile] = useState(null);
   const [staff, setStaff] = useState([]);
@@ -74,7 +76,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
       ? {
         categoryId: expense.categoryId, title: expense.title, payee: expense.payee, amount: String(expense.amount), expenseDate: expense.expenseDate,
         status: expense.status === 'paid' ? 'paid' : 'due', paidDate: expense.paidDate || '', payMethod: expense.payMethod || 'cash',
-        reference: expense.reference, notes: expense.notes, staffId: expense.staffId || '',
+        reference: expense.reference, notes: expense.notes, staffId: expense.staffId || '', locationId: expense.locationId || '',
       }
       : { ...EMPTY, expenseDate: today(), paidDate: today() });
   }, [expense, editing]);
@@ -151,6 +153,18 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
           <Field label="Date" required htmlFor="ex-date" error={errors.expenseDate}>
             <DateInput id="ex-date" required value={f.expenseDate} onChange={setDay('expenseDate')} className={inputCls} />
           </Field>
+          {(locations.length > 1 || expense.locationId) && (
+            <Field label="Location" htmlFor="ex-location" error={errors.locationId}>
+              <LocationSelect
+                id="ex-location"
+                value={f.locationId}
+                onChange={setDay('locationId')}
+                locations={locations}
+                current={{ id: expense.locationId, name: expense.locationName }}
+                blank="Whole business"
+              />
+            </Field>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-4" role="radiogroup" aria-label="Expense status">
           {[['paid', 'Paid'], ['due', 'Due (not paid yet)']].map(([v, l]) => (

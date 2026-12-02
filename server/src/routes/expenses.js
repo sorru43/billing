@@ -10,6 +10,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate,
 import { localDay } from '../balance.js';
 import {
   EXPENSE_METHODS, EXPENSE_KINDS, expenseSettings, salaryWeek, generateDueExpenses, seesSalaries, NOT_SALARY_SQL, expenseOut, EXPENSE_SELECT,
+  locationField, locationProblem,
 } from '../expenses.js';
 
 const r = Router();
@@ -31,6 +32,7 @@ const schema = z.object({
   reference: z.string().trim().max(100).default(''),
   notes: z.string().trim().max(2000).default(''),
   staffId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+  locationId: locationField,
 }).superRefine((b, ctx) => {
   if (b.status === 'paid' && !b.payMethod) ctx.addIssue({ code: 'custom', path: ['payMethod'], message: 'Choose how it was paid' });
 });
@@ -45,7 +47,9 @@ async function loadExpense(req, id, db = { query }) {
 }
 
 // The category (and staff member) an expense is saved with: checks and the kind it copies.
-async function checkLinks(client, req, b) {
+async function checkLinks(client, req, b, currentLocation = null) {
+  const badLocation = await locationProblem(client, b.locationId, currentLocation);
+  if (badLocation) return { errors: { locationId: badLocation } };
   const cat = (await client.query(`SELECT * FROM expense_categories WHERE id = $1`, [b.categoryId])).rows[0];
   if (!cat) return { errors: { categoryId: 'Category not found' } };
   if (cat.is_salary || b.staffId) {
@@ -74,6 +78,8 @@ r.get('/', requirePerm('expenses', 'view'), h(async (req, res) => {
   if (EXPENSE_KINDS.includes(req.query.kind)) add('e.kind = $?', req.query.kind);
   if (EXPENSE_METHODS.includes(req.query.method)) add('e.pay_method = $?', req.query.method);
   if (isUuid(req.query.staff)) add('e.staff_id = $?', req.query.staff);
+  if (isUuid(req.query.location)) add('e.location_id = $?', req.query.location);
+  else if (req.query.location === 'none') conds.push('e.location_id IS NULL');
   if (search) add(`(e.expense_number ILIKE $? OR e.title ILIKE $? OR e.payee ILIKE $? OR e.reference ILIKE $?)`, likeEscape(search));
   if (!seesSalaries(req)) conds.push(NOT_SALARY_SQL);
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
@@ -125,10 +131,11 @@ r.post('/', requirePerm('expenses', 'create'), h(async (req, res) => {
     if (!link.cat.status) return { errors: { categoryId: 'This category is turned off' } };
     const paid = b.status === 'paid';
     const { rows } = await client.query(
-      `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, status, paid_date, pay_method, reference, staff_id, notes, created_by)
-       VALUES ('EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+      `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, status, paid_date, pay_method, reference, staff_id, notes, created_by,
+                             location_id)
+       VALUES ('EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
       [b.categoryId, link.cat.kind, b.title, b.payee, b.amount, b.expenseDate, b.status, paid ? b.paidDate || b.expenseDate : null, b.payMethod,
-        b.reference, b.staffId, b.notes, req.user.id],
+        b.reference, b.staffId, b.notes, req.user.id, b.locationId],
     );
     return { id: rows[0].id };
   });
@@ -147,16 +154,16 @@ r.put('/:id', requirePerm('expenses', 'edit'), h(async (req, res) => {
     if (e.status === 'cancelled') return { status: 422, message: `Expense ${e.expense_number} was cancelled, so it can't be changed` };
     // an automatic salary entry stays a salary of that staff member
     const staffId = e.staff_id || b.staffId;
-    const link = await checkLinks(client, req, { ...b, staffId });
+    const link = await checkLinks(client, req, { ...b, staffId }, e.location_id);
     if (!link.cat) return link;
     if (e.staff_id && !link.cat.is_salary) return { errors: { categoryId: 'A salary entry stays in the salary category' } };
     const paid = b.status === 'paid';
     await client.query(
       `UPDATE expenses SET category_id=$1, kind=$2, title=$3, payee=$4, amount=$5, expense_date=$6, status=$7, paid_date=$8, pay_method=$9,
-              reference=$10, staff_id=$11, notes=$12, updated_at=now()
-        WHERE id=$13`,
+              reference=$10, staff_id=$11, notes=$12, location_id=$13, updated_at=now()
+        WHERE id=$14`,
       [b.categoryId, link.cat.kind, b.title, b.payee, b.amount, b.expenseDate, b.status, paid ? b.paidDate || e.paid_date || b.expenseDate : null,
-        b.payMethod, b.reference, staffId, b.notes, e.id],
+        b.payMethod, b.reference, staffId, b.notes, b.locationId, e.id],
     );
     return { id: e.id };
   });

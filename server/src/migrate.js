@@ -834,6 +834,19 @@ ALTER TABLE receivings      ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES
 ALTER TABLE returns         ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
 ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
 ALTER TABLE customer_sales_records ADD COLUMN IF NOT EXISTS location_id uuid;
+-- Expenses, staff and recurring expenses had the column before locations existed; it may stay empty
+-- (an expense of the business as a whole).
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'expenses_location_fk') THEN
+    UPDATE expenses SET location_id = NULL WHERE location_id IS NOT NULL AND location_id NOT IN (SELECT id FROM locations);
+    UPDATE staff SET location_id = NULL WHERE location_id IS NOT NULL AND location_id NOT IN (SELECT id FROM locations);
+    UPDATE recurring_expenses SET location_id = NULL WHERE location_id IS NOT NULL AND location_id NOT IN (SELECT id FROM locations);
+    ALTER TABLE expenses ADD CONSTRAINT expenses_location_fk FOREIGN KEY (location_id) REFERENCES locations(id);
+    ALTER TABLE staff ADD CONSTRAINT staff_location_fk FOREIGN KEY (location_id) REFERENCES locations(id);
+    ALTER TABLE recurring_expenses ADD CONSTRAINT recurring_expenses_location_fk FOREIGN KEY (location_id) REFERENCES locations(id);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS expenses_location_idx ON expenses(location_id) WHERE location_id IS NOT NULL;
 
 -- Once: all stock so far goes to one "Main Location" (renamed and filled in by the admin later), with an
 -- opening movement per product, and every past document points at it.

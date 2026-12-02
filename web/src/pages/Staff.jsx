@@ -6,14 +6,16 @@ import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { CancelButton, DateInput, Field, ListToolbar, Loader, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, inputCls } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import { VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { ExpenseStatus, PayExpensesModal, methodName, today } from '../components/Expenses.jsx';
 
 // Staff (Module 2): payroll people with a weekly salary (not logins). Each active one gets a due salary
 // entry every week in Expenses; nothing about attendance.
-const EMPTY = { name: '', phone: '', email: '', jobTitle: '', weeklySalary: '', payMethod: 'cash', startDate: '', endDate: '', notes: '', status: true };
+const EMPTY = { name: '', phone: '', email: '', jobTitle: '', locationId: '', weeklySalary: '', payMethod: 'cash', startDate: '', endDate: '', notes: '', status: true };
 
 function StaffFormModal({ person, onClose, onSaved }) {
+  const locations = useLocationOptions();
   const [f, setF] = useState(EMPTY);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -21,7 +23,7 @@ function StaffFormModal({ person, onClose, onSaved }) {
   useEffect(() => {
     if (!person) return;
     setErrors({});
-    setF(editing ? { ...EMPTY, ...person, weeklySalary: String(person.weeklySalary), endDate: person.endDate || '' } : { ...EMPTY, startDate: today() });
+    setF(editing ? { ...EMPTY, ...person, weeklySalary: String(person.weeklySalary), endDate: person.endDate || '', locationId: person.locationId || '' } : { ...EMPTY, startDate: today() });
   }, [person, editing]);
   if (!person) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -33,7 +35,7 @@ function StaffFormModal({ person, onClose, onSaved }) {
     try {
       const body = {
         name: f.name, phone: f.phone, email: f.email, jobTitle: f.jobTitle, weeklySalary: f.weeklySalary, payMethod: f.payMethod,
-        startDate: f.startDate, endDate: f.endDate || null, notes: f.notes, status: f.status,
+        startDate: f.startDate, endDate: f.endDate || null, notes: f.notes, status: f.status, locationId: f.locationId || null,
       };
       const r = editing ? await api.put(`/staff/${person.id}`, body) : await api.post('/staff', body);
       toast.success(r.message);
@@ -56,6 +58,18 @@ function StaffFormModal({ person, onClose, onSaved }) {
           <Field label="Job title" htmlFor="st-job" error={errors.jobTitle}>
             <input id="st-job" maxLength={100} value={f.jobTitle} onChange={set('jobTitle')} className={inputCls} placeholder="e.g. Driver" />
           </Field>
+          {(locations.length > 1 || person.locationId) && (
+            <Field label="Works at" htmlFor="st-location" error={errors.locationId}>
+              <LocationSelect
+                id="st-location"
+                value={f.locationId}
+                onChange={(v) => setF((x) => ({ ...x, locationId: v }))}
+                locations={locations}
+                current={{ id: person.locationId, name: person.locationName }}
+                blank="Whole business"
+              />
+            </Field>
+          )}
           <Field label="Weekly salary" required htmlFor="st-salary" error={errors.weeklySalary}>
             <input id="st-salary" type="number" required min="0" step="0.01" value={f.weeklySalary} onChange={set('weeklySalary')} className={inputCls} />
           </Field>
@@ -136,7 +150,7 @@ export default function Staff() {
               columns={[
                 <Link to={`/admin/expenses/staff/${s.id}`} className="block">
                   <span className="block text-purple-700 font-semibold">{s.name}</span>
-                  {s.jobTitle && <span className="block text-xs text-gray-500">{s.jobTitle}</span>}
+                  {(s.jobTitle || s.locationName) && <span className="block text-xs text-gray-500">{[s.jobTitle, s.locationName].filter(Boolean).join(' · ')}</span>}
                 </Link>,
                 <span className="text-gray-950">{money(s.weeklySalary)}</span>,
                 methodName(s.payMethod),
@@ -195,7 +209,7 @@ export function StaffView() {
       <div className="bg-white border border-gray-200 rounded-lg p-4 grid grid-cols-1 md:grid-cols-4 gap-3 text-sm" data-testid="staff-summary">
         <div className="md:col-span-2">
           <h1 className="text-xl font-bold text-gray-950">{s.name}</h1>
-          <p className="text-gray-500">{[s.jobTitle, s.phone, s.email].filter(Boolean).join(' · ')}</p>
+          <p className="text-gray-500">{[s.jobTitle, s.locationName, s.phone, s.email].filter(Boolean).join(' · ')}</p>
           <p className="text-xs text-gray-500 mt-1">
             {formatDate(s.startDate)}{s.endDate ? ` → ${formatDate(s.endDate)}` : ' → now'} · {s.status ? 'Active' : 'Not active'} · paid by {methodName(s.payMethod)}
           </p>

@@ -4,6 +4,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { CancelButton, DateInput, Field, Loader, Modal, PageHeader, SubmitButton, inputCls } from '../components/ui.jsx';
+import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import { VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { KindChip, WEEKDAYS, methodName, today, useExpenseCategories } from '../components/Expenses.jsx';
 
@@ -13,10 +14,11 @@ import { KindChip, WEEKDAYS, methodName, today, useExpenseCategories } from '../
 const btn = 'px-2 py-1 text-xs font-medium rounded-md border cursor-pointer';
 const whenText = (t) => (t.frequency === 'weekly' ? `Weekly, ${WEEKDAYS[t.dayOfPeriod - 1] || ''}` : t.frequency === 'monthly' ? `Monthly, day ${t.dayOfPeriod}` : `Yearly, day ${t.dayOfPeriod} of ${new Date(`${t.startDate}T00:00:00`).toLocaleDateString('en-GB', { month: 'long' })}`);
 
-const EMPTY_REC = { categoryId: '', title: '', payee: '', amount: '', frequency: 'monthly', dayOfPeriod: 1, payMethod: 'wire', startDate: '', endDate: '', notes: '', status: true };
+const EMPTY_REC = { categoryId: '', title: '', payee: '', amount: '', frequency: 'monthly', dayOfPeriod: 1, payMethod: 'wire', locationId: '', startDate: '', endDate: '', notes: '', status: true };
 
 function RecurringFormModal({ item, onClose, onSaved }) {
   const cats = useExpenseCategories();
+  const locations = useLocationOptions();
   const [f, setF] = useState(EMPTY_REC);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -34,7 +36,7 @@ function RecurringFormModal({ item, onClose, onSaved }) {
     setSaving(true);
     setErrors({});
     try {
-      const body = { ...f, dayOfPeriod: Number(f.dayOfPeriod), endDate: f.endDate || null };
+      const body = { ...f, dayOfPeriod: Number(f.dayOfPeriod), endDate: f.endDate || null, locationId: f.locationId || null };
       delete body.id;
       const r = editing ? await api.put(`/recurring-expenses/${item.id}`, body) : await api.post('/recurring-expenses', body);
       toast.success(r.message);
@@ -89,6 +91,18 @@ function RecurringFormModal({ item, onClose, onSaved }) {
               {VENDOR_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
           </Field>
+          {(locations.length > 1 || item.locationId) && (
+            <Field label="Location" htmlFor="re-location" error={errors.locationId}>
+              <LocationSelect
+                id="re-location"
+                value={f.locationId}
+                onChange={setDay('locationId')}
+                locations={locations}
+                current={{ id: item.locationId, name: item.locationName }}
+                blank="Whole business"
+              />
+            </Field>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Field label="Starts" required htmlFor="re-start" error={errors.startDate}>
               <DateInput id="re-start" required value={f.startDate} onChange={setDay('startDate')} className={inputCls} />
@@ -157,7 +171,7 @@ export function RecurringExpenses() {
                 <tr key={t.id} className={`border-t border-gray-100 ${t.status ? '' : 'text-gray-400'}`}>
                   <td className="px-3 py-2">
                     <span className="block font-medium text-gray-950">{t.title}{!t.status && <span className="ml-1 text-xs text-gray-400">(off)</span>}</span>
-                    {t.payee && <span className="block text-xs text-gray-500">{t.payee}</span>}
+                    {(t.payee || t.locationName) && <span className="block text-xs text-gray-500">{[t.payee, t.locationName].filter(Boolean).join(' · ')}</span>}
                   </td>
                   <td className="px-3 py-2"><span className="block">{t.categoryName}</span><KindChip kind={t.kind} /></td>
                   <td className="px-3 py-2 whitespace-nowrap">{whenText(t)}</td>
