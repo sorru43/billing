@@ -104,6 +104,42 @@ test('customer form: add a licence; the customer page shows it with its state', 
   noProblems();
 });
 
+test('customer form: "+ New type" adds a licence type on the spot (admin only) and puts it on the licence', async () => {
+  const c = await fx.customer(api, { name: 'New Type Store UI' });
+  await editCustomer(page, 'New Type Store UI');
+  const sec = page.getByTestId('customer-licences');
+  await sec.getByRole('button', { name: 'Add licence' }).click();
+  await sec.getByRole('button', { name: '+ New type' }).click();
+  const name = sec.getByLabel('New licence type name');
+  await name.fill('Alcohol Licence UI');
+  await name.press('Enter'); // adds the type, does not save the customer
+  await toast(page, /Licence type created/);
+  assert.equal(await sec.getByLabel('Licence type 1').locator('option:checked').innerText(), 'Alcohol Licence UI');
+  assert.equal(await page.getByTestId('customer-licences').count(), 1, 'the form is still open');
+  await sec.getByLabel('Licence number 1').fill('ALC-UI-1');
+  await page.getByRole('button', { name: /Save|Update/ }).last().click();
+  await toast(page, /Customer updated/);
+  const held = (await api.get(`/customers/${c.id}/licences`)).data;
+  assert.equal((held.licences || held)[0].licenceType, 'Alcohol Licence UI');
+  // a duplicate name is refused with the server's message
+  await editCustomer(page, 'New Type Store UI');
+  await sec.getByRole('button', { name: '+ New type' }).click();
+  await sec.getByLabel('New licence type name').fill('alcohol licence ui');
+  await sec.getByRole('button', { name: 'Add type' }).click();
+  await toast(page, /already exists/);
+  await page.keyboard.press('Escape');
+
+  // staff who edit licences but not settings get no "+ New type"
+  const clerk = await fx.staff(api, srv.url, { customers: { view: true, edit: true }, customer_licences: { view: true, edit: true } });
+  const clerkPage = await newPage(browser);
+  await loginUI(clerkPage, srv.url, clerk.username, clerk.password);
+  await editCustomer(clerkPage, 'New Type Store UI');
+  await clerkPage.getByTestId('customer-licences').waitFor();
+  assert.equal(await clerkPage.getByRole('button', { name: '+ New type' }).count(), 0);
+  await clerkPage.close();
+  noProblems();
+});
+
 test('no licence: the popup lists the line; "Remove these lines" drops it and the rest saves', async () => {
   await rules('approval');
   await fx.customer(api, { name: 'Unlicensed Store UI' });
