@@ -23,6 +23,9 @@ import Vendors from './pages/Vendors.jsx';
 import Receivings from './pages/Receivings.jsx';
 import ReceivingCreate from './pages/ReceivingCreate.jsx';
 import ReceivingView from './pages/ReceivingView.jsx';
+import Locations from './pages/Locations.jsx';
+import Transfers, { TransferView } from './pages/Transfers.jsx';
+import TransferCreate from './pages/TransferCreate.jsx';
 import Returns from './pages/Returns.jsx';
 import ReturnCreate from './pages/ReturnCreate.jsx';
 import ReturnView from './pages/ReturnView.jsx';
@@ -67,6 +70,7 @@ function Home() {
     ['payment_history', '/admin/payments'],
     ['payment_clearance', '/admin/payments/pending'],
     ['receiving', '/admin/receiving'],
+    ['transfers', '/admin/transfers'],
     ['returns', '/admin/returns'],
     ['products', '/admin/products'],
     ['categories', '/admin/categories'],
@@ -142,6 +146,10 @@ export default function App() {
               <Route path="receiving" element={g('receiving', <Receivings />)} />
               <Route path="receiving/new" element={g('receiving', <ReceivingCreate />, 'create')} />
               <Route path="receiving/view/:id" element={g('receiving', <ReceivingView />)} />
+              <Route path="locations" element={g('locations', <Locations />)} />
+              <Route path="transfers" element={g('transfers', <Transfers />)} />
+              <Route path="transfers/new" element={g('transfers', <TransferCreate />, 'create')} />
+              <Route path="transfers/view/:id" element={g('transfers', <TransferView />)} />
               <Route path="returns" element={g('returns', <Returns />)} />
               <Route path="returns/new" element={g('returns', <ReturnCreate />, 'create')} />
               <Route path="returns/view/:id" element={g('returns', <ReturnView />)} />
