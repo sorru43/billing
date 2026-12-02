@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No editor, tool or scratch files in the repo
+        run: |
+          bad=$(git ls-files | grep -i -E '(^|/)(CLAUDE|AGENTS)\.md$|(^|/)\.(claude|cursor|windsurf|aider|codex)(/|$)|cursorrules|copilot-instructions|\.(log|bak|orig)$|_(old|new|v2|backup|fixed|final)\.[a-z]+$|(^|/)(SUMMARY|IMPLEMENTATION_NOTES|FIXES|CHANGES_MADE|PROGRESS|TODO|NOTES|PLAN|REVIEW|TESTING_REPORT)\.md$|\.DS_Store$' || true)
+          if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+      - name: No debug leftovers or placeholders in the code
+        run: |
+          if git grep -n -I -E '\bdebugger;|@ts-ignore|\bTODO\b|\bFIXME\b|lorem ipsum|In a real (app|application)|for demo purposes' -- server/src web/src tests; then exit 1; fi
+          if git grep -n -I 'console\.log' -- web/src; then exit 1; fi
+      - name: Commit messages carry no tool trailers
+        if: github.event_name == 'pull_request'
+        run: |
+          if git log --format=%B ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }} | grep -i -E 'co-authored-by: (claude|copilot|cursor)|generated with'; then exit 1; fi
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: billing
+          POSTGRES_PASSWORD: billing
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U billing"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_PG_ADMIN_URL: postgres://billing:billing@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            web/package-lock.json
+            tests/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: tests
+      - run: npm run build
+        working-directory: web
+      - name: API tests
+        run: npm run test:api
+        working-directory: tests
+      - name: Browser tests
+        run: npm run test:ui
+        working-directory: tests
