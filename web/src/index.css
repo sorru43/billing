@@ -58,11 +58,28 @@
   .print-hide { display: none !important; }
   .print-only { display: block !important; }
   body:has(.cp) main { padding: 0 8mm !important; }
-  body:has(.cp) .print-edge > div { height: 8mm; }
+  /* The 8 mm top and bottom edges are the page's own margins here (@page compact below), so the browser
+     has room to number the pages in them. */
+  body:has(.cp) { page: compact; }
+  body:has(.cp) .print-edge > div { height: 0; }
   /* The bottom edge is a footer the browser repeats on every page; it keeps its 8 mm free under the
      lines, but not under a margin after them. The page's spacing (space-y) gave .cp a 16 px bottom margin,
      which pushed the edge, alone, on to a blank extra sheet. */
   body:has(.cp) .cp { margin: 0 !important; }
+}
+
+/* "Page x of N" at the foot of every compact page, where the PDF has it. Browsers without page margin
+   boxes (Firefox, Safari) leave the line out; the layout is the same either way. */
+@page compact {
+  margin: 8mm 0;
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: 'DejaVu Sans', 'Segoe UI', Verdana, Arial, sans-serif;
+    font-size: 7pt;
+    color: #888;
+    padding-right: 8mm;
+    vertical-align: middle;
+  }
 }
 
 /* Compact wholesale invoice (CompactInvoicePrint.jsx): same sizes as the PDF (pdf.js compactInvoicePdf). */

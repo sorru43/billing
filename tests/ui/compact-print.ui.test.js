@@ -147,6 +147,17 @@ test('print and PDF agree: same lines on page 1, same page count', async () => {
   noProblems();
 });
 
+test('every printed page is numbered "Page x of N", like the PDF', async () => {
+  const inv = await bigInvoice(100);
+  const pages = await printPages(inv);
+  assert.ok(pages.length >= 2, `${pages.length} pages`);
+  pages.forEach((p, i) => assert.match(p.text, new RegExp(`Page ${i + 1} of ${pages.length}`), `page ${i + 1}`));
+  const one = await printPages(await bigInvoice(3));
+  assert.equal(one.length, 1);
+  assert.match(one[0].text, /Page 1 of 1/);
+  noProblems();
+});
+
 test('notes longer than a page print in full; the totals page is topped by the slim line', async () => {
   const notes = Array.from({ length: 150 }, (_, i) => `Note line ${i + 1}`).join('\n');
   const inv = await bigInvoice(30, { notes });
