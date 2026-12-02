@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requirePerm } from '../auth.js';
+import { query } from '../db.js';
 import { h, ok, fail, validate } from '../http.js';
 import express from 'express';
 import { getSetting, setSetting } from '../settings.js';
@@ -43,16 +44,44 @@ r.put('/company', requirePerm('settings', 'edit'), h(async (req, res) => {
 }));
 
 // Inventory rules. Anyone signed in may read them (the invoice screen needs them); only settings editors change them.
+const inventoryOut = (s) => ({
+  allowOutOfStockSales: s.allowOutOfStockSales === true,
+  // empty = the default location (stock.js saleLocation / receiveLocation)
+  defaultSaleLocation: s.defaultSaleLocation || null,
+  defaultReceiveLocation: s.defaultReceiveLocation || null,
+  // off: staff tied to a location see stock only there
+  staffSeeAllLocations: s.staffSeeAllLocations !== false,
+});
+const locationField = z.string().uuid('Choose a location').or(z.literal('')).or(z.null()).transform((v) => v || null).optional();
+
 r.get('/inventory', h(async (req, res) => {
-  const s = await getSetting('inventory');
-  ok(res, { allowOutOfStockSales: s.allowOutOfStockSales === true });
+  ok(res, inventoryOut(await getSetting('inventory')));
 }));
 
+// Only the fields sent change; the rest stay as they are.
 r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
-  const b = validate(z.object({ allowOutOfStockSales: z.boolean() }), req.body, res);
+  const b = validate(z.object({
+    allowOutOfStockSales: z.boolean().optional(),
+    defaultSaleLocation: locationField,
+    defaultReceiveLocation: locationField,
+    staffSeeAllLocations: z.boolean().optional(),
+  }), req.body, res);
   if (!b) return;
-  await setSetting('inventory', b);
-  ok(res, b, b.allowOutOfStockSales ? 'Out-of-stock selling turned ON' : 'Out-of-stock selling turned OFF');
+  if (Object.values(b).every((v) => v === undefined)) return fail(res, 422, 'Nothing to save');
+  const errors = {};
+  for (const key of ['defaultSaleLocation', 'defaultReceiveLocation']) {
+    if (!b[key]) continue;
+    const loc = (await query(`SELECT name, status, can_sell FROM locations WHERE id = $1`, [b[key]])).rows[0];
+    if (!loc || !loc.status) errors[key] = 'Choose a location that is turned on';
+    else if (key === 'defaultSaleLocation' && !loc.can_sell) errors[key] = `${loc.name} does not sell`;
+  }
+  if (Object.keys(errors).length) return fail(res, 422, 'Please fix the highlighted items', errors);
+  const next = { ...(await getSetting('inventory')) };
+  for (const [k, v] of Object.entries(b)) if (v !== undefined) next[k] = v;
+  await setSetting('inventory', next);
+  const onlyOversell = Object.keys(b).every((k) => k === 'allowOutOfStockSales' || b[k] === undefined) && b.allowOutOfStockSales !== undefined;
+  const msg = onlyOversell ? (b.allowOutOfStockSales ? 'Out-of-stock selling turned ON' : 'Out-of-stock selling turned OFF') : 'Inventory settings saved';
+  ok(res, inventoryOut(next), msg);
 }));
 
 // Payment clearance: which methods wait as "pending" until someone marks them cleared (balance.js).

@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
-import { ALERT_SQL, DEFAULT_ALERT } from '../stock.js';
+import { ALERT_SQL, DEFAULT_ALERT, setStockAt, setTotalStock, receiveLocation, defaultLocationId } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
@@ -29,6 +29,8 @@ const schema = z.object({
   // Left out on an edit = keep the stock as it is now (the form only sends it when it was changed,
   // so saving a price change can't undo sales made while the form was open). New product: 0.
   quantity: z.coerce.number().int('Quantity must be a whole number').min(-1e9).max(1e9).optional(),
+  // the location that quantity is counted at (default: the default receive location)
+  location_id: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   barcode: z.string().trim().max(64).regex(/^[A-Za-z0-9\-_.]*$/, 'Barcode may only contain letters, numbers, - _ .').default(''),
   description: z.string().max(5000).default(''),
   category_id: z.string().uuid('Category is required'),
@@ -425,6 +427,16 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
   // are exactly what the import will do.
   const checkedErrors = errors.length; // tx() may run the import again after a deadlock: it starts from here
   const run = async (client) => {
+    // Quantities in the file are product totals: the difference goes to the default receive location.
+    let importLoc;
+    const importLocation = async () => {
+      if (!importLoc) {
+        const loc = await receiveLocation(client, null);
+        importLoc = loc.id || (await defaultLocationId(client));
+      }
+      return importLoc;
+    };
+    const importRef = { type: 'import', number: 'Import' };
     errors.length = checkedErrors;
     grouped.clear();
     // 0. Rows named "BASE (FLAVOR)" become matrix items when 2+ rows share BASE or a matrix item
@@ -494,6 +506,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
 
     // 3. Matrix items, then plain products.
     const mx = await saveMatrixGroups(client, groups, {
+      userId: req.user.id,
       mode,
       canMove: can(req, 'products', 'edit'),
       matrices,
@@ -543,21 +556,19 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
              selling_price = COALESCE($3, selling_price),
              top_customer_price = COALESCE($4, top_customer_price),
              jobber_price = COALESCE($5, jobber_price),
-             quantity = COALESCE($6, quantity),
-             barcode = COALESCE(NULLIF($7, ''), barcode),
-             description = CASE WHEN matrix_id IS NULL THEN COALESCE(NULLIF($8, ''), description) ELSE description END,
-             category_id = CASE WHEN matrix_id IS NULL THEN COALESCE($9, category_id) ELSE category_id END,
-             status = COALESCE($10, status),
-             brand_id = CASE WHEN matrix_id IS NULL THEN COALESCE($12, brand_id) ELSE brand_id END,
+             barcode = COALESCE(NULLIF($6, ''), barcode),
+             description = CASE WHEN matrix_id IS NULL THEN COALESCE(NULLIF($7, ''), description) ELSE description END,
+             category_id = CASE WHEN matrix_id IS NULL THEN COALESCE($8, category_id) ELSE category_id END,
+             status = COALESCE($9, status),
+             brand_id = CASE WHEN matrix_id IS NULL THEN COALESCE($11, brand_id) ELSE brand_id END,
              updated_at = now()
-           WHERE id = $11`,
+           WHERE id = $10`,
           [
             item.name,
             item.given.cost ? item.cost : null,
             item.given.sellingPrice ? item.sellingPrice : null,
             item.given.topCustomerPrice ? item.topCustomerPrice : null,
             item.given.jobberPrice ? item.jobberPrice : null,
-            item.given.quantity ? item.quantity : null,
             item.barcode || null,
             item.description,
             categoryId,
@@ -566,6 +577,9 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
             brandId,
           ]
         );
+        if (item.given.quantity) {
+          await setTotalStock(client, { productId: match.id, locationId: await importLocation(), quantity: item.quantity, ref: importRef, userId: req.user.id });
+        }
       } else {
         if (item.barcodeKey) {
           const barcodeOwner = byBarcode.get(item.barcodeKey);
@@ -589,7 +603,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
             item.sellingPrice,
             item.topCustomerPrice,
             item.jobberPrice,
-            item.quantity,
+            0,
             item.barcode || null,
             item.description,
             categoryId,
@@ -598,6 +612,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
           ]
         );
 
+        await setTotalStock(client, { productId: inserted[0].id, locationId: await importLocation(), quantity: item.quantity, reason: 'opening', ref: importRef, userId: req.user.id });
         const newEntry = { id: inserted[0].id, name: item.name, lname: item.nameKey, lbarcode: item.barcodeKey, category_id: categoryId };
         if (item.barcodeKey) byBarcode.set(item.barcodeKey, newEntry);
         byName.set(item.nameKey, newEntry);
@@ -719,12 +734,19 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   try {
-    const { rows } = await query(
-      `INSERT INTO products (name,cost,selling_price,top_customer_price,jobber_price,quantity,barcode,description,category_id,status,low_stock_alert,brand_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.quantity ?? 0, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id],
-    );
-    ok(res, { id: rows[0].id }, 'Product created', 201);
+    const out = await tx(async (client) => {
+      const loc = await receiveLocation(client, b.location_id);
+      if (loc.error) return { error: loc.error };
+      const { rows } = await client.query(
+        `INSERT INTO products (name,cost,selling_price,top_customer_price,jobber_price,quantity,barcode,description,category_id,status,low_stock_alert,brand_id)
+         VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id],
+      );
+      await setStockAt(client, { productId: rows[0].id, locationId: loc.id, quantity: b.quantity ?? 0, reason: 'opening', userId: req.user.id });
+      return { id: rows[0].id };
+    });
+    if (out.error) return fail(res, 422, out.error, { location_id: out.error });
+    ok(res, { id: out.id }, 'Product created', 201);
   } catch (e) {
     if (!dupError(e, res)) throw e;
   }
@@ -739,12 +761,28 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   const owner = (await query(`SELECT matrix_id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (owner?.matrix_id) return fail(res, 422, 'This is a matrix variant — edit it from its matrix item');
   try {
-    const { rowCount } = await query(
-      `UPDATE products SET name=$1,cost=$2,selling_price=$3,top_customer_price=$4,jobber_price=$5,quantity=COALESCE($6, quantity),barcode=$7,
-              description=$8,category_id=$9,status=$10,low_stock_alert=$11,brand_id=$12,updated_at=now() WHERE id=$13`,
-      [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.quantity ?? null, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id, req.params.id],
-    );
-    if (!rowCount) return fail(res, 404, 'Product not found');
+    const out = await tx(async (client) => {
+      const { rowCount } = await client.query(
+        `UPDATE products SET name=$1,cost=$2,selling_price=$3,top_customer_price=$4,jobber_price=$5,barcode=$6,
+                description=$7,category_id=$8,status=$9,low_stock_alert=$10,brand_id=$11,updated_at=now() WHERE id=$12`,
+        [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id, req.params.id],
+      );
+      if (!rowCount) return { notFound: true };
+      // A changed quantity with a location is the count there; without one it is the product's total
+      // (what the form shows), and the difference goes to the default receive location.
+      if (b.quantity !== undefined) {
+        const loc = await receiveLocation(client, b.location_id);
+        if (loc.error) throw Object.assign(new Error(loc.error), { locationError: loc.error });
+        const set = b.location_id ? setStockAt : setTotalStock;
+        await set(client, { productId: req.params.id, locationId: loc.id, quantity: b.quantity, userId: req.user.id });
+      }
+      return {};
+    }).catch((e) => {
+      if (e.locationError) return { error: e.locationError };
+      throw e;
+    });
+    if (out.notFound) return fail(res, 404, 'Product not found');
+    if (out.error) return fail(res, 422, out.error, { location_id: out.error });
     ok(res, null, 'Product updated');
   } catch (e) {
     if (!dupError(e, res)) throw e;

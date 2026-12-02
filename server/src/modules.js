@@ -19,6 +19,14 @@ export const MODULE_GROUPS = [
     ],
   },
   {
+    // Module 8: warehouses and shops. Stock itself moves through invoices, receivings, returns and
+    // (later) transfers, each under its own permission.
+    moduleName: 'Locations',
+    children: [
+      { slug: 'locations', moduleName: 'Warehouses & shops', note: 'Edit also covers making a location the default.' },
+    ],
+  },
+  {
     moduleName: 'Invoices',
     children: [
       // Making invoices. Seeing, editing and deleting them is per status, on the two rows below

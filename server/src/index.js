@@ -32,6 +32,9 @@ import { expireQuotations } from './quotes.js';
 import expenseRoutes from './routes/expenses.js';
 import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes } from './routes/expenseSetup.js';
 import { generateDueExpenses } from './expenses.js';
+import locationRoutes from './routes/locations.js';
+import { stockMismatches } from './stock.js';
+import { query } from './db.js';
 
 const app = express();
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
@@ -86,6 +89,7 @@ api.use('/payments', paymentRoutes);
 api.use('/vendors', vendorRoutes);
 api.use('/receivings', receivingRoutes);
 api.use('/purchase-orders', purchaseOrderRoutes);
+api.use('/locations', locationRoutes);
 api.use('/returns', returnRoutes);
 api.use('/roles', roleRoutes);
 api.use('/users', userRoutes);
@@ -128,4 +132,10 @@ app.listen(config.port, '127.0.0.1', () => {
   const dueExpenses = () => generateDueExpenses().catch((e) => console.error('due expenses:', e.message));
   dueExpenses();
   setInterval(dueExpenses, 60 * 60 * 1000).unref();
+  // Daily: a product's total must equal the sum of its locations. Logged so it is seen and fixed.
+  const checkStock = () => stockMismatches({ query })
+    .then((rows) => rows.forEach((p) => console.error(`stock mismatch: ${p.name} (${p.id}) total ${p.quantity}, by location ${p.by_location}`)))
+    .catch((e) => console.error('stock check:', e.message));
+  checkStock();
+  setInterval(checkStock, 24 * 60 * 60 * 1000).unref();
 });

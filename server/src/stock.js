@@ -1,4 +1,115 @@
+// Stock per location (Module 8). Every change to a product's stock goes through moveStock: it updates
+// the location's row, the product's total (products.quantity, kept as the sum over all locations so lists
+// and reports read one number) and writes a stock_movements row, in the caller's transaction.
+import { getSetting } from './settings.js';
+
 // Low stock alert level: each product can set its own; otherwise the default applies.
 export const DEFAULT_ALERT = 5;
 // SQL for a product row aliased `p`.
 export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
+
+// Why stock moved. Shown in the history and the stock movement report.
+export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'return', 'receiving', 'transfer_out', 'transfer_in', 'adjustment'];
+
+// What is at one location (0 when it never had any).
+export async function stockAt(client, productId, locationId) {
+  const { rows } = await client.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [productId, locationId]);
+  return rows[0]?.quantity ?? 0;
+}
+
+// Moves `delta` units in (+) or out (−) of a location. Locks the product, then its stock row at the
+// location: always in that order, so callers that lock several products sorted by id never deadlock.
+// Callers check availability first and say what is allowed with allowNegative (out-of-stock selling,
+// sales only); this refuses anything else rather than let a location go below zero.
+// Returns the location's new quantity, or null when the product no longer exists.
+export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false }) {
+  if (!delta) return null;
+  const product = (await client.query(`SELECT name FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
+  if (!product) return null;
+  await client.query(`INSERT INTO product_stock (product_id, location_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [productId, locationId]);
+  const before = (await client.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2 FOR UPDATE`, [productId, locationId])).rows[0].quantity;
+  const after = before + delta;
+  if (after < 0 && delta < 0 && !allowNegative) throw new Error(`Stock of ${product.name} would go below zero at location ${locationId}`);
+  await client.query(`UPDATE product_stock SET quantity = $1, updated_at = now() WHERE product_id = $2 AND location_id = $3`, [after, productId, locationId]);
+  await client.query(`UPDATE products SET quantity = quantity + $1, updated_at = now() WHERE id = $2`, [delta, productId]);
+  await client.query(
+    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId],
+  );
+  return after;
+}
+
+// Sets a location's stock to a counted number: the difference is recorded as an adjustment.
+export async function setStockAt(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
+  if (!(await client.query(`SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows.length) return null;
+  const current = await stockAt(client, productId, locationId);
+  return moveStock(client, { productId, locationId, delta: quantity - current, reason, ref, userId, allowNegative: true });
+}
+
+// Sets the product's total (all locations) to a number, the way the product form, the matrix grid and
+// the import show it: the difference goes to one location. A new product's total is simply its count there.
+export async function setTotalStock(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
+  const product = (await client.query(`SELECT quantity FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
+  if (!product) return null;
+  return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true });
+}
+
+// ---- which location ---------------------------------------------------------------------------------
+export async function defaultLocationId(client) {
+  return (await client.query(`SELECT id FROM locations WHERE is_default`)).rows[0]?.id || null;
+}
+
+// The setting's location while it is still usable (turned on, and selling for the sale default).
+async function settingLocation(client, key) {
+  const id = (await getSetting('inventory', client))[key];
+  if (!id) return null;
+  const sql = key === 'defaultSaleLocation' ? `SELECT id FROM locations WHERE id = $1 AND status AND can_sell` : `SELECT id FROM locations WHERE id = $1 AND status`;
+  return (await client.query(sql, [id])).rows[0]?.id || null;
+}
+
+// Where an invoice sells from. Staff tied to a location (users.location_id) always sell from it; anyone
+// else picks one, or gets Settings → Inventory "default sale location", else the default location.
+// Returns { id } or { error } (unknown, turned off, or a location that does not sell).
+export async function saleLocation(client, user, requested) {
+  let id = user.user_type !== 1 && user.location_id ? user.location_id : requested;
+  if (!id) id = (await settingLocation(client, 'defaultSaleLocation')) || (await defaultLocationId(client));
+  const loc = (await client.query(`SELECT id, name, status, can_sell FROM locations WHERE id = $1`, [id])).rows[0];
+  if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };
+  if (!loc.can_sell) return { error: `${loc.name} does not sell: choose a shop or a warehouse that sells` };
+  return { id: loc.id, name: loc.name };
+}
+
+// productId -> quantity at one location, for the products given.
+export async function stockByProduct(client, productIds, locationId) {
+  const { rows } = await client.query(
+    `SELECT product_id, quantity FROM product_stock WHERE location_id = $1 AND product_id = ANY($2::uuid[])`,
+    [locationId, productIds],
+  );
+  return new Map(rows.map((r) => [r.product_id, r.quantity]));
+}
+
+// Where received goods go: the one asked for, else `preferred` (the purchase order's deliver-to, the
+// invoice's location for a return) while it is still turned on, else Settings → Inventory "default
+// receive location", else the default location.
+export async function receiveLocation(client, requested, preferred = null) {
+  const kept = !requested && preferred
+    ? (await client.query(`SELECT id FROM locations WHERE id = $1 AND status`, [preferred])).rows[0]?.id
+    : null;
+  const id = requested || kept || (await settingLocation(client, 'defaultReceiveLocation')) || (await defaultLocationId(client));
+  const loc = (await client.query(`SELECT id, status FROM locations WHERE id = $1`, [id])).rows[0];
+  if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };
+  return { id: loc.id };
+}
+
+// ---- consistency -----------------------------------------------------------------------------------
+// Products whose total no longer equals the sum of their locations (should never happen: every change
+// goes through moveStock). Logged by the daily check in index.js.
+export async function stockMismatches(db) {
+  const { rows } = await db.query(
+    `SELECT p.id, p.name, p.quantity, coalesce(sum(s.quantity), 0)::int AS by_location
+       FROM products p LEFT JOIN product_stock s ON s.product_id = p.id
+      GROUP BY p.id HAVING p.quantity <> coalesce(sum(s.quantity), 0)`,
+  );
+  return rows;
+}

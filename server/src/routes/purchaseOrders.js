@@ -26,11 +26,14 @@ const itemsSchema = z
   .min(1, 'Add at least one product')
   .max(1000);
 const dateSchema = isoDate;
+// Deliver-to location: where the goods will be received (empty = the default receive location).
+const locationSchema = z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null);
 
 const schema = z.object({
   vendorId: z.string().uuid('Choose a vendor'),
   orderDate: dateSchema,
   notes: z.string().max(5000).default(''),
+  locationId: locationSchema,
   items: itemsSchema,
 });
 
@@ -38,13 +41,17 @@ const schema = z.object({
 const batchSchema = z.object({
   orderDate: dateSchema,
   notes: z.string().max(5000).default(''),
+  locationId: locationSchema,
   orders: z.array(z.object({ vendorId: z.string().uuid('Choose a vendor'), items: itemsSchema })).min(1, 'Add at least one product').max(100),
 });
 
 // Insert one PO inside a transaction. Returns { po } or { errors }.
-async function insertPo(client, { vendorId, orderDate, notes, items: rawItems }, userId, errPrefix = 'items') {
+async function insertPo(client, { vendorId, orderDate, notes, locationId, items: rawItems }, userId, errPrefix = 'items') {
   const vendor = (await client.query(`SELECT id, name FROM vendors WHERE id=$1`, [vendorId])).rows[0];
   if (!vendor) return { errors: { vendorId: 'Vendor not found' } };
+  if (locationId && !(await client.query(`SELECT 1 FROM locations WHERE id=$1 AND status`, [locationId])).rows.length) {
+    return { errors: { locationId: 'Choose a location that is turned on' } };
+  }
   // One line per product (the same product picked twice is merged).
   const merged = new Map();
   for (const it of rawItems) {
@@ -68,9 +75,9 @@ async function insertPo(client, { vendorId, orderDate, notes, items: rawItems },
   }
   const n = (await client.query(`SELECT nextval('purchase_order_seq') AS n`)).rows[0].n;
   const { rows } = await client.query(
-    `INSERT INTO purchase_orders (po_number, vendor_id, vendor_name, order_date, items, total, notes, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [`PO_${String(n).padStart(6, '0')}`, vendor.id, vendor.name, orderDate, JSON.stringify(items), round2(total), notes, userId],
+    `INSERT INTO purchase_orders (po_number, vendor_id, vendor_name, order_date, items, total, notes, created_by, location_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [`PO_${String(n).padStart(6, '0')}`, vendor.id, vendor.name, orderDate, JSON.stringify(items), round2(total), notes, userId, locationId || null],
   );
   return { po: rows[0] };
 }
@@ -78,7 +85,7 @@ async function insertPo(client, { vendorId, orderDate, notes, items: rawItems },
 const listOut = (x) => ({
   id: x.id, poNumber: x.po_number, vendorId: x.vendor_id, vendorName: x.vendor_name, orderDate: x.order_date,
   status: x.status, total: Number(x.total), itemCount: Array.isArray(x.items) ? x.items.length : 0,
-  receivingId: x.receiving_id, createdAt: x.created_at, emailedAt: x.emailed_at || null, emailedTo: x.emailed_to || '',
+  receivingId: x.receiving_id, locationId: x.location_id || null, createdAt: x.created_at, emailedAt: x.emailed_at || null, emailedTo: x.emailed_to || '',
 });
 
 r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
@@ -191,7 +198,7 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
     created = await tx(async (client) => {
       const list = [];
       for (const [i, o] of b.orders.entries()) {
-        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes }, req.user.id, `orders.${i}.items`);
+        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, locationId: b.locationId }, req.user.id, `orders.${i}.items`);
         if (r2.errors) throw Object.assign(new Error('abort'), { errors: r2.errors });
         list.push(r2.po);
       }

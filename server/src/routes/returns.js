@@ -6,6 +6,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '.
 import { useCustomerCredit, lockInvoice, pendingOnInvoice } from '../balance.js';
 import { startRetentionWindow } from '../archive.js';
 import { returnMoney, moneyPaid } from '../returnMoney.js';
+import { moveStock, receiveLocation } from '../stock.js';
 
 // Returns against an invoice. Items come back at the price the customer actually
 // paid on that invoice (never today's list price), optionally back into stock.
@@ -26,6 +27,8 @@ const schema = z.object({
   // credit: lowers what the customer owes · refund: money handed back
   settlement: z.enum(['credit', 'refund']).default('credit'),
   reason: z.string().trim().max(2000).default(''),
+  // where returned goods go back into stock (default: the invoice's location)
+  locationId: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   items: z
     .array(
       z.object({
@@ -44,6 +47,7 @@ const out = (x) => ({
   total: x.total, reason: x.reason, createdAt: x.created_at,
   // cash handed back / taken off the invoice itself (null on returns saved before these were recorded)
   refundAmount: x.refund_amount, appliedAmount: x.applied_amount,
+  locationId: x.location_id || null,
 });
 
 // Quantities already returned per product on one invoice. Matched by invoice id: numbers can be
@@ -160,17 +164,29 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
       cash = round2(total - offBill);
     }
 
+    // Goods come back to the location picked, else where the invoice sold from.
+    const loc = await receiveLocation(client, b.locationId, inv.location_id);
+    if (loc.error) return { errors: { locationId: loc.error } };
+    const { rows: [{ id: returnId, n: returnSeq }] } = await client.query(`SELECT gen_random_uuid() AS id, nextval('return_number_seq') AS n`);
+    const returnNumber = `RET_${String(returnSeq).padStart(6, '0')}`;
+
     const items = [];
-    for (const it of b.items) {
+    // sorted by product, like every other stock change, so two returns can't deadlock
+    for (const it of [...b.items].sort((a, c) => a.productId.localeCompare(c.productId))) {
       const l = lines.get(it.productId);
       const amount = round2(it.quantity * l.price);
       let restocked = false;
       if (it.restock) {
-        const u = await client.query(`UPDATE products SET quantity = quantity + $1, updated_at = now() WHERE id = $2`, [it.quantity, it.productId]);
-        restocked = u.rowCount > 0; // the product may have been deleted since
+        const after = await moveStock(client, {
+          productId: it.productId, locationId: loc.id, delta: it.quantity, reason: 'return',
+          ref: { type: 'return', id: returnId, number: returnNumber }, userId: req.user.id,
+        });
+        restocked = after !== null; // the product may have been deleted since
       }
       items.push({ productId: it.productId, name: l.name, barcode: l.barcode, quantity: it.quantity, price: l.price, amount, restocked });
     }
+    const order = new Map(b.items.map((it, i) => [it.productId, i]));
+    items.sort((a, c) => order.get(a.productId) - order.get(c.productId));
 
     // Put the part that comes off what is owed to work (see the note at the top).
     let applied = null;
@@ -190,13 +206,12 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
         applied = { toInvoice: offBill, creditBalance: 0 };
       }
     }
-    const { rows: n } = await client.query(`SELECT nextval('return_number_seq') AS n`);
     const { rows: saved } = await client.query(
-      `INSERT INTO returns (return_number, invoice_id, invoice_number, customer_id, customer_name, settlement, items, total, reason, created_by,
-                            applied, applied_amount, refund_amount)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-      [`RET_${String(n[0].n).padStart(6, '0')}`, inv.id, inv.invoice_number, inv.customer_id, inv.customer_name, b.settlement,
-       JSON.stringify(items), total, b.reason, req.user.id, credit || offBill > 0, applied?.toInvoice || 0, cash],
+      `INSERT INTO returns (id, return_number, invoice_id, invoice_number, customer_id, customer_name, settlement, items, total, reason, created_by,
+                            applied, applied_amount, refund_amount, location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      [returnId, returnNumber, inv.id, inv.invoice_number, inv.customer_id, inv.customer_name, b.settlement,
+       JSON.stringify(items), total, b.reason, req.user.id, credit || offBill > 0, applied?.toInvoice || 0, cash, loc.id],
     );
     return { ret: saved[0], applied };
   });

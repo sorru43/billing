@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { payVendor, useVendorCredit, localDay } from '../balance.js';
+import { moveStock, receiveLocation } from '../stock.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -22,6 +23,8 @@ const schema = z.object({
   priceRule: z.enum(['percent', 'amount', 'none']).default('percent'),
   notes: z.string().max(5000).default(''),
   purchaseOrderId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+  // where the goods go into stock (default: the purchase order's deliver-to, else the default receive location)
+  locationId: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   items: z
     .array(
       z.object({
@@ -39,6 +42,7 @@ const listOut = (x) => ({
   vendorInvoiceNo: x.vendor_invoice_no, receivedDate: x.received_date, status: x.status, total: Number(x.total),
   paidAmount: Number(x.paid_amount || 0),
   purchaseOrderId: x.purchase_order_id || null,
+  locationId: x.location_id || null,
   balance: Math.max(0, Math.round((Number(x.total) - Number(x.paid_amount || 0)) * 100) / 100),
   createdAt: x.created_at,
 });
@@ -82,7 +86,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   if (!b) return;
   const result = await tx(async (client) => {
     const ids = [...new Set(b.items.map((i) => i.productId))];
-    const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[]) FOR UPDATE`, [ids]);
+    const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
     const byId = new Map(products.map((p) => [p.id, p]));
     const errors = {};
     b.items.forEach((it, idx) => {
@@ -101,6 +105,8 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       if (!po) return { errors: { purchaseOrderId: 'Purchase order not found' } };
       if (po.status !== 'open') return { errors: { purchaseOrderId: `Purchase order ${po.po_number} is already ${po.status}` } };
     }
+    const loc = await receiveLocation(client, b.locationId, po?.location_id);
+    if (loc.error) return { errors: { locationId: loc.error } };
 
     let total = 0;
     const items = [];
@@ -111,9 +117,8 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       const prices = {};
       for (const f of PRICE_FIELDS) prices[f] = raisedPrice(Number(p[f]), oldCost, cost, b.priceRule);
       await client.query(
-        `UPDATE products SET quantity = quantity + $1, cost = $2, selling_price = $3, top_customer_price = $4, jobber_price = $5, updated_at = now()
-          WHERE id = $6`,
-        [it.quantity, cost, prices.selling_price, prices.top_customer_price, prices.jobber_price, p.id],
+        `UPDATE products SET cost = $1, selling_price = $2, top_customer_price = $3, jobber_price = $4, updated_at = now() WHERE id = $5`,
+        [cost, prices.selling_price, prices.top_customer_price, prices.jobber_price, p.id],
       );
       const amount = round2(it.quantity * cost);
       total += amount;
@@ -126,11 +131,16 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     const { rows: n } = await client.query(`SELECT nextval('receiving_number_seq') AS n`);
     const { rows } = await client.query(
       `INSERT INTO receivings (receiving_number, vendor_id, vendor_name, vendor_invoice_no, received_date, status, price_rule, items, total, notes, created_by,
-                               paid_amount, purchase_order_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+                               paid_amount, purchase_order_id, location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [`RCV_${String(n[0].n).padStart(6, '0')}`, vendorId, b.vendorName, b.vendorInvoiceNo, b.receivedDate, b.status, b.priceRule,
-       JSON.stringify(items), round2(total), b.notes, req.user.id, b.status === 'paid' ? round2(total) : 0, po?.id || null],
+       JSON.stringify(items), round2(total), b.notes, req.user.id, b.status === 'paid' ? round2(total) : 0, po?.id || null, loc.id],
     );
+    const ref = { type: 'receiving', id: rows[0].id, number: rows[0].receiving_number };
+    for (const id of ids) {
+      const it = b.items.find((x) => x.productId === id);
+      await moveStock(client, { productId: id, locationId: loc.id, delta: it.quantity, reason: 'receiving', ref, userId: req.user.id });
+    }
     if (po) {
       await client.query(`UPDATE purchase_orders SET status='received', receiving_id=$1, updated_at=now() WHERE id=$2`, [rows[0].id, po.id]);
     }

@@ -16,6 +16,7 @@ import { rememberPrices } from '../customerPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProductOut } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
+import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -70,6 +71,8 @@ const schema = z.object({
   approvalId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   // "Convert to Invoice": the approved quotation this invoice is made from (its prices stand as quoted)
   quotationId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+  // where the stock comes from (stock.js saleLocation); fixed once the invoice is saved
+  locationId: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   items: z
     .array(
       z.object({
@@ -181,6 +184,7 @@ const fullOut = (i) => ({
   notes: i.notes,
   editedAt: i.edited_at || null,
   quotationId: i.quotation_id || null,
+  locationId: i.location_id || null,
 });
 
 // What a locked-out cashier may see: enough to recognise the invoice and ask for access.
@@ -437,12 +441,18 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     const byId = new Map(products.map((p) => [p.id, p]));
     const needed = new Map();
     for (const it of b.items) needed.set(it.productId, (needed.get(it.productId) || 0) + it.quantity);
+    // Stock comes out of one location: the stock that counts is what that location holds, not the total.
+    const loc = await saleLocation(client, req.user, b.locationId);
+    if (loc.error) return { errors: { locationId: loc.error } };
+    const here = await stockByProduct(client, ids, loc.id);
 
     const errors = {};
     b.items.forEach((it, idx) => {
       const p = byId.get(it.productId);
       if (!p || !p.status || p.matrix_status === false) errors[`items.${idx}.productId`] = 'Product not found or inactive';
-      else if (!allowOversell && needed.get(p.id) > p.quantity) errors[`items.${idx}.quantity`] = `Only ${p.quantity} of "${p.name}" in stock`;
+      else if (!allowOversell && needed.get(p.id) > (here.get(p.id) || 0)) {
+        errors[`items.${idx}.quantity`] = `Only ${here.get(p.id) || 0} of "${p.name}" in stock at ${loc.name}`;
+      }
     });
     Object.assign(errors, (await applyPriceRules(client, req, b, byId, null, quote)) || {});
     if (Object.keys(errors).length) return { errors };
@@ -455,9 +465,6 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     const verdict = await resolveProblems(client, req, b, problems, { customerId, hash: draftHash(customerId, b.items, null, newOwed, b.invoiceDate) });
     if (verdict.refuse) return { refuse: verdict.refuse };
 
-    for (const [pid, qty] of needed) {
-      await client.query(`UPDATE products SET quantity = quantity - $1, updated_at = now() WHERE id = $2`, [qty, pid]);
-    }
     const { payEntries, notPaid } = paymentEntries(b);
     const markedPaid = !notPaid && !payEntries.length && b.status === 'paid' && total > 0;
     // Saved with no amount but "Paid in Full": recorded as one "Marked paid" payment for what is still owed.
@@ -468,22 +475,29 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     // and it is restarted (startRetentionWindow) at the moment an unpaid invoice becomes paid.
     let { rows } = await client.query(
       `INSERT INTO invoices (invoice_number, invoice_date, due_date, customer_name, customer_email, customer_phone, customer_address,
-                             price_level, items, subtotal, discount_total, tax_total, total, paid_amount, notes, status, created_by, expires_at, customer_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + make_interval(hours => $18), $19) RETURNING *`,
+                             price_level, items, subtotal, discount_total, tax_total, total, paid_amount, notes, status, created_by, expires_at, customer_id,
+                             location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + make_interval(hours => $18), $19, $20) RETURNING *`,
       [number, b.invoiceDate, b.dueDate, b.customerName, b.customerEmail, b.customerPhone, b.customerAddress, b.priceLevel,
        JSON.stringify(items), round2(subtotal), round2(discountTotal), round2(taxTotal), total, 0, b.notes, 'unpaid', req.user.id,
-       config.invoiceRetentionHours, customerId],
+       config.invoiceRetentionHours, customerId, loc.id],
     );
     const invoiceId = rows[0].id;
+    for (const pid of [...needed.keys()].sort()) {
+      await moveStock(client, {
+        productId: pid, locationId: loc.id, delta: -needed.get(pid), reason: 'invoice',
+        ref: { type: 'invoice', id: invoiceId, number }, userId: req.user.id, allowNegative: allowOversell,
+      });
+    }
     const remembered = await rememberPrices(client, { customerId, items: b.items, byId, priceLevel: b.priceLevel, invoiceNumber: number });
     // The creator can open and print it now; for a locked-out cashier this window closes on the first print.
     await openWindow(client, invoiceId, req.user.id);
 
     // Keep sales records in sync (settlement below updates this row too)
     await client.query(
-      `INSERT INTO customer_sales_records (invoice_id, invoice_number, customer_id, customer_name, invoice_date, total, paid_amount, status, items)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [invoiceId, number, customerId, b.customerName, b.invoiceDate, total, 0, 'unpaid', JSON.stringify(items)],
+      `INSERT INTO customer_sales_records (invoice_id, invoice_number, customer_id, customer_name, invoice_date, total, paid_amount, status, items, location_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [invoiceId, number, customerId, b.customerName, b.invoiceDate, total, 0, 'unpaid', JSON.stringify(items), loc.id],
     );
 
     // Cheques / wires taken now wait for clearing (balance.js); everything else pays the invoice now.
@@ -709,6 +723,9 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
       [ids],
     );
     const byId = new Map(products.map((p) => [p.id, p]));
+    // an invoice keeps the location it was saved with
+    const locationId = inv.location_id || (await defaultLocationId(client));
+    const here = await stockByProduct(client, ids, locationId);
 
     const errors = {};
     b.items.forEach((it, idx) => {
@@ -720,7 +737,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
         return;
       }
       const want = newQty.get(p.id);
-      const available = p.quantity + had; // this invoice's own quantity comes back first
+      const available = (here.get(p.id) || 0) + had; // this invoice's own quantity comes back first
       if (!allowOversell && want > had && want > available) errors[`items.${idx}.quantity`] = `Only ${available} of "${p.name}" available`;
     });
     Object.assign(errors, (await applyPriceRules(client, req, b, byId, inv)) || {});
@@ -761,9 +778,13 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     }
     const status = paid >= total && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
 
-    for (const id of ids) {
-      const delta = (newQty.get(id) || 0) - (oldQty.get(id) || 0);
-      if (delta && byId.has(id)) await client.query(`UPDATE products SET quantity = quantity - $1, updated_at = now() WHERE id = $2`, [delta, id]);
+    for (const id of [...ids].sort()) {
+      const sold = (newQty.get(id) || 0) - (oldQty.get(id) || 0);
+      if (!sold || !byId.has(id)) continue;
+      await moveStock(client, {
+        productId: id, locationId, delta: -sold, reason: 'invoice_edit',
+        ref: { type: 'invoice', id: inv.id, number: inv.invoice_number }, userId: req.user.id, allowNegative: allowOversell,
+      });
     }
 
     await client.query(
