@@ -166,4 +166,7 @@
 .wm-print .wm-img { flex: none; max-height: 80%; object-fit: contain; }
 @media print {
   .wm-print { visibility: visible; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* The compact page keeps 8 mm top and bottom as page margins (for the page numbers), so the layer is
+     16 mm shorter than the sheet: the cap stays 80% of the whole A4 height, as in the PDF. */
+  body:has(.cp) .wm-print .wm-img { max-height: 237.6mm; }
 }
