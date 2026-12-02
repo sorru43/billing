@@ -422,7 +422,7 @@ describe('locations on documents and expenses', () => {
   test('a user tied to a location sees it on their session', async () => {
     const shop = await location({ type: 'shop' });
     const u = await fx.staff(admin, srv.url, { invoices: { create: true } });
-    await srv.db.query(`UPDATE users SET location_id = $1 WHERE id = (SELECT id FROM users ORDER BY created_at DESC LIMIT 1)`, [shop.id]);
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, u.username]);
     assert.equal((await u.get('/auth/me')).data.user.locationId, shop.id);
   });
 });

@@ -104,7 +104,7 @@ test('customer form: add a licence; the customer page shows it with its state', 
   noProblems();
 });
 
-test('customer form: "+ New type" adds a licence type on the spot (admin only) and puts it on the licence', async () => {
+test('customer form: "+ New type" adds a licence type on the spot (Settings editors only) and puts it on the licence', async () => {
   const c = await fx.customer(api, { name: 'New Type Store UI' });
   await editCustomer(page, 'New Type Store UI');
   const sec = page.getByTestId('customer-licences');

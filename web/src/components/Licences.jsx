@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { api } from '../api.js';
 import { formatDate, useAuth } from '../auth.jsx';
@@ -145,6 +145,9 @@ export function CustomerLicencesEditor({ value, onChange, editable, errors = {} 
     api.get('/licence-types').then((r) => setTypes(r.data)).catch(() => setTypes([]));
   }, []);
   const rows = value || [];
+  // what is typed while "+ New type" is saving must not be lost when the new type is put on a row
+  const latest = useRef(rows);
+  latest.current = rows;
   const set = (i, patch) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   if (!editable) {
     return rows.length ? <LicenceChips licences={rows} /> : <p className="text-sm text-gray-500">No licences on file.</p>;
@@ -157,9 +160,10 @@ export function CustomerLicencesEditor({ value, onChange, editable, errors = {} 
       const r = await api.post('/licence-types', { name: newType.trim() });
       setTypes((ts) => [...ts, r.data].sort((a, b) => a.name.localeCompare(b.name)));
       // The new type goes on the first row still without one, else on a new row.
-      const empty = rows.findIndex((x) => !x.licenceTypeId);
-      onChange(empty >= 0 ? rows.map((x, k) => (k === empty ? { ...x, licenceTypeId: r.data.id } : x))
-        : [...rows, { licenceTypeId: r.data.id, licenceNumber: '', expiryDate: null }]);
+      const now = latest.current;
+      const empty = now.findIndex((x) => !x.licenceTypeId);
+      onChange(empty >= 0 ? now.map((x, k) => (k === empty ? { ...x, licenceTypeId: r.data.id } : x))
+        : [...now, { licenceTypeId: r.data.id, licenceNumber: '', expiryDate: null }]);
       toast.success(`${r.message}. Link its product categories in Settings → Licence Types.`);
       setNewType(null);
     } catch (e) {
