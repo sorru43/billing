@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare
 import { api } from '../api.js';
 import { useAuth, useMoney, Logo } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
-import { CancelButton, DateInput, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
+import { CancelButton, DateInput, Loader, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
 import { needsClearing, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
@@ -60,22 +60,29 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
     const place = () => {
       const r = inputRef.current?.getBoundingClientRect();
       if (!r) return;
+      const vw = window.innerWidth;
+      const width = Math.min(448, vw * 0.9);
+      // kept inside the screen: a box near the right edge (a phone) moves the list left
+      const left = Math.round(Math.max(8, Math.min(r.left, vw - width - 8)));
       const below = window.innerHeight - r.bottom - 8;
       const above = r.top - 8;
       const next = below < 160 && above > below
-        ? { bottom: window.innerHeight - r.top + 4, left: r.left, maxHeight: Math.min(256, above) }
-        : { top: r.bottom + 4, left: r.left, maxHeight: Math.max(120, Math.min(256, below)) };
-      setPos((old) => (old && ['top', 'bottom', 'left', 'maxHeight'].every((k) => old[k] === next[k]) ? old : next));
+        ? { bottom: Math.round(window.innerHeight - r.top + 4), left, width, maxHeight: Math.round(Math.min(256, above)) }
+        : { top: Math.round(r.bottom + 4), left, width, maxHeight: Math.round(Math.max(120, Math.min(256, below))) };
+      setPos((old) => (old && ['top', 'bottom', 'left', 'width', 'maxHeight'].every((k) => old[k] === next[k]) ? old : next));
     };
-    place();
-    window.addEventListener('scroll', place, true);
+    // The page scrolls inside the layout's own panel and things above the box load late (the credit bar):
+    // while the list is open it checks every frame where its box is (cheap: one rectangle read).
+    let frame = 0;
+    const follow = () => {
+      place();
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
     window.addEventListener('resize', place);
-    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
-    watch?.observe(document.body);
     return () => {
-      window.removeEventListener('scroll', place, true);
+      cancelAnimationFrame(frame);
       window.removeEventListener('resize', place);
-      watch?.disconnect();
     };
   }, [open]);
 
@@ -141,8 +148,9 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
       )}
       {open && pos && (
         <div
-          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, maxHeight: pos.maxHeight }}
-          className="fixed z-30 w-[min(28rem,90vw)] bg-white border border-gray-200 rounded-md shadow-lg overflow-y-auto"
+          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+          className="fixed z-30 bg-white border border-gray-200 rounded-md shadow-lg overflow-y-auto"
+          data-testid="product-list"
         >
           {results.length === 0 && <p className="px-3 py-2 text-sm text-gray-500">No products found</p>}
           {results.map((p) => (
@@ -1159,6 +1167,8 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       setGrid({ matrixId: p.id, rowKey: key });
       return false;
     }
+    // the same product picked again on its own line: the line stays as it is (a quoted price included)
+    if (rows.find((r) => r.key === key)?.product?.id === p.id) return true;
     const name = (p.name || '').trim().toLowerCase();
     const barcode = (p.barcode || '').trim();
     const same = rows.find(
@@ -1451,6 +1461,9 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       </div>
     );
   }
+  // An edit or a conversion shows the form only once the saved document is in: typing into the empty form
+  // first would be overwritten when it arrives.
+  if ((editing && !editInfo) || (fromQuote && !quoteInfo)) return <Loader className="h-64" />;
 
   return (
     <div ref={topRef} className="md:p-4 min-h-screen border border-gray-200 rounded">

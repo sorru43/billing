@@ -1,4 +1,4 @@
-// Independent QA for Module 6 (Quotations + Convert to Invoice). Own database billing_autotest_qa_quote_r2, port 3759.
+// Independent QA for Module 6 (Quotations + Convert to Invoice). Own database billing_autotest_qa_quote_r3, port 3757.
 // Written by the tester, not the developer: probes the spec (client plan section 7) and the edges around it.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,8 +8,8 @@ import { startServer, Api, ADMIN, ADMIN_URL, ROOT, expectStatus, today, daysAgo 
 import * as fx from '../lib/fixtures.js';
 import { pdfPages } from '../lib/pdf.js';
 
-const DB = 'billing_autotest_qa_quote_r2';
-const PORT = 3759;
+const DB = 'billing_autotest_qa_quote_r3';
+const PORT = 3757;
 
 let srv;
 let admin;
@@ -1240,5 +1240,61 @@ describe('round 2: delete while a convert holds the quotation', () => {
     } finally {
       client.release();
     }
+  });
+});
+
+// ---- round 3 -------------------------------------------------------------------------------------------
+
+describe('round 3: delete answers and the list field', () => {
+  test('a delete that waited for a convert says 409 "became invoice …, so it is kept"', async () => {
+    const q = await create(admin, body(null, [[prod, 1, 10]]));
+    await approve(q);
+    const client = await srv.db.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT id FROM quotations WHERE id = $1 FOR UPDATE`, [q.id]);
+      const pending = admin.del(`/quotations/${q.id}`);
+      await new Promise((r) => setTimeout(r, 400));
+      await client.query(`UPDATE quotations SET status = 'converted', converted_invoice_number = 'INV_TEST01' WHERE id = $1`, [q.id]);
+      await client.query('COMMIT');
+      const del = await pending;
+      assert.equal(del.status, 409);
+      assert.match(del.message, /became invoice INV_TEST01, so it is kept/);
+    } finally {
+      client.release();
+    }
+  });
+
+  test('two deletes at once: one 200, the other 404; a delete of a draft still works', async () => {
+    for (let i = 0; i < 5; i++) {
+      const q = await create(admin, body(null, [[prod, 1, 10]]));
+      const rs = await Promise.all([admin.del(`/quotations/${q.id}`), R.deleter.del(`/quotations/${q.id}`)]);
+      assert.deepEqual(rs.map((r) => r.status).sort(), [200, 404], rs.map((r) => `${r.status} ${r.message}`).join(' | '));
+    }
+  });
+
+  test('list rows carry convertedInvoiceGone (false / true) and filters still work with the new SELECT', async () => {
+    const c = await fx.customer(admin, { name: 'QA R3 Gone Shop' });
+    const plain = await create(admin, body(c, [[prod, 1, 10]]));
+    const keep = await create(admin, body(c, [[prod, 1, 10]]));
+    const gone = await create(admin, body(c, [[prod, 1, 10]]));
+    for (const q of [keep, gone]) await approve(q);
+    const invKeep = expectStatus(await admin.post('/invoices', invoiceFrom(keep)), 201).data;
+    const invGone = expectStatus(await admin.post('/invoices', invoiceFrom(gone)), 201).data;
+    expectStatus(await admin.del(`/invoices/${invGone.id}`), 200);
+    const rows = (await R.viewer.get('/quotations', { search: 'QA R3 Gone Shop' })).data.quotations;
+    const by = Object.fromEntries(rows.map((r) => [r.id, r.convertedInvoiceGone]));
+    assert.deepEqual([by[plain.id], by[keep.id], by[gone.id]], [false, false, true]);
+    assert.deepEqual((await admin.get('/quotations', { search: invGone.invoiceNumber })).data.quotations.map((r) => r.id), [gone.id]);
+    assert.deepEqual((await admin.get('/quotations', { search: 'QA R3 Gone Shop', status: 'converted' })).data.quotations.map((r) => r.id).sort(), [keep.id, gone.id].sort());
+    assert.equal((await getQ(gone)).convertedInvoiceGone, true);
+    assert.equal((await getQ(keep)).convertedInvoiceGone, false);
+    assert.equal(invKeep.quotationId, keep.id);
+    // other answers built from the same SELECT still work
+    const s = expectStatus(await setStatus(admin, plain, 'sent'), 200).data;
+    assert.equal(s.convertedInvoiceGone, false);
+    expectStatus(await admin.post(`/quotations/${gone.id}/duplicate`), 201);
+    expectStatus(await admin.get(`/quotations/${plain.id}/edit`), 200);
+    expectStatus(await admin.get(`/quotations/${gone.id}/pdf`), 200);
   });
 });
