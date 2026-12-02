@@ -48,7 +48,11 @@ export default function TransferCreate() {
   const ids = useMemo(() => rows.filter((r) => r.product).map((r) => r.product.id).join(','), [rows]);
   useEffect(() => {
     if (!form.fromLocationId || !ids) return setHave({});
-    api.get('/transfers/stock', { locationId: form.fromLocationId, ids }).then((r) => setHave(r.data)).catch(() => setHave({}));
+    let live = true; // a slower answer for the previous From must not overwrite this one
+    api.get('/transfers/stock', { locationId: form.fromLocationId, ids })
+      .then((r) => live && setHave(r.data))
+      .catch(() => live && setHave({}));
+    return () => { live = false; };
   }, [form.fromLocationId, ids]);
 
   const setRow = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -70,14 +74,19 @@ export default function TransferCreate() {
     if (!bulk.id) return;
     try {
       const r = await api.get('/transfers/stock', { locationId: form.fromLocationId, [bulk.kind === 'category' ? 'categoryId' : 'brandId']: bulk.id });
+      if (!r.data.length) return toast.info('From has none of it in stock');
       const onList = new Set(rows.filter((x) => x.product).map((x) => x.product.id));
-      const fresh = r.data.filter((p) => !onList.has(p.id));
-      if (!fresh.length) return toast.info(r.data.length ? 'Those products are already on the list' : 'From has none of it in stock');
-      setRows((rs) => withSpareRow([
-        ...rs.filter((x) => x.product),
-        ...fresh.map((p) => ({ ...newRow(), product: { id: p.id, name: p.name, barcode: p.barcode }, quantity: p.available })),
-      ]));
-      toast.success(`${fresh.length} product${fresh.length === 1 ? '' : 's'} added with everything From holds`);
+      const count = r.data.filter((p) => !onList.has(p.id)).length;
+      if (!count) return toast.info('Those products are already on the list');
+      // Filtered again inside the update: a product picked while the request was out is not added twice.
+      setRows((rs) => {
+        const listed = new Set(rs.filter((x) => x.product).map((x) => x.product.id));
+        return withSpareRow([
+          ...rs.filter((x) => x.product),
+          ...r.data.filter((p) => !listed.has(p.id)).map((p) => ({ ...newRow(), product: { id: p.id, name: p.name, barcode: p.barcode }, quantity: p.available })),
+        ]);
+      });
+      toast.success(`${count} product${count === 1 ? '' : 's'} added with everything From holds`);
     } catch (e) {
       toast.error(e.message);
     }

@@ -8,9 +8,9 @@ Choices made where the plan left room. Newest first.
 
 **Never below zero.** The products are locked in id order, then From's stock rows, before anything is checked, so two transfers (or a transfer and a sale) of the last units cannot both pass. Out-of-stock selling never applies to transfers.
 
-**Who.** A new "Stock transfers" permission (view, create). No existing role gets it; the admin hands it out. Staff tied to a location move stock only in or out of their own location and see only those transfers. Cancelling is admin only, so the permission has no delete.
+**Who.** A new "Stock transfers" permission (view, create). No existing role gets it; the admin hands it out. Staff tied to a location move stock only in or out of their own location and see only those transfers. Cancelling is admin only, so the permission has no delete. What a location holds (the "At From" column and adding a whole category) is shown only to people who can make transfers. Staff tied to a shop can see what another location holds, because they may pull stock into their own location from anywhere; whether a shop's staff should pull from the main warehouse without a manager is a question for the client (REQ-8.10).
 
-**Cancelling** puts every line back in one go, and only while all of it is still at To; otherwise it says which items have left and asks to move them back first. It is recorded as `transfer_cancel` movements on both sides, with the reason.
+**Cancelling** puts every line back in one go, and only while all of it is still at To; otherwise it says which items have left and asks to move them back first. A product deleted since is skipped, since its stock went with it. It is recorded as `transfer_cancel` movements on both sides, with the reason.
 
 **Adding a whole category or brand** adds every product From holds of it, at the quantity From holds, to be trimmed before saving.
 

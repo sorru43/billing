@@ -99,7 +99,7 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
 // What a location holds, for the transfer screen: ?locationId and either ids=a,b (those products) or
 // categoryId / brandId (every product of it with stock there, to move a whole category at once).
 r.get('/stock', h(async (req, res) => {
-  if (!can(req, 'transfers', 'create') && !can(req, 'transfers', 'view')) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
   if (!isUuid(req.query.locationId)) return fail(res, 422, 'Choose a location');
   if (req.query.ids !== undefined) {
     const ids = String(req.query.ids).split(',').filter(isUuid).slice(0, 500);
@@ -214,19 +214,21 @@ r.post('/:id/cancel', h(async (req, res) => {
     if (!t) return { status: 404, message: 'Transfer not found' };
     if (t.status !== 'completed') return { status: 409, message: `Transfer ${t.transfer_number} is already cancelled` };
     const ids = t.items.map((it) => it.productId).sort();
-    await client.query(`SELECT id FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
+    // A product deleted since has no stock left to bring back; its line is skipped.
+    const alive = new Set((await client.query(`SELECT id FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids])).rows.map((x) => x.id));
+    const items = t.items.filter((it) => alive.has(it.productId));
     const have = new Map((await client.query(
       `SELECT product_id, quantity FROM product_stock WHERE location_id = $1 AND product_id = ANY($2::uuid[]) ORDER BY product_id FOR UPDATE`,
       [t.to_location_id, ids],
     )).rows.map((x) => [x.product_id, x.quantity]));
-    const short = t.items.filter((it) => (have.get(it.productId) || 0) < it.quantity);
+    const short = items.filter((it) => (have.get(it.productId) || 0) < it.quantity);
     if (short.length) {
       const to = (await client.query(`SELECT name FROM locations WHERE id = $1`, [t.to_location_id])).rows[0].name;
       const list = short.slice(0, 5).map((it) => `${it.name} (${Math.max(have.get(it.productId) || 0, 0)} of ${it.quantity})`).join(', ');
       return { status: 422, message: `Some of the stock has left ${to} since: ${list}${short.length > 5 ? '…' : ''}. Move it back first.` };
     }
     const ref = { type: 'transfer', id: t.id, number: t.transfer_number };
-    for (const it of t.items) {
+    for (const it of items) {
       await moveStock(client, { productId: it.productId, locationId: t.to_location_id, delta: -it.quantity, reason: 'transfer_cancel', ref, userId: req.user.id });
       await moveStock(client, { productId: it.productId, locationId: t.from_location_id, delta: it.quantity, reason: 'transfer_cancel', ref, userId: req.user.id });
     }

@@ -647,13 +647,14 @@ async function classicInvoicePdf(inv, company, { pending = [], watermark = null 
     .text(company.companyName || '', L, boxY + 16, { width: W / 2 - 10 })
     .fillColor(GRAY)
     .text([company.address, company.email, company.phone].filter(Boolean).join('\n'), { width: W / 2 - 10 });
+  const leftEnd = doc.y;
   doc.font('bold').fontSize(11).fillColor(RED).text('Bill To', L + W / 2, boxY);
   doc.font('body').fontSize(10).fillColor('#111111')
     .text(inv.customer_name, L + W / 2, boxY + 16, { width: W / 2 })
     .fillColor(GRAY)
     .text([inv.customer_address, inv.customer_email, inv.customer_phone].filter(Boolean).join('\n'), { width: W / 2 });
 
-  let y = Math.max(doc.y, boxY + 80) + 16;
+  let y = Math.max(doc.y, leftEnd, boxY + 80) + 16;
   y = table(doc, {
     startY: y,
     columns: [
@@ -736,13 +737,14 @@ export async function purchaseOrderPdf(po, vendor, company) {
     .text(company.companyName || '', L, boxY + 16, { width: W / 2 - 10 })
     .fillColor(GRAY)
     .text([company.address, company.email, company.phone].filter(Boolean).join('\n'), { width: W / 2 - 10 });
+  const leftEnd = doc.y;
   doc.font('bold').fontSize(11).fillColor(RED).text('Vendor', L + W / 2, boxY);
   doc.font('body').fontSize(10).fillColor('#111111')
     .text(po.vendor_name, L + W / 2, boxY + 16, { width: W / 2 })
     .fillColor(GRAY)
     .text([vendor.company, vendor.address, vendor.email, vendor.phone].filter(Boolean).join('\n'), { width: W / 2 });
 
-  let y = Math.max(doc.y, boxY + 80) + 16;
+  let y = Math.max(doc.y, leftEnd, boxY + 80) + 16;
   y = table(doc, {
     startY: y,
     columns: [
@@ -792,11 +794,12 @@ export async function transferPdf(t, from, to, company) {
     doc.font('body').fontSize(10).fillColor('#111111').text(`${l.name} (${l.code})`, x, boxY + 16, { width: W / 2 - 10 });
     const city = [l.city, l.state, l.postal_code].filter(Boolean).join(', ');
     doc.fillColor(GRAY).text([l.address_line1, l.address_line2, city, l.phone].filter(Boolean).join('\n'), { width: W / 2 - 10 });
+    return doc.y;
   };
-  place(L, 'From', from);
-  place(L + W / 2, 'To', to);
+  const fromEnd = place(L, 'From', from);
+  const toEnd = place(L + W / 2, 'To', to);
 
-  let y = Math.max(doc.y, boxY + 70) + 16;
+  let y = Math.max(fromEnd, toEnd, boxY + 70) + 16;
   y = table(doc, {
     startY: y,
     columns: [
@@ -818,7 +821,12 @@ export async function transferPdf(t, from, to, company) {
     doc.font('bold').fontSize(10).text('Notes', L, y + 24);
     doc.font('body').fillColor(GRAY).text(t.notes, L, doc.y + 2, { width: W });
   }
-  const sy = Math.max(doc.y + 40, y + 70);
+  // The signature lines and their labels stay together on one page.
+  let sy = t.notes ? doc.y + 40 : y + 60;
+  if (sy + 30 > doc.page.height - doc.page.margins.bottom - 20) {
+    doc.addPage();
+    sy = doc.page.margins.top + 40;
+  }
   doc.font('body').fontSize(9).fillColor(GRAY);
   doc.moveTo(L, sy).lineTo(L + 200, sy).lineWidth(0.5).strokeColor(GRAY).stroke();
   doc.moveTo(L + W - 200, sy).lineTo(L + W, sy).stroke();

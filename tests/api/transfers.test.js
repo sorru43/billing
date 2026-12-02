@@ -143,6 +143,18 @@ describe('history', () => {
     assert.match(page.text, /Fragile/);
     assert.match(page.text, /Received by/);
   });
+
+  test('the slip with many lines and long notes keeps the signature lines together on the last page', async () => {
+    const lines = [];
+    for (let i = 0; i < 24; i++) lines.push([await product(1, wh), 1]);
+    const notes = Array.from({ length: 14 }, (_, i) => `Note line ${i + 1}: check the seals on every box before signing.`).join('\n');
+    const t = expectStatus(await move(admin, wh, shop, lines, { notes }), 201).data;
+    const r = await admin.get(`/transfers/${t.id}/pdf`);
+    const pages = await pdfPages(Buffer.from(await r.res.arrayBuffer()));
+    const last = pages[pages.length - 1].text;
+    assert.match(last, /Sent by[\s\S]*Received by|Received by[\s\S]*Sent by/);
+    assert.ok(pages.slice(0, -1).every((p) => !/Sent by|Received by/.test(p.text)), 'no signature label on an earlier page');
+  });
 });
 
 describe('stock lookup for the screen', () => {
@@ -165,6 +177,7 @@ describe('who may', () => {
     const p = await product(5, wh);
     assert.equal((await viewer.get('/transfers')).status, 200);
     assert.equal((await move(viewer, wh, shop, [[p, 1]])).status, 403);
+    assert.equal((await viewer.get('/transfers/stock', { locationId: wh.id, ids: p.id })).status, 403, 'what a location holds is for making transfers');
     assert.equal((await nobody.get('/transfers')).status, 403);
     assert.equal((await nobody.get('/transfers/stock', { locationId: wh.id, ids: p.id })).status, 403);
   });
@@ -198,6 +211,10 @@ describe('cancel', () => {
     assert.equal(await at(p, wh), 10);
     assert.equal(await at(p, shop), 0);
     assert.equal(await total(p), 10);
+    const undo = (await srv.db.query(
+      `SELECT location_id, delta FROM stock_movements WHERE reason = 'transfer_cancel' AND ref_id = $1 ORDER BY delta`, [t.id],
+    )).rows;
+    assert.deepEqual(undo, [{ location_id: shop.id, delta: -6 }, { location_id: wh.id, delta: 6 }]);
     assert.equal((await admin.post(`/transfers/${t.id}/cancel`, {})).status, 409);
 
     // sold some at the shop: the transfer can no longer be undone
@@ -210,6 +227,16 @@ describe('cancel', () => {
     assert.equal(refused.status, 422);
     assert.match(refused.message, /has left Trf Shop since: .*\(3 of 5\)/);
     assert.equal(await at(p, shop), 3);
+  });
+
+  test('a product deleted since does not block the cancel; the other lines go back', async () => {
+    const keep = await product(4, wh);
+    const gone = await product(3, wh);
+    const t = expectStatus(await move(admin, wh, shop, [[keep, 4], [gone, 3]]), 201).data;
+    expectStatus(await admin.del(`/products/${gone.id}`), 200, 'delete');
+    expectStatus(await admin.post(`/transfers/${t.id}/cancel`, { reason: 'Wrong shop' }), 200, 'cancel');
+    assert.equal(await at(keep, wh), 4);
+    assert.equal(await at(keep, shop), 0);
   });
 
   test('product totals still equal the sum of their locations', async () => {
