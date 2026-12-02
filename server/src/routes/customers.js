@@ -151,7 +151,7 @@ const EXPORT_COLUMNS = [
 ];
 
 // Licences in one cell, the same way the import reads them: "Tobacco Licence: TOB-1 (2027-01-31); Vape: V-9"
-// (the date is the expiry; none = does not expire).
+// (the date is the expiry; none = does not expire). A turned-off type is refused, as on the customer form.
 const licenceCell = (list) => list.map((l) => `${l.type}: ${l.number}${l.expiry ? ` (${l.expiry})` : ''}`).join('; ');
 function parseLicenceCell(cell, typeByName) {
   const out = [];
@@ -160,9 +160,12 @@ function parseLicenceCell(cell, typeByName) {
     if (!m) return { error: `Licence "${part}" should look like "Type: number (YYYY-MM-DD)"` };
     const type = typeByName.get(m[1].trim().toLowerCase());
     if (!type) return { error: `Licence type "${m[1].trim()}" does not exist: add it in Settings → Licence Types first` };
+    if (!type.status) return { error: `Licence type "${m[1].trim()}" is turned off: turn it on in Settings → Licence Types first` };
+    // a date in another form would otherwise end up in the number, and the licence would never expire
+    if (/[()]/.test(m[2])) return { error: `Licence "${part}": write the expiry in brackets as YYYY-MM-DD, e.g. (2027-01-31)` };
     if (m[3] && !isIsoDate(m[3])) return { error: `Licence "${part}": ${m[3]} is not a real date` };
     if (m[2].trim().length > 100) return { error: `Licence "${part}": the number is too long` };
-    out.push({ typeId: type, number: m[2].trim(), expiry: m[3] || null });
+    out.push({ typeId: type.id, number: m[2].trim(), expiry: m[3] || null });
   }
   return out.length > 50 ? { error: 'At most 50 licences per customer' } : { licences: out };
 }
@@ -586,7 +589,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
   }
   const typeByName = new Map();
   if (header.includes('licences')) {
-    for (const t of (await query(`SELECT id, lower(name) AS name FROM licence_types`)).rows) typeByName.set(t.name, t.id);
+    for (const t of (await query(`SELECT id, lower(name) AS name, status FROM licence_types`)).rows) typeByName.set(t.name, t);
   }
   const body = table.slice(1);
   if (body.length > MAX_IMPORT_ROWS) return fail(res, 422, `Too many rows (${body.length}). Import at most ${MAX_IMPORT_ROWS} at a time.`);
@@ -646,12 +649,16 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
       if (!byKey.has(e.name_key)) byKey.set(e.name_key, e.id);
     }
     let created = 0, updated = 0, skipped = 0;
+    // The cell has no notes: a licence still listed keeps the notes it had.
     const saveLicences = async (customerId, list) => {
-      await client.query(`DELETE FROM customer_licences WHERE customer_id = $1`, [customerId]);
+      const notes = new Map((await client.query(
+        `DELETE FROM customer_licences WHERE customer_id = $1 RETURNING licence_type_id, lower(licence_number) AS number, notes`,
+        [customerId],
+      )).rows.map((x) => [`${x.licence_type_id}|${x.number}`, x.notes]));
       for (const l of list) {
         await client.query(
-          `INSERT INTO customer_licences (customer_id, licence_type_id, licence_number, expiry_date) VALUES ($1, $2, $3, $4)`,
-          [customerId, l.typeId, l.number, l.expiry],
+          `INSERT INTO customer_licences (customer_id, licence_type_id, licence_number, expiry_date, notes) VALUES ($1, $2, $3, $4, $5)`,
+          [customerId, l.typeId, l.number, l.expiry, notes.get(`${l.typeId}|${l.number.toLowerCase()}`) ?? ''],
         );
       }
     };

@@ -228,6 +228,26 @@ describe('customer import / export', () => {
     assert.equal((await srv.db.query(`SELECT count(*)::int n FROM customers WHERE name LIKE 'Lic Bad%'`)).rows[0].n, 0);
   });
 
+  test('re-importing keeps the notes of licences still listed; an expiry not written YYYY-MM-DD or a turned-off type is a row error', async () => {
+    await importCsv(admin, 'Name,Email,Licences\nLic Import Notes,licn@test.local,"Tobacco Licence: KEEP-1; Vape Permit: DROP-2"\n');
+    const id = (await srv.db.query(`SELECT id FROM customers WHERE name = 'Lic Import Notes'`)).rows[0].id;
+    await srv.db.query(`UPDATE customer_licences SET notes = 'copy on file' WHERE customer_id = $1`, [id]);
+    const r = await importCsv(admin, 'Name,Email,Licences\nLic Import Notes,licn@test.local,"tobacco licence: keep-1 (2029-01-01)"\n');
+    assert.equal(r.status, 200, r.message);
+    const { rows } = await srv.db.query(`SELECT licence_number, expiry_date, notes FROM customer_licences WHERE customer_id = $1`, [id]);
+    assert.deepEqual(rows.map((x) => [x.licence_number, x.expiry_date, x.notes]), [['keep-1', '2029-01-01', 'copy on file']]);
+
+    const off = expectStatus(await admin.post('/licence-types', { name: 'Old Permit' }), 201).data;
+    expectStatus(await admin.put(`/licence-types/${off.id}`, { ...off, status: false }), 200);
+    const bad = await importCsv(admin, [
+      'Name,Email,Licences',
+      'Lic Bad D,badd@test.local,Tobacco Licence: T-2 (31/01/2027)',
+      'Lic Bad E,bade@test.local,Old Permit: OP-1',
+    ].join('\n'));
+    assert.equal(bad.data.failed, 2);
+    assert.match(bad.data.errors.map((e) => e.message).join(' | '), /as YYYY-MM-DD.*"Old Permit" is turned off/);
+  });
+
   test('without "Customer licences" edit the column is ignored, not imported', async () => {
     const importer = await fx.staff(admin, srv.url, { customers: { view: true, create: true, edit: true }, import_export: { view: true, create: true } });
     const r = await importCsv(importer, 'Name,Email,Licences\nLic Import Three,lic3@test.local,Tobacco Licence: X-1\n');
