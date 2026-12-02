@@ -75,7 +75,7 @@ r.get('/', requirePerm('locations', 'view'), h(async (req, res) => {
 
 // Turned-on locations for pickers (invoice, receiving, returns, purchase orders, product form).
 r.get('/options', h(async (req, res) => {
-  const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid', 'expenses', 'staff'].some((s) => can(req, s, 'view'))
+  const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid', 'expenses', 'staff', 'transfers'].some((s) => can(req, s, 'view'))
     || can(req, 'invoices', 'create') || can(req, 'expenses', 'create');
   if (!allowed) return fail(res, 403, 'You do not have permission to do this');
   const { rows } = await query(

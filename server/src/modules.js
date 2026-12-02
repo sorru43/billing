@@ -20,10 +20,12 @@ export const MODULE_GROUPS = [
   },
   {
     // Module 8: warehouses and shops. Stock itself moves through invoices, receivings, returns and
-    // (later) transfers, each under its own permission.
+    // transfers, each under its own permission.
     moduleName: 'Locations',
     children: [
       { slug: 'locations', moduleName: 'Warehouses & shops', note: 'Edit also covers making a location the default.' },
+      // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
+      { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
     ],
   },
   {

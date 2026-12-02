@@ -827,6 +827,9 @@ CREATE TABLE IF NOT EXISTS stock_transfers (
   CHECK (from_location_id <> to_location_id)
 );
 CREATE INDEX IF NOT EXISTS stock_transfers_date_idx ON stock_transfers(transfer_date DESC, created_at DESC);
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS cancel_reason text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS stock_transfers_from_idx ON stock_transfers(from_location_id);
+CREATE INDEX IF NOT EXISTS stock_transfers_to_idx ON stock_transfers(to_location_id);
 
 ALTER TABLE users           ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id) ON DELETE SET NULL;
 ALTER TABLE invoices        ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
