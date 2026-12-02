@@ -13,7 +13,7 @@ Last checked: 2026-12-03.
 | NFR-01 | Partial | `web/src/i18n.jsx` | Module 1 screens are in French (ui/tester-clearance "French: the Phase 1 screens…"). Modules 2–7 screens, popups and server rule messages are English only. |
 | NFR-02 | Done | `server/src/migrate.js` | Covered by every money test. |
 | NFR-03 | Done | `server/src/balance.js` localDay | api/expenses "moving the week start day…"; api/tester-licences "the invoice date counts, not today…" |
-| NFR-04 | Partial | `web/src/components/ui.jsx` DateInput | Used on module 1 screens. 20 raw date inputs remain (quotations, expenses, staff, licences, reports, receivings, purchase orders, pay vendor). |
+| NFR-04 | Done | `web/src/components/ui.jsx` DateInput | Every date field in `web/src` goes through it (no raw `type="date"` left). ui/expenses, ui/quotations, ui/licences, ui/payment-clearance date steps |
 | NFR-05 | Done | route transactions | api/quotations "two converts at once: one invoice"; api/tester-credit "one approval, two saves at the same time…" |
 | NFR-06 | Done | `server/src/modules.js`, `auth.js` | Role tests in every module's API suite. |
 | NFR-07 | Done | `server/src/migrate.js` | Every suite migrates a fresh database; migrations re-run on start. |
@@ -26,7 +26,7 @@ Last checked: 2026-12-03.
 |---|---|---|---|
 | REQ-1.01 | Done | `balance.js` receiveCustomerPayment, clearPayment | api/payment-clearance "cheque on a $1,000 invoice keeps it unpaid…" |
 | REQ-1.02 | Done | `migrate.js`, `balance.js` | api/tester-clearance "clear / bounce / cancel / bulk with bad bodies are 4xx" |
-| REQ-1.03 | Partial | `customer_payments.deposited_at` | Column only; nothing records or shows it. |
+| REQ-1.03 | Done | `routes/payments.js` /deposited, `PaymentActions.jsx`, `PaymentMethods.jsx` | api/payment-clearance "a pending cheque records the day it went to the bank…"; "needs Payment clearance edit"; ui/payment-clearance "Pending Payments: Mark Deposited shows…" |
 | REQ-1.04 | Done | `routes/settings.js` /payments | api/payment-clearance "admin setting decides which methods wait…"; api/tester-types "fresh database: Check, Wire and ACH wait…" |
 | REQ-1.05 | Done | `payment_allocations`, `payment_status_log` | api/payment-clearance "a payment from before allocations existed…" |
 | REQ-1.06 | Done | `balance.js` clearPayment | api/payment-clearance "Mark Cleared → invoice paid, retention starts now…" |
@@ -62,7 +62,7 @@ Last checked: 2026-12-03.
 | REQ-2.09 | Done | `routes/settings.js` /expenses | api/expenses "Settings → Expenses: week start and pay day…" |
 | REQ-2.10 | Done | `routes/reports.js` | api/expenses "profit snapshot (admin)…"; ui/expenses "Settings → Expenses: pay day; the Expense report on screen" |
 | REQ-2.11 | Done | `modules.js`, `expenses.js` seesSalaries | api/expenses "salaries are hidden from roles without Staff view"; "how many salaries were paid is hidden without Staff view" |
-| REQ-2.12 | Waits M8 | `location_id` columns exist | |
+| REQ-2.12 | Done | `routes/expenses.js`, `routes/expenseSetup.js`, `expenses.js` locationProblem, `components/Locations.jsx` | api/locations "expenses, staff and recurring expenses keep a location…"; ui/expenses "Location: picked on an expense…" |
 | REQ-2.13 | Done | | ui/expenses "Staff: $700 a week is due this week; Pay it in cash…" |
 
 ## 3. Customer credit limit
@@ -98,8 +98,8 @@ Last checked: 2026-12-03.
 | REQ-4.09 | Done | `Licences.jsx` | ui/tester-licences "customer page chips…" |
 | REQ-4.10 | Done | `routes/dashboard.js`, `Licences.jsx` | ui/tester-licences "New Invoice: the note shows as soon as the customer is picked…" |
 | REQ-4.11 | Done | `Licences.jsx`, `Categories.jsx` | ui/licences "Settings → Licence Types: add one…" |
-| REQ-4.12 | Missing | | Customer form has Add licence only. |
-| REQ-4.13 | Open | | Later phase. |
+| REQ-4.12 | Done | `Licences.jsx` CustomerLicencesEditor | ui/licences "customer form: \"+ New type\" adds a licence type on the spot…" |
+| REQ-4.13 | Done | `routes/customers.js` licenceCell / parseLicenceCell | api/licences "a Licences column adds them…"; "update: a filled cell replaces the licences…"; "without \"Customer licences\" edit the column is ignored…" |
 | REQ-4.14 | Done | `modules.js` | api/tester-licences "who may read and replace customer licences" |
 | REQ-4.15 | Done | `rules.js` | api/licences "warn: anyone saves after confirming (logged)…" |
 | REQ-4.16 | Open | | Open question 8. |
@@ -127,7 +127,7 @@ Last checked: 2026-12-03.
 | REQ-6.05 | Done | `quotes.js` expireQuotations | api/quotations "past its valid-until date it expires…" |
 | REQ-6.06 | Done | `quotes.js` | api/quotations "only approved ones (or sent, when the setting allows)…" |
 | REQ-6.07 | Done | `routes/invoices.js` | api/tester-quotations "three converts at once: exactly one invoice, stock taken once" |
-| REQ-6.08 | Waits M8 | | |
+| REQ-6.08 | Done | `InvoiceCreate.jsx` Sell from, `routes/invoices.js` saleLocation | api/locations "converting an approved quotation takes the stock from the location chosen"; ui/quotations "with two shops, converting asks where to sell from…" |
 | REQ-6.09 | Done | `Quotations.jsx` | ui/quotations "the list: status tabs and search; a sidebar link"; ui/tester-quotations "the list: tabs, date filters…" |
 | REQ-6.10 | Done | `pdf.js` | api/quotations "PDF: QUOTATION, valid until, terms, no balance due" |
 | REQ-6.11 | Done | `routes/quotations.js` email | api/tester-quotations "email: … marks a draft sent…" |
@@ -142,11 +142,11 @@ Last checked: 2026-12-03.
 | REQ-7.03 | Done | `printSettings.js` | api/compact-print "long names stay on one line…" |
 | REQ-7.04 | Done | | api/compact-print "Disc and Tax columns only when some line has one" |
 | REQ-7.05 | Done | | ui/compact-print "print and PDF agree…" |
-| REQ-7.06 | Partial | `pdf.js` | PDF only; the browser print has no page numbers. |
+| REQ-7.06 | Done | `pdf.js`, `index.css` @page compact | api/compact-print "30 lines → one page…"; ui/compact-print "every printed page is numbered…". "Continued on next page…" is PDF only (see Differences). |
 | REQ-7.07 | Done | `CompactInvoicePrint.jsx` | api/tester-print "pending ACH + pending cheque + cash…" |
 | REQ-7.08 | Done | `routes/settings.js` /print | api/compact-print "settings: category / brand next to the name…" |
 | REQ-7.09 | Done | | api/tester-quotations "classic invoice layout: the quotation stays compact…" |
-| REQ-7.10 | Waits M8 | | |
+| REQ-7.10 | Done | `invoicePrint.js` soldFrom, `CompactInvoicePrint.jsx`, `pdf.js` | api/locations "a printed invoice says where it was sold from…" (screen and PDF) |
 
 ## 8. Multi-location inventory
 
@@ -158,7 +158,7 @@ Phase A (stock per location, server side) is in. Transfers, the Location Manager
 | REQ-8.02 | Done | `stock.js` moveStock | api/locations "no product total differs from the sum of its locations…" |
 | REQ-8.03 | Done | `migrate.js` locations_seeded | api/locations "every product total lands at one default location…" |
 | REQ-8.04 | Partial | `stock_movements`, `stock.js` | api/locations "an invoice is checked against its own location…" (movement row). No history screen yet. |
-| REQ-8.05 | Partial | `routes/invoices.js`, `stock.js` saleLocation | api/locations "an invoice is checked against its own location…"; "staff tied to a location…". No location picker on the invoice screen yet. |
+| REQ-8.05 | Partial | `routes/invoices.js`, `stock.js` saleLocation | api/locations "an invoice is checked against its own location…"; "staff tied to a location…". Picker on New Invoice (ui/quotations "with two shops…"). |
 | REQ-8.06 | Partial | `routes/returns.js`, `receivings.js`, `purchaseOrders.js` | api/locations "a return goes back to the invoice's location…"; "receiving: into the location chosen…". API only. |
 | REQ-8.07 – REQ-8.15 | Missing | | Next phases. |
 
@@ -184,3 +184,5 @@ Phase A (stock per location, server side) is in. Transfers, the Location Manager
 - Quotation expiry runs every 5 minutes, not daily.
 - Settings is one page of cards rather than tabs.
 - Pending cheques always count as unpaid for the credit limit; there is no switch for it.
+- "Continued on next page…" is on the PDF only. A browser print cannot tell which page is the last, so it numbers every page instead (Chrome; Firefox and Safari leave the number out).
+- The Ship To box gains a "From: location" line instead of a separate Location box, and only once the business has more than one location.

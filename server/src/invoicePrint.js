@@ -1,5 +1,6 @@
 // What a printed invoice needs beyond the invoice row: the saved customer's company and tax number,
-// and each line's category / brand (for Settings → Invoice Print "show next to the name").
+// each line's category / brand (for Settings → Invoice Print "show next to the name"), and the location
+// it was sold from once the business has more than one.
 import { query } from './db.js';
 import { getSetting } from './settings.js';
 import { printSettings } from './printSettings.js';
@@ -10,7 +11,7 @@ import { quoteAsPrintable } from './quotes.js';
 export async function invoicePrintExtras(inv) {
   const items = Array.isArray(inv.items) ? inv.items : [];
   const ids = [...new Set(items.map((it) => it.productId).filter(Boolean))];
-  const [cust, prods] = await Promise.all([
+  const [cust, prods, loc] = await Promise.all([
     inv.customer_id ? query(`SELECT company, tax_number FROM customers WHERE id = $1`, [inv.customer_id]) : { rows: [] },
     ids.length
       ? query(
@@ -20,11 +21,19 @@ export async function invoicePrintExtras(inv) {
         [ids],
       )
       : { rows: [] },
+    inv.location_id
+      ? query(
+        `SELECT name, city, state FROM locations WHERE id = $1 AND (SELECT count(*) FROM locations) > 1`,
+        [inv.location_id],
+      )
+      : { rows: [] },
   ]);
+  const l = loc.rows[0];
   const byId = new Map(prods.rows.map((p) => [p.id, p]));
   return {
     customerCompany: cust.rows[0]?.company || '',
     customerTaxNumber: cust.rows[0]?.tax_number || '',
+    soldFrom: l ? [l.name, [l.city, l.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ') : '',
     // same order as inv.items (a deleted product has neither)
     itemInfo: items.map((it) => ({ category: byId.get(it.productId)?.category || '', brand: byId.get(it.productId)?.brand || '' })),
   };

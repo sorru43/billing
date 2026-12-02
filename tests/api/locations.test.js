@@ -7,6 +7,7 @@ import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
+import { pdfPages } from '../lib/pdf.js';
 
 let srv;
 let admin;
@@ -346,6 +347,83 @@ describe('Settings → Inventory', () => {
     expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: false, defaultSaleLocation: null, staffSeeAllLocations: true }), 200);
     assert.deepEqual((await admin.get('/settings/inventory')).data,
       { allowOutOfStockSales: false, defaultSaleLocation: null, defaultReceiveLocation: null, staffSeeAllLocations: true });
+  });
+});
+
+describe('locations on documents and expenses', () => {
+  test('converting an approved quotation takes the stock from the location chosen', async () => {
+    const shop = await location({ type: 'shop' });
+    const p = await product(0);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 6, location_id: shop.id }), 200, "count");
+    const q = expectStatus(await admin.post('/quotations', {
+      quoteDate: today(), customerName: 'Quote Loc', customerId: null, priceLevel: 'selling', items: [{ productId: p.id, quantity: 4, rate: 10 }],
+    }), 201, 'quote').data;
+    expectStatus(await admin.post(`/quotations/${q.id}/status`, { status: 'approved' }), 200);
+    const convert = (extra) => admin.post('/invoices', sale(p, 4, { customerName: 'Quote Loc', quotationId: q.id, ...extra }));
+    // nothing at the default location: refused there
+    assert.equal((await convert({ locationId: main.id })).status, 422);
+    const inv = expectStatus(await convert({ locationId: shop.id }), 201, 'convert').data;
+    assert.equal((await stock(p.id))[shop.id], 2);
+    assert.equal((await admin.get(`/invoices/${inv.id}`)).data.locationId, shop.id);
+    assert.equal((await admin.get(`/quotations/${q.id}`)).data.status, 'converted');
+  });
+
+  test('a printed invoice says where it was sold from once there is more than one location', async () => {
+    const shop = await location({ type: 'shop', city: 'Newark', state: 'NJ' });
+    const p = await product(0);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 3, location_id: shop.id }), 200, "count");
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 1, { locationId: shop.id })), 201, 'invoice').data;
+    assert.equal((await admin.get(`/invoices/${inv.id}`)).data.soldFrom, `${shop.name} · Newark, NJ`);
+    const pdf = await admin.get(`/invoices/${inv.id}/pdf`);
+    assert.equal(pdf.status, 200);
+    const [page] = await pdfPages(Buffer.from(await pdf.res.arrayBuffer()));
+    assert.match(page.text, new RegExp(`From: ${shop.name} · Newark, NJ`));
+  });
+
+  test('expenses, staff and recurring expenses keep a location; the list filters by it', async () => {
+    const cats = Object.fromEntries((await admin.get('/expense-categories')).data.map((c) => [c.name, c]));
+    const shop = await location({ type: 'shop' });
+    const exp = (extra) => admin.post('/expenses', {
+      categoryId: cats.Other.id, title: 'Loc expense', amount: 12, expenseDate: today(), payMethod: 'cash', ...extra,
+    });
+    const atShop = expectStatus(await exp({ locationId: shop.id }), 201, 'expense').data;
+    assert.equal(atShop.locationId, shop.id);
+    assert.equal(atShop.locationName, shop.name);
+    const whole = expectStatus(await exp({ locationId: '' }), 201, 'expense').data;
+    assert.equal(whole.locationId, null);
+    const ids = async (q) => (await admin.get('/expenses', { limit: 100, ...q })).data.expenses.map((e) => e.id);
+    assert.deepEqual(await ids({ location: shop.id }), [atShop.id]);
+    const none = await ids({ location: 'none' });
+    assert.ok(none.includes(whole.id) && !none.includes(atShop.id));
+
+    const person = expectStatus(await admin.post('/staff', { name: `Loc staff ${seq++}`, weeklySalary: 300, locationId: shop.id }), 201, 'staff').data;
+    assert.equal(person.locationName, shop.name);
+    const salary = (await srv.db.query(`SELECT location_id FROM expenses WHERE staff_id = $1`, [person.id])).rows[0];
+    assert.equal(salary?.location_id, shop.id, "the week's salary is booked at their location");
+    assert.equal((await admin.get('/staff', { location: shop.id })).data.staff.length, 1);
+
+    const rent = expectStatus(await admin.post('/recurring-expenses', {
+      categoryId: cats.Rent.id, title: `Shop rent ${seq++}`, amount: 900, frequency: 'monthly', dayOfPeriod: 1, startDate: today(), locationId: shop.id,
+    }), 201, 'recurring').data;
+    assert.equal(rent.locationName, shop.name);
+    const made = (await srv.db.query(`SELECT location_id FROM expenses WHERE recurring_id = $1`, [rent.id])).rows[0];
+    assert.equal(made?.location_id, shop.id);
+
+    // a location with expenses is turned off, not deleted; once off it can't be picked anew but stays where it was
+    assert.equal((await admin.del(`/locations/${shop.id}`)).status, 422);
+    expectStatus(await admin.patch(`/locations/${shop.id}/status`, { status: false }), 200);
+    const refused = await exp({ locationId: shop.id });
+    assert.equal(refused.status, 422);
+    assert.match(refused.body.errors.locationId, /turned off/);
+    expectStatus(await admin.put(`/expenses/${atShop.id}`, { categoryId: cats.Other.id, title: 'Loc expense, edited', amount: 12, expenseDate: today(), payMethod: 'cash', locationId: shop.id }), 200, 'kept');
+    assert.equal((await admin.post('/expenses', { categoryId: cats.Other.id, title: 'x', amount: 1, expenseDate: today(), payMethod: 'cash', locationId: '00000000-0000-4000-8000-000000000000' })).status, 422);
+  });
+
+  test('a user tied to a location sees it on their session', async () => {
+    const shop = await location({ type: 'shop' });
+    const u = await fx.staff(admin, srv.url, { invoices: { create: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE id = (SELECT id FROM users ORDER BY created_at DESC LIMIT 1)`, [shop.id]);
+    assert.equal((await u.get('/auth/me')).data.user.locationId, shop.id);
   });
 });
 

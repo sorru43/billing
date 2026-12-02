@@ -181,6 +181,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
           <h4>SHIP TO</h4>
           <div>{inv.customerName}</div>
           {address.map((s, i) => <div key={i} className="cp-muted">{s}</div>)}
+          {inv.soldFrom && <div className="cp-muted" data-testid="cp-sold-from">From: {inv.soldFrom}</div>}
         </div>
       </div>
 

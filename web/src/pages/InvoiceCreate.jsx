@@ -12,6 +12,7 @@ import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '
 import { ChromeContext } from '../components/Layout.jsx';
 import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
 import { LicenceNote } from '../components/Licences.jsx';
+import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 
 const LEVELS = [
   { value: 'selling', label: 'Selling Price', field: 'selling_price' },
@@ -907,8 +908,21 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   const [quoteInfo, setQuoteInfo] = useState(null); // converting: { id, number, customerId }
   const [validAuto, setValidAuto] = useState(null); // new quotation: its validity days while "Valid until" follows the date
   const [quoteValidity, setQuoteValidity] = useState(false); // Settings → Quotations: quotations expire (Valid until is required)
-  const { company, can } = useAuth();
+  const { company, can, user } = useAuth();
   const money = useMoney();
+  // Where a new invoice sells from (also a converted quotation). Staff tied to a location always sell
+  // from it, so they get no choice; neither does a business with one selling location.
+  const locations = useLocationOptions();
+  const pickLocation = !editing && !isQuote && !(user?.user_type !== 1 && user?.locationId) && locations.filter((l) => l.canSell).length > 1;
+  const [locationId, setLocationId] = useState('');
+  useEffect(() => {
+    if (!pickLocation) return;
+    const selling = locations.filter((l) => l.canSell);
+    const fallback = (selling.find((l) => l.isDefault) || selling[0]).id;
+    api.get('/settings/inventory')
+      .then((r) => setLocationId((id) => id || (selling.some((l) => l.id === r.data.defaultSaleLocation) ? r.data.defaultSaleLocation : fallback)))
+      .catch(() => setLocationId((id) => id || fallback));
+  }, [pickLocation, locations]);
   const { t } = useI18n();
   const canPrice = can('invoice_prices', 'view');
   const [step, setStep] = useState('items'); // 'items' | 'payment' (new invoices only)
@@ -1354,7 +1368,9 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       remember: Boolean(form.customerId) && l.source === 'manual' && l.remember !== false,
     }));
     // what is sent (kept for the sales-rule popup, which may ask an admin to approve exactly this)
-    const sent = editing ? { ...form, items } : { ...form, payment: activePayment, items, ...(quoteInfo ? { quotationId: quoteInfo.id } : {}) };
+    const sent = editing
+      ? { ...form, items }
+      : { ...form, payment: activePayment, items, ...(quoteInfo ? { quotationId: quoteInfo.id } : {}), ...(pickLocation && locationId ? { locationId } : {}) };
     try {
       if (isQuote) {
         const { terms, invoiceDate, dueDate, status, ...customer } = form;
@@ -1398,7 +1414,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
         const m = k.match(/^items\.(\d+)\.(\w+)$/);
         if (m && filled[Number(m[1])]) mapped[`${filled[Number(m[1])].key}.${m[2]}`] = v;
         else mapped[k] = v;
-        if (m || k === 'items' || k.startsWith('customer')) onItems = true;
+        if (m || k === 'items' || k === 'locationId' || k.startsWith('customer')) onItems = true;
       }
       setErrors(mapped);
       if (onItems && step !== 'items') goStep('items');
@@ -1490,7 +1506,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
           )}
           {onItems && (
           <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
+          <div className={`grid grid-cols-1 gap-4 w-full ${pickLocation ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
             <div>
               <label className="block text-sm font-medium text-gray-900">{isQuote ? 'Quotation Number' : t('inv.invoice_number', 'Invoice Number')}</label>
               <input readOnly value={number} className={`${fieldCls} mt-1 bg-gray-50`} title={editing ? 'The invoice number stays the same' : 'Assigned automatically when saved'} />
@@ -1520,6 +1536,20 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
               {isQuote && !quoteValidity && !form.dueDate && <p className="text-xs text-gray-500 mt-1">Empty: does not expire</p>}
               {errors.validUntil && <p className="text-xs text-red-600 mt-1">{errors.validUntil}</p>}
             </div>
+            {pickLocation && (
+              <div>
+                <label htmlFor="inv-location" className="block text-sm font-medium text-gray-700">{t('inv.location', 'Sell from')}</label>
+                <LocationSelect
+                  id="inv-location"
+                  value={locationId}
+                  onChange={setLocationId}
+                  locations={locations}
+                  sellingOnly
+                  className={`${fieldCls} mt-1 bg-white ${errors.locationId ? 'border-red-500' : ''}`}
+                />
+                {errors.locationId && <p className="text-xs text-red-600 mt-1">{errors.locationId}</p>}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
