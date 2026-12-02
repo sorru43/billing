@@ -29,6 +29,9 @@ import ruleApprovalRoutes from './routes/ruleApprovals.js';
 import licenceTypeRoutes from './routes/licenceTypes.js';
 import quotationRoutes from './routes/quotations.js';
 import { expireQuotations } from './quotes.js';
+import expenseRoutes from './routes/expenses.js';
+import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes } from './routes/expenseSetup.js';
+import { generateDueExpenses } from './expenses.js';
 
 const app = express();
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
@@ -75,6 +78,10 @@ api.use('/invoices', invoiceRoutes);
 api.use('/rule-approvals', ruleApprovalRoutes);
 api.use('/licence-types', licenceTypeRoutes);
 api.use('/quotations', quotationRoutes);
+api.use('/expenses', expenseRoutes);
+api.use('/expense-categories', expenseCategoryRoutes);
+api.use('/staff', staffRoutes);
+api.use('/recurring-expenses', recurringRoutes);
 api.use('/payments', paymentRoutes);
 api.use('/vendors', vendorRoutes);
 api.use('/receivings', receivingRoutes);
@@ -117,4 +124,8 @@ app.listen(config.port, '127.0.0.1', () => {
   const expire = () => expireQuotations().catch((e) => console.error('quotation expiry:', e.message));
   expire();
   setInterval(expire, 5 * 60 * 1000).unref();
+  // This week's salaries and this period's recurring expenses become due (also when Expenses is opened).
+  const dueExpenses = () => generateDueExpenses().catch((e) => console.error('due expenses:', e.message));
+  dueExpenses();
+  setInterval(dueExpenses, 60 * 60 * 1000).unref();
 });

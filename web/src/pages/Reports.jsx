@@ -35,10 +35,15 @@ const ICONS = {
   'price-list': <Tags size={20} />,
   cheques: <FileCheck size={20} />,
   overrides: <ShieldCheck size={20} />,
+  expenses: <Wallet size={20} />,
+  salaries: <Users size={20} />,
+  profit: <ChartNoAxesColumn size={20} />,
 };
 
 const PRODUCT_REPORTS = ['inventory', 'low-stock', 'out-of-stock', 'price-list'];
-const DATE_REPORTS = ['unpaid', 'paid', 'cheques', 'overrides'];
+const DATE_REPORTS = ['unpaid', 'paid', 'cheques', 'overrides', 'expenses', 'salaries', 'profit'];
+// what the date fields mean for each date report
+const DATE_LABEL = { cheques: 'Received', overrides: 'Date', expenses: 'Expense date', salaries: 'Week', profit: 'Date' };
 
 // Any report but Sales, on screen: its summary cards and table (GET /reports/view).
 function ReportResult({ view, loading }) {
@@ -96,6 +101,9 @@ const DESCRIPTIONS = {
   'price-list': 'Active products with their Selling, Top Customer and Jobber prices.',
   cheques: 'Every cheque received, with its bank, date and status: pending, cleared, bounced or cancelled.',
   overrides: 'Invoices saved past a credit limit: after a warning or with an admin approval, who asked, who approved and why.',
+  expenses: 'Expenses paid, by category with Fixed and Variable totals and how they were paid (cash, bank...). Due ones are counted apart.',
+  salaries: 'Each staff member week by week: salary paid or still due.',
+  profit: 'Owner only: sales invoiced, minus refunds on returns, minus expenses paid, for a period. Stock bought is not taken off.',
 };
 
 export default function Reports() {
@@ -671,10 +679,10 @@ export default function Reports() {
 
               {DATE_REPORTS.includes(reportType) && (
                 <>
-                  <Field label={reportType === 'cheques' ? 'Received from (blank = all)' : reportType === 'overrides' ? 'Date from (blank = all)' : 'Invoice date from (blank = all)'} htmlFor="r-from">
+                  <Field label={`${DATE_LABEL[reportType] || 'Invoice date'} from (blank = all)`} htmlFor="r-from">
                     <DateInput id="r-from" value={otherParams.from} onChange={(v) => setOtherParams((p) => ({ ...p, from: v }))} className={inputCls} />
                   </Field>
-                  <Field label={reportType === 'cheques' ? 'Received to' : reportType === 'overrides' ? 'Date to' : 'Invoice date to'} htmlFor="r-until">
+                  <Field label={`${DATE_LABEL[reportType] || 'Invoice date'} to`} htmlFor="r-until">
                     <DateInput
                       id="r-until"
                       min={otherParams.from || undefined}

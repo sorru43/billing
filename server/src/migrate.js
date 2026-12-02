@@ -652,6 +652,103 @@ CREATE INDEX IF NOT EXISTS quotations_customer_idx ON quotations(customer_id);
 CREATE INDEX IF NOT EXISTS quotations_status_idx ON quotations(status);
 CREATE INDEX IF NOT EXISTS quotations_created_idx ON quotations(created_at DESC);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quotation_id uuid;
+
+-- Expenses + staff salaries (Module 2, expenses.js). Categories are fixed (rent, salaries) or variable;
+-- staff are payroll people (not logins) with a weekly salary; recurring expenses (rent...) and each
+-- active staff member get one "due" entry per period, made by a job (never twice for one period).
+CREATE TABLE IF NOT EXISTS expense_categories (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        text NOT NULL,
+  kind        text NOT NULL DEFAULT 'variable',   -- fixed | variable
+  is_salary   boolean NOT NULL DEFAULT false,     -- the built-in "Salaries" category
+  status      boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS expense_categories_name_uq ON expense_categories (lower(name));
+CREATE TABLE IF NOT EXISTS staff (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name           text NOT NULL,
+  phone          text NOT NULL DEFAULT '',
+  email          text NOT NULL DEFAULT '',
+  job_title      text NOT NULL DEFAULT '',
+  location_id    uuid,                         -- where they work (multi-location, later)
+  user_id        uuid REFERENCES users(id) ON DELETE SET NULL,
+  weekly_salary  numeric(14,2) NOT NULL DEFAULT 0,
+  pay_method     text NOT NULL DEFAULT 'cash',
+  start_date     date NOT NULL DEFAULT CURRENT_DATE,
+  end_date       date,                         -- left: no salary entries after it
+  notes          text NOT NULL DEFAULT '',
+  status         boolean NOT NULL DEFAULT true,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS recurring_expenses (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  category_id    uuid NOT NULL REFERENCES expense_categories(id),
+  title          text NOT NULL,
+  payee          text NOT NULL DEFAULT '',
+  amount         numeric(14,2) NOT NULL,
+  frequency      text NOT NULL,                -- weekly | monthly | yearly
+  day_of_period  smallint NOT NULL DEFAULT 1,  -- weekday 1 (Mon) - 7 (Sun) for weekly, day 1-28 otherwise
+  pay_method     text NOT NULL DEFAULT 'wire',
+  location_id    uuid,
+  start_date     date NOT NULL,
+  end_date       date,
+  notes          text NOT NULL DEFAULT '',
+  status         boolean NOT NULL DEFAULT true,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE SEQUENCE IF NOT EXISTS expense_number_seq START 1;
+CREATE TABLE IF NOT EXISTS expenses (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_number  text NOT NULL UNIQUE,
+  category_id     uuid NOT NULL REFERENCES expense_categories(id),
+  kind            text NOT NULL,                -- copied from the category: fixed | variable
+  title           text NOT NULL,
+  payee           text NOT NULL DEFAULT '',
+  amount          numeric(14,2) NOT NULL CHECK (amount > 0),
+  expense_date    date NOT NULL,                -- the day it belongs to
+  period_start    date,                         -- salary / recurring: the week, month or year it covers
+  period_end      date,
+  status          text NOT NULL DEFAULT 'paid', -- due | paid | cancelled
+  paid_date       date,
+  pay_method      text NOT NULL DEFAULT '',
+  reference       text NOT NULL DEFAULT '',
+  staff_id        uuid REFERENCES staff(id) ON DELETE SET NULL,
+  recurring_id    uuid REFERENCES recurring_expenses(id) ON DELETE SET NULL,
+  location_id     uuid,
+  notes           text NOT NULL DEFAULT '',
+  created_by      uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS expenses_date_idx ON expenses(expense_date);
+CREATE INDEX IF NOT EXISTS expenses_due_idx ON expenses(status) WHERE status = 'due';
+CREATE INDEX IF NOT EXISTS expenses_staff_idx ON expenses(staff_id);
+-- one automatic entry per staff member / recurring expense and period (a cancelled one too: it is not made again)
+CREATE UNIQUE INDEX IF NOT EXISTS expenses_salary_period_uq ON expenses(staff_id, period_start) WHERE staff_id IS NOT NULL AND period_start IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS expenses_recurring_period_uq ON expenses(recurring_id, period_start) WHERE recurring_id IS NOT NULL AND period_start IS NOT NULL;
+-- a bill / receipt (image or PDF) per expense
+CREATE TABLE IF NOT EXISTS expense_files (
+  expense_id  uuid PRIMARY KEY REFERENCES expenses(id) ON DELETE CASCADE,
+  name        text NOT NULL DEFAULT '',
+  mime        text NOT NULL,
+  size        integer NOT NULL,
+  data        bytea NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+-- the starting categories, once (an admin may rename or turn them off later)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'expense_categories_seeded') THEN
+    INSERT INTO expense_categories (name, kind, is_salary)
+    VALUES ('Rent', 'fixed', false), ('Salaries', 'fixed', true), ('Utilities', 'fixed', false), ('Insurance', 'fixed', false),
+           ('Fuel / Delivery', 'variable', false), ('Packaging', 'variable', false), ('Repairs & Maintenance', 'variable', false),
+           ('Office Supplies', 'variable', false), ('Marketing', 'variable', false), ('Other', 'variable', false)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO settings (key, value) VALUES ('expense_categories_seeded', 'true');
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
@@ -666,6 +763,7 @@ const NUMBER_SEQUENCES = [
   ['purchase_orders', 'po_number', 'purchase_order_seq'],
   ['customer_adjustments', 'adjustment_number', 'customer_adjustment_seq'],
   ['quotations', 'quote_number', 'quotation_number_seq'],
+  ['expenses', 'expense_number', 'expense_number_seq'],
 ];
 async function syncNumberSequences() {
   for (const [table, column, seq] of NUMBER_SEQUENCES) {

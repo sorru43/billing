@@ -10,6 +10,7 @@ import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
+import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 
 // Reports are generated in memory, emailed as PDF + CSV, and discarded.
 // Nothing about a report (contents, file, or history) is stored.
@@ -25,6 +26,9 @@ export const REPORT_TYPES = {
   'price-list': 'Price List',
   cheques: 'Cheque Register',
   overrides: 'Sales Rule Overrides',
+  expenses: 'Expense Report',
+  salaries: 'Salary Report',
+  profit: 'Profit Snapshot',
 };
 
 const schema = z.object({
@@ -41,7 +45,8 @@ const schema = z.object({
 const viewSchema = schema.omit({ to: true });
 
 // Each report has its own role permission (modules.js): View = see it on screen, create = Send by Email.
-const mayReport = (req, type, action) => can(req, REPORT_SLUGS[type], action);
+// Salary amounts also need Staff view; the profit snapshot is the owner's (admins only).
+const mayReport = (req, type, action) => can(req, REPORT_SLUGS[type], action) && (type !== 'salaries' || seesSalaries(req));
 
 const n2 = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -73,7 +78,7 @@ async function salesRows(where, params, order) {
 // Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
 const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
-async function build(b, sym) {
+async function build(b, sym, req = null) {
   const money = (n) => `${sym}${n2(n)}`;
   const catFilter = b.categoryId ? ` AND p.category_id = '${b.categoryId}'` : ''; // validated uuid
   const productSql = (extra) =>
@@ -193,6 +198,162 @@ async function build(b, sym) {
         owed: money(Number(i.total) - Number(i.paid)),
         late: i.days_late > 0 ? i.days_late : '',
       })),
+    };
+  }
+
+  // Expenses (Module 2) by expense date: paid ones grouped by category (fixed first, then variable) with a
+  // subtotal each; the summary splits them fixed / variable and by how they were paid. Due ones are counted
+  // apart (not paid yet). Salary entries only for roles with Staff view.
+  if (b.type === 'expenses') {
+    const params = [];
+    let where = `WHERE e.status IN ('paid', 'due')`;
+    if (b.from) { params.push(b.from); where += ` AND e.expense_date >= $${params.length}`; }
+    if (b.until) { params.push(b.until); where += ` AND e.expense_date <= $${params.length}`; }
+    if (req && !seesSalaries(req)) where += ` AND ${NOT_SALARY_SQL}`;
+    const { rows } = await query(
+      `SELECT e.*, c.name AS category_name FROM expenses e JOIN expense_categories c ON c.id = e.category_id ${where}
+        ORDER BY e.kind, lower(c.name), e.expense_date, e.expense_number`,
+      params,
+    );
+    const paid = rows.filter((x) => x.status === 'paid');
+    const due = rows.filter((x) => x.status === 'due');
+    const sum = (list) => r2(list.reduce((a, x) => a + Number(x.amount), 0));
+    const byMethod = new Map();
+    for (const x of paid) byMethod.set(x.pay_method, r2((byMethod.get(x.pay_method) || 0) + Number(x.amount)));
+    const out = [];
+    let cat = null;
+    let catRows = [];
+    const flush = () => {
+      if (!catRows.length) return;
+      out.push({ number: '', date: '', category: '', title: `Subtotal – ${cat}`, payee: '', method: '', reference: '', amount: money(sum(catRows)) });
+    };
+    for (const x of paid) {
+      if (x.category_name !== cat) { flush(); cat = x.category_name; catRows = []; }
+      catRows.push(x);
+      out.push({
+        number: x.expense_number,
+        date: String(x.expense_date).slice(0, 10),
+        category: `${x.category_name} (${x.kind === 'fixed' ? 'Fixed' : 'Variable'})`,
+        title: x.title,
+        payee: x.payee || '',
+        method: METHOD_NAMES[x.pay_method] || x.pay_method || '',
+        reference: x.reference || '',
+        amount: money(x.amount),
+      });
+    }
+    flush();
+    return {
+      subtitle: `Expenses paid${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}, by category`,
+      summary: [
+        { label: 'Paid', value: money(sum(paid)) },
+        { label: 'Fixed', value: money(sum(paid.filter((x) => x.kind === 'fixed'))) },
+        { label: 'Variable', value: money(sum(paid.filter((x) => x.kind === 'variable'))) },
+        ...[...byMethod].sort((a, b2) => b2[1] - a[1]).map(([m, v]) => ({ label: `By ${METHOD_NAMES[m] || m || 'unknown'}`, value: money(v) })),
+        { label: `Due, not paid yet (${due.length})`, value: money(sum(due)) },
+      ],
+      columns: [
+        { key: 'number', label: 'Expense', width: 11 },
+        { key: 'date', label: 'Date', width: 10 },
+        { key: 'category', label: 'Category', width: 15 },
+        { key: 'title', label: 'For', width: 24 },
+        { key: 'payee', label: 'Paid to', width: 13 },
+        { key: 'method', label: 'Method', width: 8 },
+        { key: 'reference', label: 'Reference', width: 9 },
+        { key: 'amount', label: 'Amount', width: 10, align: 'right' },
+      ],
+      rows: out,
+    };
+  }
+
+  // Salaries (Module 2): per staff member and week, paid and due (Staff view needed, see mayReport).
+  if (b.type === 'salaries') {
+    const params = [];
+    let where = `WHERE e.staff_id IS NOT NULL AND e.status IN ('paid', 'due')`;
+    if (b.from) { params.push(b.from); where += ` AND coalesce(e.period_end, e.expense_date) >= $${params.length}`; }
+    if (b.until) { params.push(b.until); where += ` AND coalesce(e.period_start, e.expense_date) <= $${params.length}`; }
+    const { rows } = await query(
+      `SELECT e.*, s.name AS staff_name FROM expenses e JOIN staff s ON s.id = e.staff_id ${where}
+        ORDER BY lower(s.name), e.period_start NULLS LAST, e.expense_date`,
+      params,
+    );
+    const sum = (list) => r2(list.reduce((a, x) => a + Number(x.amount), 0));
+    return {
+      subtitle: `Salaries per staff member and week${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      summary: [
+        { label: 'Staff', value: new Set(rows.map((x) => x.staff_id)).size },
+        { label: 'Paid', value: money(sum(rows.filter((x) => x.status === 'paid'))) },
+        { label: 'Due', value: money(sum(rows.filter((x) => x.status === 'due'))) },
+      ],
+      columns: [
+        { key: 'staff', label: 'Staff', width: 18 },
+        { key: 'week', label: 'Week', width: 20 },
+        { key: 'amount', label: 'Amount', width: 11, align: 'right' },
+        { key: 'status', label: 'Status', width: 8 },
+        { key: 'paid', label: 'Paid on', width: 10 },
+        { key: 'method', label: 'Method', width: 9 },
+        { key: 'reference', label: 'Reference', width: 11 },
+        { key: 'number', label: 'Expense', width: 11 },
+      ],
+      rows: rows.map((x) => ({
+        staff: x.staff_name,
+        week: x.period_start ? `${String(x.period_start).slice(0, 10)} → ${String(x.period_end).slice(0, 10)}` : String(x.expense_date).slice(0, 10),
+        amount: money(x.amount),
+        status: x.status === 'paid' ? 'Paid' : 'Due',
+        paid: x.paid_date ? String(x.paid_date).slice(0, 10) : '',
+        method: x.status === 'paid' ? METHOD_NAMES[x.pay_method] || x.pay_method : '',
+        reference: x.reference || '',
+        number: x.expense_number,
+      })),
+    };
+  }
+
+  // Profit snapshot (owner): sales of the period (invoice date), minus money refunded for returns made in
+  // it, minus the expenses paid in it (by expense date). Invoices count when made, paid or not, and stock
+  // bought is not taken off: the report says so rather than passing as a full profit and loss.
+  if (b.type === 'profit') {
+    const range = (col) => {
+      const parts = [];
+      const params = [];
+      if (b.from) { params.push(b.from); parts.push(`${col} >= $${params.length}::date`); }
+      if (b.until) { params.push(b.until); parts.push(`${col} <= $${params.length}::date`); }
+      return { sql: parts.length ? ` AND ${parts.join(' AND ')}` : '', params };
+    };
+    const s = range('invoice_date');
+    const sales = Number((await query(`SELECT coalesce(sum(total), 0) AS n FROM customer_sales_records WHERE true${s.sql}`, s.params)).rows[0].n);
+    // a return's day is the store's day (the server's time zone, like localDay), not the database's
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const rt = range(/^[A-Za-z0-9_/+-]+$/.test(tz) ? `(created_at AT TIME ZONE '${tz}')::date` : 'created_at::date');
+    const refunds = Number((await query(
+      `SELECT coalesce(sum(coalesce(refund_amount, CASE WHEN settlement = 'refund' THEN total ELSE 0 END)), 0) AS n FROM returns WHERE true${rt.sql}`,
+      rt.params,
+    )).rows[0].n);
+    const ex = range('expense_date');
+    const { rows: exp } = await query(
+      `SELECT kind, coalesce(sum(amount), 0) AS n FROM expenses WHERE status = 'paid'${ex.sql} GROUP BY kind`,
+      ex.params,
+    );
+    const fixed = Number(exp.find((x) => x.kind === 'fixed')?.n || 0);
+    const variable = Number(exp.find((x) => x.kind === 'variable')?.n || 0);
+    const profit = r2(sales - refunds - fixed - variable);
+    const line = (item, amount) => ({ item, amount: money(amount) });
+    return {
+      subtitle: `Sales invoiced − refunds − paid expenses (stock bought not taken off)${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      summary: [
+        { label: 'Sales', value: money(sales) },
+        { label: 'Expenses paid', value: money(fixed + variable) },
+        { label: 'Profit', value: money(profit) },
+      ],
+      columns: [
+        { key: 'item', label: 'Item', width: 70 },
+        { key: 'amount', label: 'Amount', width: 30, align: 'right' },
+      ],
+      rows: [
+        line('Sales (invoice totals)', sales),
+        line('− Refunds on returns', refunds),
+        line('− Fixed expenses paid', fixed),
+        line('− Variable expenses paid', variable),
+        line('Profit', profit),
+      ],
     };
   }
 
@@ -391,7 +552,7 @@ r.get('/view', requirePerm('reports', 'view'), h(async (req, res) => {
   const b = validate(viewSchema, req.query, res);
   if (!b) return;
   if (!mayReport(req, b.type, 'view')) return fail(res, 403, `Your role can't open the ${REPORT_TYPES[b.type]}`);
-  const report = await build(b, '$');
+  const report = await build(b, '$', req);
   ok(res, { title: REPORT_TYPES[b.type], ...report });
 }));
 
@@ -534,7 +695,7 @@ r.post('/send', requirePerm('reports', 'create'), h(async (req, res) => {
   if (!b) return;
   if (!mayReport(req, b.type, 'create')) return fail(res, 403, `Your role can't email the ${REPORT_TYPES[b.type]}`);
   const company = await getSetting('company');
-  const report = await build(b, '$');
+  const report = await build(b, '$', req);
   const title = REPORT_TYPES[b.type];
   const pdf = await reportPdf({ title, company, ...report });
   const csv = toCsv(report.columns, report.rows);
