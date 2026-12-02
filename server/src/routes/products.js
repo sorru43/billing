@@ -507,6 +507,11 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
       if (p.lbarcode) byBarcode.set(p.lbarcode, p);
       if (p.lname) byName.set(p.lname, p);
     }
+    // The rows the file updates are locked in id order up front, as every other stock path locks them.
+    if (mode === 'update') {
+      const toUpdate = [...new Set(singles.map((i) => ((i.barcodeKey && byBarcode.get(i.barcodeKey)) || byName.get(i.nameKey))?.id).filter(Boolean))].sort();
+      await client.query(`SELECT id FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [toUpdate]);
+    }
 
     // 3. Matrix items, then plain products.
     const mx = await saveMatrixGroups(client, groups, {

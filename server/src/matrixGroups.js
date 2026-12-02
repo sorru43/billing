@@ -193,7 +193,7 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
     }
     const values1 = [...(m.attr1_values || [])];
     const values2 = [...(m.attr2_values || [])];
-    const { rows: current } = await db.query(`SELECT id, option1, option2 FROM products WHERE matrix_id = $1 FOR UPDATE`, [m.id]);
+    const { rows: current } = await db.query(`SELECT id, option1, option2 FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [m.id]);
     const variantByKey = new Map(current.map((p) => [pairKey(p.option1, p.option2), p]));
     let variantCount = current.length;
     let touched = false;
