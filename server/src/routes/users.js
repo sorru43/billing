@@ -182,10 +182,18 @@ r.delete('/:id', requirePerm('users', 'delete'), h(async (req, res) => {
   ok(res, null, 'User deleted');
 }));
 
-// Active users (admins too) for the "By" filters of the transfer history and the stock reports.
-export async function activeUserOptions() {
+// Active users (admins too) for the "By" filters of the transfer history and the stock reports. For
+// someone tied to a location (`own`), only those who moved stock or made a transfer touching it, so the
+// list names nobody they could not find there.
+export async function activeUserOptions(own = null) {
+  const touched = own
+    ? `AND (EXISTS (SELECT 1 FROM stock_movements m WHERE m.user_id = u.id AND m.location_id = $1)
+            OR EXISTS (SELECT 1 FROM stock_transfers t WHERE t.created_by = u.id AND (t.from_location_id = $1 OR t.to_location_id = $1)))`
+    : '';
   const { rows } = await query(
-    `SELECT id, trim(concat(first_name, ' ', last_name)) AS name FROM users WHERE status ORDER BY lower(first_name), lower(last_name)`,
+    `SELECT u.id, trim(concat(u.first_name, ' ', u.last_name)) AS name FROM users u
+      WHERE u.status ${touched} ORDER BY lower(u.first_name), lower(u.last_name)`,
+    own ? [own] : [],
   );
   return rows;
 }

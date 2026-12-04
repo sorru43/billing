@@ -720,7 +720,7 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
   const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view')));
   const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create')]));
   // names for the "By" filter of the stock movement and transfer reports
-  const users = types['stock-movement'] || types.transfers ? await activeUserOptions() : [];
+  const users = types['stock-movement'] || types.transfers ? await activeUserOptions(ownLocation(req)) : [];
   // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
   const stockLocation = await stockScope(req);
   ok(res, { types, canSend, users, stockLocation, defaultRecipient: req.user.email || '' });

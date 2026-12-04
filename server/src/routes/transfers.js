@@ -99,7 +99,7 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
 
 // Names for the history's "By" filter (the same list as the stock reports).
 r.get('/users', requirePerm('transfers', 'view'), h(async (req, res) => {
-  ok(res, await activeUserOptions());
+  ok(res, await activeUserOptions(ownLocation(req)));
 }));
 
 // Active matrix items with stock at ?locationId (From), to add by grid on the transfer screen.
