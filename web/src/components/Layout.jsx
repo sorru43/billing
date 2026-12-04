@@ -92,6 +92,7 @@ const MENU = [
     children: [
       { to: '/admin/locations', key: 'nav.warehouses_shops', title: 'Warehouses & Shops', slug: 'locations' },
       { to: '/admin/transfers', key: 'nav.transfers', title: 'Transfers', slug: 'transfers', addPath: '/admin/transfers/new' },
+      { to: '/admin/stock', key: 'nav.stock_by_location', title: 'Stock by Location', slug: 'stock_locations' },
     ],
   },
   {

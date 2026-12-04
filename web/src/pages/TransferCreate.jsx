@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { ArrowRight, CirclePlus, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
@@ -10,6 +10,8 @@ import { ProductPicker } from './InvoiceCreate.jsx';
 
 // Move stock from one location to another (server routes/transfers.js). Each line shows what From
 // holds; a whole category or brand can be added at once with everything From has of it.
+// ?from= / ?to= pick the locations and ?product= the first line (Stock by Location's Transfer button,
+// which passes the product's name along so it shows without a lookup).
 const today = () => new Date().toLocaleDateString('en-CA');
 const newRow = () => ({ key: crypto.randomUUID(), product: null, quantity: 1 });
 const fieldCls = 'border border-gray-300 rounded-md px-3 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600';
@@ -19,11 +21,15 @@ const smallCls = 'p-2 h-10 w-full border text-gray-700 text-sm border-gray-200 r
 export default function TransferCreate() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const { state } = useLocation();
   const { user } = useAuth();
   const locations = useLocationOptions();
   const own = user?.user_type !== 1 ? user?.locationId || '' : '';
-  const [form, setForm] = useState({ fromLocationId: params.get('from') || '', toLocationId: '', transferDate: today(), notes: '' });
-  const [rows, setRows] = useState([newRow()]);
+  const [form, setForm] = useState({ fromLocationId: params.get('from') || '', toLocationId: params.get('to') || '', transferDate: today(), notes: '' });
+  const [rows, setRows] = useState(() => {
+    const p = state?.product;
+    return p && p.id === params.get('product') ? [{ ...newRow(), product: p }, newRow()] : [newRow()];
+  });
   const [have, setHave] = useState({}); // productId -> units at From
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -31,6 +37,14 @@ export default function TransferCreate() {
   const [brands, setBrands] = useState([]);
   const [bulk, setBulk] = useState({ kind: 'category', id: '' });
 
+  // Opened from a link without the product's name: look it up.
+  useEffect(() => {
+    const id = params.get('product');
+    if (!id || state?.product?.id === id) return;
+    api.get(`/products/${id}`)
+      .then((r) => setRows((rs) => (rs.some((x) => x.product) ? rs : [{ ...newRow(), product: { id: r.data.id, name: r.data.name, barcode: r.data.barcode } }, newRow()])))
+      .catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     api.get('/categories/options').then((r) => setCats(r.data)).catch(() => setCats([]));
     api.get('/brands/options').then((r) => setBrands(r.data)).catch(() => setBrands([]));
