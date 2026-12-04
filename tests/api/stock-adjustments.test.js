@@ -96,6 +96,18 @@ describe('adjusting stock', () => {
     assert.deepEqual(await adjustments(p), []);
   });
 
+  test('a change that is not a number or a whole number as text (true, "", "3 boxes") is refused; "-2" as text counts', async () => {
+    const p = await product(5, wh);
+    for (const change of [true, false, '', '3 boxes', '1.5', null, [2], { n: 1 }]) {
+      const r = await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change, reason: 'Count' });
+      assert.equal(r.status, 422, `${JSON.stringify(change)} is refused`);
+      assert.ok(r.body.errors.change, JSON.stringify(change));
+    }
+    assert.equal(await at(p, wh), 5, 'true was not taken as +1');
+    expectStatus(await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change: '-2', reason: 'Count' }), 201);
+    assert.equal(await at(p, wh), 3);
+  });
+
   test('two adjustments taking the last units at the same time: one goes through, the other is refused', async () => {
     const p = await product(5, wh);
     const results = await Promise.all([adjust(admin, p, wh, -4, 'Broken'), adjust(admin, p, wh, -4, 'Broken')]);
@@ -161,7 +173,7 @@ describe('product stock per location', () => {
     const by = Object.fromEntries(s.locations.map((l) => [l.name, [l.quantity, l.alertLevel, l.low]]));
     assert.deepEqual(by['Adj Warehouse'], [20, 6, false]);
     assert.deepEqual(by['Adj Shop'], [3, 6, true]);
-    assert.deepEqual(by[main.name], [0, 6, true]);
+    assert.deepEqual(by[main.name], [0, 6, false], 'zero is out of stock, not low');
     assert.equal(s.locations[0].locationId, main.id, 'the default location first');
     assert.ok(!s.locations.some((l) => l.name === 'Adj Closed'), 'a turned-off location without stock is left out');
     assert.equal((await admin.get('/products/00000000-0000-4000-8000-000000000000/stock')).status, 404);
@@ -199,6 +211,80 @@ describe('product stock per location', () => {
   });
 });
 
+describe("a location's own low-stock alert", () => {
+  test('set from the product page, blank goes back to the product level; Low follows it; needs Products edit', async () => {
+    const p = await product(4, wh, { body: { low_stock_alert: 2 } });
+    const row = async () => (await admin.get(`/products/${p.id}/stock`)).data.locations.find((l) => l.locationId === wh.id);
+    assert.deepEqual(await row().then((l) => [l.alertLevel, l.lowStockAlert, l.low]), [2, null, false]);
+
+    const r = expectStatus(await admin.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: 10 }), 200, 'set');
+    assert.equal(r.message, `${p.name} at Adj Warehouse: alert at 10`);
+    assert.deepEqual(await row().then((l) => [l.alertLevel, l.lowStockAlert, l.low]), [10, 10, true]);
+    const grid = (await admin.get('/stock', { q: p.name, filter: 'low' })).data.products;
+    assert.deepEqual(grid.map((x) => x.low), [[wh.id]], 'the grid reads the same level');
+    const report = (await admin.get('/reports/view', { type: 'low-stock', locationId: wh.id })).data.rows.map((x) => x.name);
+    assert.ok(report.includes(p.name), 'and the low stock report');
+
+    expectStatus(await admin.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: null }), 200, 'blank');
+    assert.deepEqual(await row().then((l) => [l.alertLevel, l.lowStockAlert, l.low]), [2, null, false]);
+    assert.equal(await at(p, wh), 4, 'the count is untouched');
+
+    for (const bad of [-1, 1.5, '3', true]) {
+      assert.equal((await admin.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: bad })).status, 422, JSON.stringify(bad));
+    }
+    assert.equal((await admin.put(`/products/${p.id}/stock/00000000-0000-4000-8000-000000000000`, { lowStockAlert: 1 })).status, 404);
+    const viewer = await fx.staff(admin, srv.url, { products: { view: true } });
+    assert.equal((await viewer.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: 1 })).status, 403);
+    const editor = await fx.staff(admin, srv.url, { products: { view: true, edit: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, editor.username]);
+    assert.equal((await editor.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: 1 })).status, 403, 'tied to the shop: not the warehouse');
+    expectStatus(await editor.put(`/products/${p.id}/stock/${shop.id}`, { lowStockAlert: 1 }), 200, 'own location');
+  });
+});
+
+describe('quantity on the product and matrix forms', () => {
+  const body = (p, extra = {}) => ({ name: p.name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, ...extra });
+
+  test('a changed quantity needs Stock adjustments and is noted "Changed on the product form"; the same quantity passes', async () => {
+    const p = await product(6, main);
+    const editor = await fx.staff(admin, srv.url, { products: { view: true, edit: true } });
+    const refused = await editor.put(`/products/${p.id}`, body(p, { quantity: 9, description: 'new text' }));
+    assert.equal(refused.status, 403);
+    assert.equal(refused.message, 'Change stock with Adjust, which needs the Stock adjustments right');
+    assert.equal(await total(p), 6);
+    assert.equal((await admin.get(`/products/${p.id}`)).data.description, '', 'nothing else was saved either');
+    expectStatus(await editor.put(`/products/${p.id}`, body(p, { quantity: 6, description: 'same count' })), 200, 'unchanged quantity');
+    expectStatus(await editor.put(`/products/${p.id}`, body(p, { description: 'no quantity' })), 200, 'no quantity');
+
+    const adjuster = await fx.staff(admin, srv.url, { products: { view: true, edit: true }, stock_adjustments: { create: true } });
+    expectStatus(await adjuster.put(`/products/${p.id}`, body(p, { quantity: 9 })), 200, 'with the right');
+    assert.equal(await total(p), 9);
+    const last = (await srv.db.query(`SELECT reason, delta, note FROM stock_movements WHERE product_id = $1 ORDER BY created_at DESC LIMIT 1`, [p.id])).rows[0];
+    assert.deepEqual(last, { reason: 'adjustment', delta: 3, note: 'Changed on the product form' });
+  });
+
+  test('matrix variant quantities follow the same rule; new variants still take opening stock', async () => {
+    const variant = (option1, quantity, id) => ({ id, option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
+    const m = { name: `Adj Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 };
+    const made = expectStatus(await admin.post('/matrices', { ...m, attr1_values: ['Mint'], variants: [variant('Mint', 4)] }), 201).data;
+    const mint = (await admin.get(`/matrices/${made.id}`)).data.variants[0];
+    const editor = await fx.staff(admin, srv.url, { products: { view: true, create: true, edit: true } });
+    const refused = await editor.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 7, mint.id), variant('Lime', 3)] });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.message, 'Change stock with Adjust, which needs the Stock adjustments right');
+    assert.equal((await admin.get(`/matrices/${made.id}`)).data.variants.length, 1, 'nothing saved');
+    expectStatus(await editor.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 4, mint.id), variant('Lime', 3)] }), 200, 'same count, new variant with opening stock');
+    const after = Object.fromEntries((await admin.get(`/matrices/${made.id}`)).data.variants.map((v) => [v.option1, v.quantity]));
+    assert.deepEqual(after, { Mint: 4, Lime: 3 });
+
+    const adjuster = await fx.staff(admin, srv.url, { products: { view: true, edit: true }, stock_adjustments: { create: true } });
+    const lime = (await admin.get(`/matrices/${made.id}`)).data.variants.find((v) => v.option1 === 'Lime');
+    expectStatus(await adjuster.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 7, mint.id), variant('Lime', 3, lime.id)] }), 200, 'with the right');
+    const last = (await srv.db.query(`SELECT delta, note FROM stock_movements WHERE product_id = $1 ORDER BY created_at DESC LIMIT 1`, [mint.id])).rows[0];
+    assert.deepEqual(last, { delta: 3, note: 'Changed on the product form' });
+  });
+});
+
 describe('movement history', () => {
   test('newest first with balance, reason, reference, user and time; paged; filtered by location and reason', async () => {
     const p = await product(30, wh);
@@ -229,7 +315,7 @@ describe('movement history', () => {
     assert.deepEqual([...page1.movements, ...page2.movements].map((m) => m.id), all.movements.slice(0, 4).map((m) => m.id));
 
     const adj = (await admin.get(`/products/${p.id}/movements`, { reason: 'adjustment', limit: 100 })).data.movements;
-    assert.deepEqual(adj.map((m) => [m.note, m.balanceAfter]), [['Broken 3', 7], ['Broken 2', 8], ['Broken 1', 9], ['', 30]]);
+    assert.deepEqual(adj.map((m) => [m.note, m.balanceAfter]), [['Broken 3', 7], ['Broken 2', 8], ['Broken 1', 9], ['Changed on the product form', 30]]);
 
     const atWh = (await admin.get(`/products/${p.id}/movements`, { location: wh.id, limit: 100 })).data.movements;
     assert.deepEqual(atWh.map((m) => [m.reason, m.delta, m.balanceAfter]).sort(), [['adjustment', 30, 30], ['transfer_out', -10, 20]].sort());
