@@ -858,9 +858,10 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   const owner = (await query(`SELECT matrix_id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (owner?.matrix_id) return fail(res, 422, 'This is a matrix variant — edit it from its matrix item');
-  // A tied user's quantity is their own location's count; the product-wide alert is not theirs to change.
+  // The quantity is compared with what the form showed: the one location's count, else the total.
+  // The product-wide alert is not a tied user's to change.
   const own = ownLocation(req);
-  if (own) b.location_id = own;
+  const scope = await stockScope(req);
   try {
     const out = await tx(async (client) => {
       const stored = (await client.query(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
@@ -870,9 +871,7 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
       // The form never changes stock: an adjustment is a signed change with a reason (Adjust stock).
       // The same count passes, so an older form that still sends it saves.
       if (b.quantity !== undefined) {
-        const loc = await receiveLocation(client, b.location_id);
-        if (loc.error) return { error: loc.error };
-        const current = b.location_id ? await stockAt(client, stored.id, loc.id) : stored.quantity;
+        const current = scope ? await stockAt(client, stored.id, scope.id) : stored.quantity;
         if (b.quantity !== current) return { quantity: FORM_CHANGE_REFUSED };
       }
       await client.query(
@@ -885,7 +884,6 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
     if (out.notFound) return fail(res, 404, 'Product not found');
     if (out.status) return fail(res, out.status, out.message);
     if (out.quantity) return fail(res, 422, out.quantity, { quantity: out.quantity });
-    if (out.error) return fail(res, 422, out.error, { location_id: out.error });
     ok(res, null, 'Product updated');
   } catch (e) {
     if (!dupError(e, res)) throw e;
