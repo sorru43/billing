@@ -5,7 +5,7 @@ import { requirePerm, can } from '../auth.js';
 import { REPORT_SLUGS } from '../modules.js';
 import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE, blankUuid, conditions } from '../http.js';
 import { getSetting } from '../settings.js';
-import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS } from '../stock.js';
+import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS, REASON_NAMES } from '../stock.js';
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
@@ -98,17 +98,6 @@ const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM custo
 const STORE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dayStart = (expr) => (/^[A-Za-z0-9_/+-]+$/.test(STORE_TZ) ? `((${expr})::timestamp AT TIME ZONE '${STORE_TZ}')` : `(${expr})::timestamptz`);
 
-const REASON_NAMES = {
-  opening: 'Opening stock',
-  invoice: 'Sale',
-  invoice_edit: 'Invoice edit',
-  return: 'Return',
-  receiving: 'Receiving',
-  transfer_out: 'Transfer out',
-  transfer_in: 'Transfer in',
-  transfer_cancel: 'Transfer cancelled',
-  adjustment: 'Adjustment',
-};
 const MAX_ROWS = 5000;
 const range = (b) => (b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates');
 
@@ -731,12 +720,12 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
   const prices = await seesPrices(req);
   const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view', prices)));
   const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create', prices)]));
-  // names for the "By" filter of the stock movement and transfer reports
-  // the movement report follows whose stock the user sees; the transfer report, where they may move it
-  const users = types['stock-movement'] ? await activeUserOptions((await stockScope(req))?.id ?? null) : [];
-  const transferUsers = types.transfers ? await activeUserOptions(ownLocation(req)) : [];
   // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
   const stockLocation = await stockScope(req);
+  // names for the "By" filter of the stock movement and transfer reports
+  // the movement report follows whose stock the user sees; the transfer report, where they may move it
+  const users = types['stock-movement'] ? await activeUserOptions(stockLocation?.id ?? null) : [];
+  const transferUsers = types.transfers ? await activeUserOptions(ownLocation(req)) : [];
   ok(res, { types, canSend, users, transferUsers, stockLocation, defaultRecipient: req.user.email || '' });
 }));
 

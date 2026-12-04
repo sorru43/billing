@@ -20,7 +20,7 @@ export function AuthProvider({ children }) {
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get('/auth/me');
-      // seesPrices: false for someone who sees one location and can't make invoices (no cost or price levels)
+      // seesPrices: false for the Location Manager role (no cost or price levels)
       setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false });
     } catch {
       setState({ loading: false, user: null, permissions: {}, company: {} });

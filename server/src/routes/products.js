@@ -81,7 +81,7 @@ const out = (p) => ({
   updatedAt: p.updated_at,
 });
 // `out`, without cost and the price levels for those who don't see prices (locationScope.js seesPrices).
-const outFor = async (req, scope) => ((await seesPrices(req)) ? out : (p) => withoutPrices(out(p)));
+const outFor = async (req) => ((await seesPrices(req)) ? out : (p) => withoutPrices(out(p)));
 
 r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -106,7 +106,7 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
     `${selectFor(scope, `$${params.length + 1}`)} ${where} ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     scope ? [...params, scope.id] : params,
   );
-  const shape = await outFor(req, scope);
+  const shape = await outFor(req);
   // stockLocation: the one location the quantities are for (null = product totals)
   ok(res, { products: rows.map(shape), pagination: pagination(total, page, limit), stockLocation: scope });
 }));
@@ -137,7 +137,7 @@ r.get('/search', h(async (req, res) => {
     isMatrix: true, id: m.id, name: m.name, attributes: [m.attr1_name, m.attr2_name].filter(Boolean),
     variantCount: m.variant_count, quantity: m.total_qty,
   }));
-  ok(res, [...matrices, ...rows.map(await outFor(req, scope))]);
+  ok(res, [...matrices, ...rows.map(await outFor(req))]);
 }));
 
 // Barcode scan on the invoice screen: the one active product with exactly this barcode.
@@ -161,7 +161,7 @@ r.get('/scan', h(async (req, res) => {
     return ok(res, { product: null, inactive: false, listed: l && { barcode: l.barcode, name: l.name, brand: l.brand, size: l.size, image: l.image } });
   }
   const active = p.status && (!p.matrix_id || p.matrix_status);
-  ok(res, active ? { product: (await outFor(req, scope))(p), inactive: false } : { product: null, inactive: true, name: p.name });
+  ok(res, active ? { product: (await outFor(req))(p), inactive: false } : { product: null, inactive: true, name: p.name });
 }));
 
 // Lookup product details for a barcode: free sources first, paid ones only if needed (see barcodeLookup.js).
@@ -806,7 +806,7 @@ r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
   const { rows } = await query(`${selectFor(scope, '$2')} WHERE p.id = $1`, scope ? [req.params.id, scope.id] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Product not found');
-  ok(res, { ...(await outFor(req, scope))(rows[0]), stockLocation: scope });
+  ok(res, { ...(await outFor(req))(rows[0]), stockLocation: scope });
 }));
 
 async function categoryExists(id) {
