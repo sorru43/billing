@@ -324,6 +324,29 @@ describe('stock at a location', () => {
     assert.deepEqual(await mismatches(), []);
   });
 
+  test("a deleted invoice's stock goes to the default location when its own has been turned off", async () => {
+    const shopB = await location({ type: 'shop' });
+    const p = await product(0);
+    await fx.countAt(admin, p.id, shopB.id, 5);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: shopB.id })), 201).data;
+    expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: false }), 200);
+    expectStatus(await admin.del(`/invoices/${inv.id}`), 200);
+    assert.deepEqual(await stock(p.id), { [shopB.id]: 3, [main.id]: 2 }, 'as a return would');
+    const m = (await movements(p.id)).at(-1);
+    assert.deepEqual([m.reason, m.location_id, m.delta], ['invoice_delete', main.id, 2]);
+  });
+
+  test('a return that put nothing back still settles its units: the delete leaves them out', async () => {
+    const wh = await location();
+    const p = await product(0);
+    await fx.countAt(admin, p.id, wh.id, 5);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 4, { locationId: wh.id })), 201).data;
+    expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', items: [{ productId: p.id, quantity: 1, restock: false }] }), 201);
+    assert.deepEqual(await stock(p.id), { [wh.id]: 1 }, 'the damaged unit was not restocked');
+    expectStatus(await admin.del(`/invoices/${inv.id}`), 200);
+    assert.deepEqual(await stock(p.id), { [wh.id]: 4 }, '3 of the 4 come back');
+  });
+
   test('selling below zero is for sales only: transfers, adjustments and transfer cancels still stop at zero', async () => {
     const wh = await location();
     const shop = await location({ type: 'shop' });

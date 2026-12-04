@@ -16,7 +16,7 @@ import { rememberPrices } from '../customerPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
-import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
+import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
@@ -898,11 +898,15 @@ async function restockDeleted(client, inv, userId) {
   for (const ret of returns) {
     for (const it of ret.items || []) if (back.has(it.productId)) back.set(it.productId, back.get(it.productId) - Number(it.quantity));
   }
-  const locationId = inv.location_id || (await defaultLocationId(client));
+  const ids = [...back.keys()].filter((id) => back.get(id) > 0).sort();
+  if (!ids.length) return;
+  // back where it was sold, or (that location turned off since) the default receive location, as a return
+  const loc = await receiveLocation(client, null, inv.location_id || null);
+  if (loc.error) throw new Error(loc.error); // the default location is always on
   const ref = { type: 'invoice', id: inv.id, number: inv.invoice_number };
-  for (const productId of [...back.keys()].sort()) {
+  for (const productId of ids) {
     const n = back.get(productId);
-    if (n > 0) await moveStock(client, { productId, locationId, delta: n, reason: 'invoice_delete', ref, userId });
+    await moveStock(client, { productId, locationId: loc.id, delta: n, reason: 'invoice_delete', ref, userId });
   }
 }
 
