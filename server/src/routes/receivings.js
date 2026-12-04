@@ -184,7 +184,8 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       );
     }
     // Credit from an earlier vendor overpayment pays this receiving first.
-    if (vendorId && b.status !== 'paid' && (await useVendorCredit(client, vendorId, rows[0].id)) > 0) {
+    // (from a location, it pays this receiving only, never another location's)
+    if (vendorId && b.status !== 'paid' && (await useVendorCredit(client, vendorId, rows[0].id, Boolean(own))) > 0) {
       return { receiving: (await client.query(`SELECT * FROM receivings WHERE id=$1`, [rows[0].id])).rows[0] };
     }
     return { receiving: rows[0] };
@@ -248,7 +249,7 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (rcv.vendor_id) {
     // Saved vendor: this receiving first, then older ones, then credit. Nothing is dropped.
     const result = await tx((client) => payVendor(client, {
-      vendorId: rcv.vendor_id, amount: requested, method, date: pDate, reference: ref, notes: memo, userId: req.user?.id, receivingId: rcv.id,
+      vendorId: rcv.vendor_id, amount: requested, method, date: pDate, reference: ref, notes: memo, userId: req.user?.id, receivingId: rcv.id, onlyAt: own,
     }));
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {

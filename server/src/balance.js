@@ -85,13 +85,14 @@ async function moveSaleRecord(client, invoiceId, delta) {
 }
 
 // Apply `amount` to open bills of one owner. Returns { applied: [{ kind, id, number, applied, status }], leftover }.
-async function settle(client, side, ownerId, amount, firstBillId) {
+// onlyFirst: pay the first bill and nothing else (staff tied to a location pay their own receiving only).
+async function settle(client, side, ownerId, amount, firstBillId, onlyFirst = false) {
   const s = SIDES[side];
   const first = firstBillId || '00000000-0000-0000-0000-000000000000';
   const { rows: bills } = await client.query(
     `SELECT id, ${s.number} AS number, total, coalesce(paid_amount, 0) AS paid_amount, ${s.date} AS d, created_at
        FROM ${s.bills}
-      WHERE ${s.ownerCol} = $1 AND status <> 'paid'
+      WHERE ${s.ownerCol} = $1 AND status <> 'paid' ${onlyFirst ? 'AND id = $2' : ''}
       ORDER BY (id = $2) DESC, ${s.date} ASC, created_at ASC
       FOR UPDATE`,
     [ownerId, first],
@@ -477,16 +478,27 @@ export async function markAllocationsReversed(client, invoiceId, amount) {
 // --- Vendors and credit -------------------------------------------------------------------------
 
 // Money paid to a vendor. Same rules as customers (no clearance on this side yet).
-export async function payVendor(client, { vendorId, amount, method, date, reference = '', notes = '', userId, receivingId }) {
+// onlyAt: a location's id when staff tied to it pay. The payment then goes to that one receiving at
+// their location and no further: no other location's receivings, no credit on account.
+export async function payVendor(client, { vendorId, amount, method, date, reference = '', notes = '', userId, receivingId, onlyAt = null }) {
   const vendor = await lockOwner(client, 'vendor', vendorId);
   if (!vendor) return { error: 'Vendor not found', status: 404 };
+  if (onlyAt) {
+    const bill = (await client.query(
+      `SELECT total, coalesce(paid_amount, 0) AS paid_amount FROM receivings WHERE id = $1 AND vendor_id = $2 AND location_id = $3 FOR UPDATE`,
+      [receivingId, vendor.id, onlyAt],
+    )).rows[0];
+    if (!bill) return { error: 'Receiving not found', status: 404 };
+    const due = round2(Number(bill.total) - Number(bill.paid_amount));
+    if (round2(amount) > due) return { error: `Pay at most ${due.toFixed(2)}: a payment from your location pays this receiving only`, status: 422 };
+  }
   const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
   const { rows } = await client.query(
     `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
     [`VPAY_${String(seq).padStart(6, '0')}`, vendor.id, vendor.name, round2(amount), date, method, reference, notes, receivingId || null, userId || null],
   );
-  const { applied, leftover } = await settle(client, 'vendor', vendor.id, amount, receivingId);
+  const { applied, leftover } = await settle(client, 'vendor', vendor.id, amount, receivingId, Boolean(onlyAt));
   if (leftover > 0) {
     await client.query(`UPDATE vendors SET credit_balance = credit_balance + $1 WHERE id = $2`, [leftover, vendor.id]);
   }
@@ -494,11 +506,11 @@ export async function payVendor(client, { vendorId, amount, method, date, refere
 }
 
 // Use up stored credit against open bills (called right after a new invoice/receiving is saved).
-async function useCredit(client, side, ownerId, firstBillId) {
+async function useCredit(client, side, ownerId, firstBillId, onlyFirst = false) {
   const owner = await lockOwner(client, side, ownerId);
   const credit = round2(owner?.credit_balance || 0);
   if (!owner || credit <= 0) return 0;
-  const { applied, leftover } = await settle(client, side, ownerId, credit, firstBillId);
+  const { applied, leftover } = await settle(client, side, ownerId, credit, firstBillId, onlyFirst);
   await client.query(`UPDATE ${SIDES[side].owner} SET credit_balance = $1 WHERE id = $2`, [leftover, ownerId]);
   if (side === 'customer' && applied.length) await creditFromPayments(client, ownerId, applied);
   return round2(credit - leftover);
@@ -557,4 +569,5 @@ export async function allocationsToCredit(client, invoiceId, amount) {
   }
 }
 export const useCustomerCredit = (client, customerId, invoiceId) => useCredit(client, 'customer', customerId, invoiceId);
-export const useVendorCredit = (client, vendorId, receivingId) => useCredit(client, 'vendor', vendorId, receivingId);
+// onlyThis: the credit pays this receiving and no other (a receiving saved by staff tied to a location)
+export const useVendorCredit = (client, vendorId, receivingId, onlyThis = false) => useCredit(client, 'vendor', vendorId, receivingId, onlyThis);

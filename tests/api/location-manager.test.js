@@ -1654,6 +1654,54 @@ describe('staff tied to a location', () => {
     assert.equal((await admin.get(`/vendors/${v.id}/statement`)).data.receivings.length, 2, 'the admin sees both');
   });
 
+  test("a vendor payment from a location pays that location's receiving only, and its figures are that location's", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Vendor Pay ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Vendor Pay ${seq++}` }), 201).data;
+    const receive = async (loc) => expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: loc.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    const away = await receive(wh1);
+    const [here, next] = [await receive(shop), await receive(shop)];
+    const clerk = await tied(shop, { receiving: { view: true, edit: true } });
+    const pay = (body) => clerk.post(`/vendors/${v.id}/payments`, { paymentMethod: 'cash', ...body });
+    assert.equal((await pay({ amount: 5, receivingId: away.id })).status, 404, 'a Warehouse receiving');
+    const onAccount = await pay({ amount: 5 });
+    assert.equal(onAccount.status, 403);
+    assert.equal(onAccount.message, 'Only office staff can pay a vendor on account');
+    assert.equal((await pay({ amount: 6, receivingId: here.id })).status, 422, 'more than the receiving is owed');
+    expectStatus(await pay({ amount: 3, receivingId: here.id }), 200, 'their own');
+    const paid = async (r) => Number((await srv.db.query(`SELECT coalesce(paid_amount, 0) n FROM receivings WHERE id = $1`, [r.id])).rows[0].n);
+    assert.deepEqual([await paid(away), await paid(here), await paid(next)], [0, 3, 0], 'the Warehouse receiving stays unpaid, nothing spills over');
+    assert.equal(Number((await srv.db.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [v.id])).rows[0].credit_balance), 0, 'no credit');
+    expectStatus(await admin.post(`/vendors/${v.id}/payments`, { paymentMethod: 'cash', amount: 1, receivingId: away.id }), 200);
+
+    const shopTotals = { bought: 10, paid: 3, owed: 7, creditBalance: 0 };
+    assert.deepEqual(expectStatus(await clerk.get(`/vendors/${v.id}`), 200).data.totals, shopTotals);
+    assert.deepEqual(expectStatus(await clerk.get('/vendors', { search: v.name }), 200).data.vendors[0].totals, shopTotals);
+    const statement = expectStatus(await clerk.get(`/vendors/${v.id}/statement`), 200).data;
+    assert.deepEqual(statement.vendor.totals, shopTotals);
+    assert.deepEqual(statement.payments.map((x) => Number(x.amount)), [3], 'the Shop payment only');
+    assert.equal(statement.receivings.reduce((s, x) => s + Number(x.total), 0), shopTotals.bought, 'the statement adds up');
+    const office = expectStatus(await admin.get(`/vendors/${v.id}/statement`), 200).data;
+    assert.deepEqual([office.vendor.totals.bought, office.vendor.totals.paid, office.payments.length], [15, 4, 2], 'the admin sees every location');
+  });
+
+  test("vendor credit spent on a tied user's receiving pays that receiving only", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Vendor Credit ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Vendor Credit ${seq++}` }), 201).data;
+    const away = expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: wh1.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    await srv.db.query(`UPDATE vendors SET credit_balance = 20 WHERE id = $1`, [v.id]);
+    const clerk = await tied(shop, { receiving: { view: true, create: true } });
+    const here = expectStatus(await clerk.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: shop.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    const status = async (r) => (await srv.db.query(`SELECT status FROM receivings WHERE id = $1`, [r.id])).rows[0].status;
+    assert.deepEqual([await status(here), await status(away)], ['paid', 'unpaid'], 'the credit pays their receiving, not the Warehouse one');
+    assert.equal(Number((await srv.db.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [v.id])).rows[0].credit_balance), 15);
+  });
+
   test("the dashboard counts the staff at a tied user's own location", async () => {
     const s = await tied(shop2, { dashboard: { view: true }, users: { view: true } });
     const there = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2 AND location_id = $1`, [shop2.id])).rows[0].n;
