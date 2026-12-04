@@ -256,7 +256,7 @@ export default function InvoiceView() {
               </button>
             )
           )}
-          {can(statusSlug, 'delete') && (
+          {can(statusSlug, 'delete') && !madeElsewhere && (
             <button
               onClick={handleDelete}
               className={`${btn} bg-red-50 text-red-600 border border-red-200 hover:bg-red-100`}

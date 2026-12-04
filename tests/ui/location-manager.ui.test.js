@@ -475,6 +475,37 @@ test("New Purchase Order tells a tied clerk whose location is turned off why it 
   }
 });
 
+test("a cashier tied to a shop gets no Delete on an invoice sold elsewhere, in the view or the list", async () => {
+  const id = await product('UI Mgr Inv Widget', [[shop, 5], [main, 5]]);
+  const sell = async (loc) => expectStatus(await api.post('/invoices', {
+    invoiceDate: new Date().toISOString().slice(0, 10), customerName: 'Walk-in', customerId: null, priceLevel: 'selling', locationId: loc.id,
+    items: [{ productId: id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  const away = await sell(main);
+  const here = await sell(shop);
+  const cashier = await fx.staff(api, srv.url, { invoices: { view: true }, invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, cashier.username]);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, cashier.username, cashier.password);
+    await go(`/admin/invoices/view/${away.id}`, pg);
+    await pg.getByText(away.invoiceNumber).first().waitFor();
+    assert.equal(await pg.getByRole('button', { name: 'Delete' }).count(), 0, 'view: no Delete');
+    await go(`/admin/invoices/view/${here.id}`, pg);
+    await pg.getByRole('button', { name: 'Delete' }).waitFor();
+    await go('/admin/invoices', pg);
+    await row(away.invoiceNumber, pg).getByRole('button', { name: 'Actions' }).click();
+    await pg.getByRole('button', { name: 'View' }).first().waitFor();
+    assert.equal(await pg.getByRole('button', { name: 'Delete Invoice' }).count(), 0, 'list: no Delete');
+    await pg.keyboard.press('Escape');
+    await go('/admin/invoices', pg);
+    await row(here.invoiceNumber, pg).getByRole('button', { name: 'Actions' }).click();
+    await pg.getByRole('button', { name: 'Delete Invoice' }).waitFor();
+  } finally {
+    await pg.close();
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

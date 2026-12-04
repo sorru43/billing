@@ -1682,6 +1682,17 @@ describe('staff tied to a location', () => {
     assert.equal(rows.find((x) => x.id === office.id).locationName, null);
   });
 
+  test('the invoice list says where each was sold, the default location for one saved before locations', async () => {
+    const p = await product([[shop, 5]], { name: `Mgr Inv Where ${seq++}` });
+    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
+    const old = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
+    await srv.db.query(`UPDATE invoices SET location_id = NULL WHERE id = $1`, [old.id]);
+    const rows = expectStatus(await admin.get('/invoices', { limit: 100 }), 200).data.invoices;
+    assert.equal(rows.find((x) => x.id === here.id).locationId, shop.id);
+    assert.equal(rows.find((x) => x.id === old.id).locationId, main.id, 'as GET /:id says');
+    assert.equal(expectStatus(await admin.get(`/invoices/${old.id}`), 200).data.locationId, main.id);
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;

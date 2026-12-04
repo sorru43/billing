@@ -89,7 +89,9 @@ function AccessRequests({ onChange }) {
 
 export default function Invoices() {
   const navigate = useNavigate();
-  const { can, user } = useAuth();
+  const { can, user, ownLocation } = useAuth();
+  // staff tied to a location delete only invoices sold there (the server refuses the rest)
+  const madeElsewhere = (inv) => Boolean(ownLocation && inv.locationId !== ownLocation);
   const money = useMoney();
   const { t } = useI18n();
   const list = useList('/invoices', 'invoices', ['status']);
@@ -152,7 +154,7 @@ export default function Invoices() {
             (inv.status === 'paid'
               ? (isAdmin && { label: 'Mark Unpaid (Admin)', icon: <Undo2 size={14} />, onClick: () => setStatus(inv, 'unpaid') })
               : { label: 'Mark Paid', icon: <CircleCheckBig size={14} />, onClick: () => setPayingInvoice(inv) }),
-          can(slugOf(inv.status), 'delete') && {
+          can(slugOf(inv.status), 'delete') && !madeElsewhere(inv) && {
             label: 'Delete Invoice',
             icon: <Trash2 size={14} className="text-red-500" />,
             onClick: () => deleteInvoice(inv),

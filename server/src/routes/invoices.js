@@ -123,8 +123,15 @@ const listOut = (i) => ({
   status: i.status,
   invoiceDate: i.invoice_date,
   createdAt: i.created_at,
+  locationId: i.location_id || null,
   ...badgeOut(i),
 });
+// An invoice saved before locations was sold at the default location (as GET /:id says).
+const atDefault = async (list) => {
+  if (!list.some((i) => i.locationId === null)) return list;
+  const def = await defaultLocationId({ query });
+  return list.map((i) => (i.locationId === null ? { ...i, locationId: def } : i));
+};
 
 // Every payment taken against an invoice or that paid part of it, with what it put on this invoice.
 const paymentOut = (p) => ({
@@ -286,7 +293,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
       `SELECT i.*, pb.* FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
     );
-    return ok(res, { invoices: rows.map(listOut), pagination: pagination(total, page, limit) });
+    return ok(res, { invoices: await atDefault(rows.map(listOut)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
   const like = search ? likeEscape(search) : null;
@@ -304,9 +311,9 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     params,
   );
   ok(res, {
-    invoices: rows.map((i) =>
+    invoices: await atDefault(rows.map((i) =>
       i.access_open ? { ...listOut(i), locked: false } : lockedOut(i, i.access_status === 'approved' ? null : i.access_status),
-    ),
+    )),
     pagination: pagination(total, page, limit),
   });
 }));
