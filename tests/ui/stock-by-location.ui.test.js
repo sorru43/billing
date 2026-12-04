@@ -1,0 +1,119 @@
+// Module 8 Stock by Location in a headless browser: filter the grid, start a transfer from a row (New
+// Transfer pre-filled with the product and the suggested From and To), export to Excel; and the Stock
+// movement report on the Reports page.
+// Own database and port: billing_autotest_stockgrid_ui on 3741.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { startServer, Api, ADMIN, expectStatus } from '../lib/harness.js';
+import * as fx from '../lib/fixtures.js';
+import { launch, newPage, loginUI, shot, toast } from '../lib/browser.js';
+
+let srv;
+let api;
+let browser;
+let page;
+let main;
+let wh;
+let cat;
+let catName;
+
+const at = async (productId, locationId) =>
+  (await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [productId, locationId])).rows[0]?.quantity ?? 0;
+const product = async (name, counts) => {
+  const id = (await fx.product(api, { name, quantity: 0, categoryId: cat.id })).id;
+  for (const [loc, n] of counts) {
+    expectStatus(await api.put(`/products/${id}`, {
+      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: n, location_id: loc.id,
+    }), 200, 'count');
+  }
+  return id;
+};
+
+before(async () => {
+  srv = await startServer({ name: 'billing_autotest_stockgrid_ui', port: 3741 });
+  api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
+  cat = await fx.category(api);
+  catName = (await api.get('/categories/options')).data.find((c) => c.id === cat.id).name;
+  main = (await api.get('/locations/options')).data.find((l) => l.isDefault);
+  wh = expectStatus(await api.post('/locations', { code: 'GWH', name: 'Grid UI Warehouse', type: 'warehouse' }), 201).data;
+  browser = await launch();
+  page = await newPage(browser);
+  await loginUI(page, srv.url, ADMIN.email, ADMIN.password);
+});
+after(async () => {
+  await browser?.close();
+  await srv?.stop();
+});
+
+const noProblems = () => assert.deepEqual(page.problems, [], 'no console errors or page errors');
+const row = (text) => page.getByTestId('stock-row').filter({ hasText: text });
+
+test('Stock by Location: filter the grid, start a pre-filled transfer from a refill row, export to Excel', async () => {
+  const refillId = await product('UI Grid Refill', [[wh, 24]]);
+  await product('UI Grid Stocked', [[main, 9], [wh, 2]]);
+  await page.goto(`${srv.url}/admin/stock`);
+  await page.getByRole('link', { name: 'Stock by Location' }).waitFor();
+  await page.getByLabel('Category').selectOption({ label: catName });
+  await row('UI Grid Stocked').waitFor();
+  assert.equal(await page.getByTestId('stock-row').count(), 2);
+  assert.deepEqual(await row('UI Grid Stocked').getByTestId('stock-cell').allInnerTexts(), ['9', '2']);
+  assert.equal(await row('UI Grid Stocked').getByTestId('stock-total').innerText(), '11');
+  assert.match(await row('UI Grid Stocked').getByTestId('stock-cell').last().getAttribute('class'), /amber/, 'two at the warehouse is low');
+
+  await page.getByLabel('Show').selectOption('refill');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="stock-row"]').length === 1);
+  assert.match(await page.getByTestId('stock-row').innerText(), /UI Grid Refill/);
+  await shot(page, 'grid-01-refill');
+
+  // the export carries the filters on screen
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Export to Excel' }).click()]);
+  assert.match(download.suggestedFilename(), /^stock-by-location-\d{4}-\d{2}-\d{2}\.csv$/);
+  const csv = fs.readFileSync(await download.path(), 'utf8');
+  assert.equal(csv.charCodeAt(0), 0xfeff);
+  assert.deepEqual(csv.slice(1).split('\n'), [
+    `Product,Barcode,Category,Brand,${main.name},Grid UI Warehouse,Total`,
+    `UI Grid Refill,,${catName},,0,24,24`,
+  ]);
+
+  await row('UI Grid Refill').getByRole('button', { name: 'Transfer' }).click();
+  await page.waitForURL(/\/admin\/transfers\/new\?/);
+  const url = new URL(page.url());
+  assert.deepEqual([url.searchParams.get('product'), url.searchParams.get('from'), url.searchParams.get('to')], [refillId, wh.id, main.id]);
+  const form = page.getByTestId('transfer-form');
+  // the pickers show their value once the location list has loaded
+  await page.waitForFunction(([from, to]) => document.querySelector('#trf-from')?.value === from && document.querySelector('#trf-to')?.value === to, [wh.id, main.id]);
+  assert.equal(await page.getByPlaceholder('Search name or scan barcode...').first().inputValue(), 'UI Grid Refill');
+  await page.waitForFunction(() => document.querySelector('[data-testid="trf-available"]')?.innerText.trim() === '24');
+  await form.getByLabel('Quantity').first().fill('6');
+  await form.getByRole('button', { name: 'Move Stock' }).click();
+  await toast(page, /6 units moved from Grid UI Warehouse to/);
+  assert.equal(await at(refillId, main.id), 6);
+  assert.equal(await at(refillId, wh.id), 18);
+  noProblems();
+});
+
+test('the transfer link without the grid: the product is looked up', async () => {
+  const id = await product('UI Grid Direct', [[wh, 3]]);
+  await page.goto(`${srv.url}/admin/transfers/new?product=${id}&from=${wh.id}`);
+  await page.waitForFunction(() => document.querySelector('[data-testid="trf-available"]')?.innerText.trim() === '3');
+  assert.equal(await page.getByPlaceholder('Search name or scan barcode...').first().inputValue(), 'UI Grid Direct');
+  noProblems();
+});
+
+test('Reports: the Stock movement report filters by location and product, with units in and out', async () => {
+  await product('UI Move Report Item', [[wh, 15]]);
+  await page.goto(`${srv.url}/admin/reports`);
+  await page.getByRole('button', { name: /Stock Movement Report/ }).click();
+  await page.getByLabel('Location').selectOption(wh.id);
+  await page.getByLabel('Product (name or barcode)').fill('UI Move Report');
+  await page.locator('tbody tr', { hasText: 'UI Move Report Item' }).waitFor();
+  await page.waitForFunction(() => /Units In\s+15\s/i.test(document.body.innerText) && /Units Out\s+0\s/i.test(document.body.innerText));
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  await page.getByRole('button', { name: /Inventory Report/ }).click();
+  await page.getByLabel('Location').selectOption(wh.id);
+  await page.getByLabel('Category Filter').selectOption({ label: catName });
+  await page.getByText(/at Grid UI Warehouse/).waitFor();
+  await shot(page, 'grid-02-reports');
+  noProblems();
+});

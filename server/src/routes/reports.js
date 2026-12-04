@@ -3,13 +3,14 @@ import { z } from 'zod';
 import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { REPORT_SLUGS } from '../modules.js';
-import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, BAD_DATE } from '../http.js';
+import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE } from '../http.js';
 import { getSetting } from '../settings.js';
-import { ALERT_SQL } from '../stock.js';
+import { ALERT_SQL, MOVE_REASONS } from '../stock.js';
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
+import { stockScope } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 
 // Reports are generated in memory, emailed as PDF + CSV, and discarded.
@@ -29,14 +30,28 @@ export const REPORT_TYPES = {
   expenses: 'Expense Report',
   salaries: 'Salary Report',
   profit: 'Profit Snapshot',
+  'stock-movement': 'Stock Movement Report',
+  transfers: 'Transfer Report',
 };
+
+const blankUuid = z.string().uuid().optional().or(z.literal(''));
 
 const schema = z.object({
   type: z.enum(Object.keys(REPORT_TYPES)),
   to: z.string().trim().toLowerCase().email('Enter a valid email').max(200),
   from: isoDate.optional().or(z.literal('')),
   until: isoDate.optional().or(z.literal('')),
-  categoryId: z.string().uuid().optional().or(z.literal('')),
+  categoryId: blankUuid,
+  // Inventory / Low / Out of stock: that location's quantities. Stock movement: movements there.
+  locationId: blankUuid,
+  // Stock movement report
+  product: z.string().trim().max(100).optional().default(''),
+  reason: z.enum(MOVE_REASONS).optional().or(z.literal('')),
+  userId: blankUuid,
+  // Transfer report ("from" / "until" are the dates, "to" the email)
+  fromLocationId: blankUuid,
+  toLocationId: blankUuid,
+  status: z.enum(['completed', 'cancelled']).optional().or(z.literal('')),
   // blank = each product's own low stock alert level
   threshold: z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().int().min(0).max(1e6).nullable()).default(null),
 });
@@ -78,11 +93,172 @@ async function salesRows(where, params, order) {
 // Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
 const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
+// Staff tied to a location see only the transfers in or out of it, as on the Transfers page.
+const ownLocation = (req) => (req && req.user.user_type !== 1 ? req.user.location_id || null : null);
+
+// Midnight of a day (SQL date expression) in the store's time zone (the server's, like localDay).
+const STORE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const dayStart = (expr) => (/^[A-Za-z0-9_/+-]+$/.test(STORE_TZ) ? `((${expr})::timestamp AT TIME ZONE '${STORE_TZ}')` : `(${expr})::timestamptz`);
+
+export const REASON_NAMES = {
+  opening: 'Opening stock',
+  invoice: 'Sale',
+  invoice_edit: 'Invoice edit',
+  return: 'Return',
+  receiving: 'Receiving',
+  transfer_out: 'Transfer out',
+  transfer_in: 'Transfer in',
+  transfer_cancel: 'Transfer cancelled',
+  adjustment: 'Adjustment',
+};
+const MAX_ROWS = 5000;
+const range = (b) => (b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates');
+
+function conditions() {
+  const conds = [];
+  const params = [];
+  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
+  return { conds, params, add, where: () => (conds.length ? `WHERE ${conds.join(' AND ')}` : '') };
+}
+
+// Every stock change (stock_movements, written by stock.js moveStock), newest first. The totals cover every
+// matching movement even when the list stops at MAX_ROWS.
+async function stockMovementReport(b, req) {
+  const f = conditions();
+  const own = req ? (await stockScope(req))?.id : null;
+  if (own) f.add('m.location_id = $?', own);
+  if (b.locationId) f.add('m.location_id = $?', b.locationId);
+  if (b.from) f.add(`m.created_at >= ${dayStart('$?::date')}`, b.from);
+  if (b.until) f.add(`m.created_at < ${dayStart('$?::date + 1')}`, b.until);
+  // by name too, so a product deleted since is still found
+  if (b.product) f.add('(m.product_name ILIKE $? OR p.barcode ILIKE $?)', likeEscape(b.product));
+  if (b.reason) f.add('m.reason = $?', b.reason);
+  if (b.userId) f.add('m.user_id = $?', b.userId);
+  const product = 'LEFT JOIN products p ON p.id = m.product_id';
+  const [totals, list] = await Promise.all([
+    query(
+      `SELECT count(*)::int AS n, coalesce(sum(m.delta) FILTER (WHERE m.delta > 0), 0)::int AS units_in,
+              coalesce(-sum(m.delta) FILTER (WHERE m.delta < 0), 0)::int AS units_out
+         FROM stock_movements m ${product} ${f.where()}`,
+      f.params,
+    ),
+    query(
+      `SELECT m.*, p.barcode, l.name AS location_name, trim(concat(u.first_name, ' ', u.last_name)) AS user_name
+         FROM stock_movements m JOIN locations l ON l.id = m.location_id LEFT JOIN users u ON u.id = m.user_id ${product}
+        ${f.where()} ORDER BY m.created_at DESC, m.id LIMIT ${MAX_ROWS}`,
+      f.params,
+    ),
+  ]);
+  const t = totals.rows[0];
+  const time = (d) => `${localDay(d)} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+  return {
+    subtitle: `Every stock change, newest first${range(b)}${t.n > MAX_ROWS ? ` · the first ${MAX_ROWS} of ${t.n} listed, totals count all` : ''}`,
+    summary: [
+      { label: 'Movements', value: t.n },
+      { label: 'Units In', value: t.units_in },
+      { label: 'Units Out', value: t.units_out },
+      { label: 'Net', value: t.units_in - t.units_out },
+    ],
+    columns: [
+      { key: 'date', label: 'Date', width: 13 },
+      { key: 'product', label: 'Product', width: 20 },
+      { key: 'location', label: 'Location', width: 12 },
+      { key: 'reason', label: 'Reason', width: 11 },
+      { key: 'reference', label: 'Reference', width: 11 },
+      { key: 'in', label: 'In', width: 6, align: 'right' },
+      { key: 'out', label: 'Out', width: 6, align: 'right' },
+      { key: 'balance', label: 'Balance', width: 8, align: 'right' },
+      { key: 'user', label: 'By', width: 13 },
+    ],
+    rows: list.rows.map((m) => ({
+      date: time(new Date(m.created_at)),
+      product: m.product_name,
+      location: m.location_name,
+      reason: REASON_NAMES[m.reason] || m.reason,
+      reference: m.ref_number || '',
+      in: m.delta > 0 ? m.delta : '',
+      out: m.delta < 0 ? -m.delta : '',
+      balance: m.balance_after,
+      user: m.user_name || '',
+    })),
+  };
+}
+
+// Stock transfers by transfer date, newest first, with the units each moved.
+async function transferReport(b, req) {
+  const f = conditions();
+  const own = ownLocation(req);
+  if (own) f.add('(t.from_location_id = $? OR t.to_location_id = $?)', own);
+  if (b.fromLocationId) f.add('t.from_location_id = $?', b.fromLocationId);
+  if (b.toLocationId) f.add('t.to_location_id = $?', b.toLocationId);
+  if (b.status) f.add('t.status = $?', b.status);
+  if (b.userId) f.add('t.created_by = $?', b.userId);
+  if (b.from) f.add('t.transfer_date >= $?::date', b.from);
+  if (b.until) f.add('t.transfer_date <= $?::date', b.until);
+  const [totals, list] = await Promise.all([
+    query(
+      `SELECT count(*)::int AS n,
+              coalesce(sum(t.total_qty) FILTER (WHERE t.status = 'completed'), 0)::int AS moved,
+              (count(*) FILTER (WHERE t.status = 'cancelled'))::int AS cancelled,
+              coalesce(sum(t.total_qty) FILTER (WHERE t.status = 'cancelled'), 0)::int AS cancelled_units
+         FROM stock_transfers t ${f.where()}`,
+      f.params,
+    ),
+    query(
+      `SELECT t.transfer_number, t.transfer_date, jsonb_array_length(t.items) AS lines, t.total_qty, t.status,
+              fl.name AS from_name, tl.name AS to_name, trim(concat(u.first_name, ' ', u.last_name)) AS user_name
+         FROM stock_transfers t
+         JOIN locations fl ON fl.id = t.from_location_id
+         JOIN locations tl ON tl.id = t.to_location_id
+         LEFT JOIN users u ON u.id = t.created_by
+        ${f.where()} ORDER BY t.transfer_date DESC, t.created_at DESC LIMIT ${MAX_ROWS}`,
+      f.params,
+    ),
+  ]);
+  const t = totals.rows[0];
+  return {
+    subtitle: `Stock transfers between locations${range(b)}${t.n > MAX_ROWS ? ` · the first ${MAX_ROWS} of ${t.n} listed, totals count all` : ''}`,
+    summary: [
+      { label: 'Transfers', value: t.n },
+      { label: 'Units Moved', value: t.moved },
+      { label: `Cancelled (${t.cancelled})`, value: `${t.cancelled_units} units` },
+    ],
+    columns: [
+      { key: 'number', label: 'Transfer', width: 12 },
+      { key: 'date', label: 'Date', width: 10 },
+      { key: 'from', label: 'From', width: 17 },
+      { key: 'to', label: 'To', width: 17 },
+      { key: 'lines', label: 'Lines', width: 7, align: 'right' },
+      { key: 'qty', label: 'Units', width: 8, align: 'right' },
+      { key: 'status', label: 'Status', width: 10 },
+      { key: 'user', label: 'By', width: 19 },
+    ],
+    rows: list.rows.map((x) => ({
+      number: x.transfer_number,
+      date: String(x.transfer_date).slice(0, 10),
+      from: x.from_name,
+      to: x.to_name,
+      lines: x.lines,
+      qty: x.total_qty,
+      status: x.status === 'cancelled' ? 'Cancelled' : 'Completed',
+      user: x.user_name || '',
+    })),
+  };
+}
+
 async function build(b, sym, req = null) {
   const money = (n) => `${sym}${n2(n)}`;
+  // Someone who sees one location gets its count in the stock reports, whatever location was asked for.
+  const seen = req && ['inventory', 'low-stock', 'out-of-stock'].includes(b.type) ? await stockScope(req) : null;
+  if (seen) b = { ...b, locationId: seen.id };
   const catFilter = b.categoryId ? ` AND p.category_id = '${b.categoryId}'` : ''; // validated uuid
+  // With a location, the stock reports read that location's quantity and its own alert level, else the product's.
+  const atLocation = b.locationId && b.type !== 'price-list';
+  const QTY = atLocation ? 'coalesce(s.quantity, 0)' : 'p.quantity';
+  const ALERT = atLocation ? `COALESCE(s.low_stock_alert, ${ALERT_SQL})` : ALERT_SQL;
   const productSql = (extra) =>
-    `SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
+    `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
+      ${atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = '${b.locationId}'` /* validated uuid */ : ''}
       WHERE true ${catFilter} ${extra} ORDER BY p.name`;
 
   if (b.type === 'sales') {
@@ -489,8 +665,12 @@ async function build(b, sym, req = null) {
     };
   }
 
-  const extra = { inventory: '', 'price-list': 'AND p.status = true', 'low-stock': `AND p.quantity > 0 AND p.quantity <= ${b.threshold == null ? ALERT_SQL : b.threshold}`, 'out-of-stock': 'AND p.quantity <= 0' }[b.type];
+  if (b.type === 'stock-movement') return stockMovementReport(b, req);
+  if (b.type === 'transfers') return transferReport(b, req);
+
+  const extra = { inventory: '', 'price-list': 'AND p.status = true', 'low-stock': `AND ${QTY} > 0 AND ${QTY} <= ${b.threshold == null ? ALERT : b.threshold}`, 'out-of-stock': `AND ${QTY} <= 0` }[b.type];
   const { rows } = await query(productSql(extra));
+  const place = atLocation ? (await query(`SELECT name FROM locations WHERE id = $1`, [b.locationId])).rows[0]?.name || 'unknown location' : '';
 
   if (b.type === 'price-list') {
     return {
@@ -511,17 +691,17 @@ async function build(b, sym, req = null) {
     };
   }
 
-  const stockValue = rows.reduce((a, p) => a + Math.max(p.quantity, 0) * p.cost, 0);
-  const retailValue = rows.reduce((a, p) => a + Math.max(p.quantity, 0) * p.selling_price, 0);
+  const stockValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.cost, 0);
+  const retailValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.selling_price, 0);
   return {
     subtitle: {
       inventory: 'All products with stock on hand and valuation',
       'low-stock': b.threshold == null ? 'Products at or below their own alert level' : `Products with 1–${b.threshold} units left`,
       'out-of-stock': 'Products with no stock',
-    }[b.type],
+    }[b.type] + (place ? ` · at ${place}` : ''),
     summary: [
       { label: 'Products', value: rows.length },
-      { label: 'Units in Stock', value: rows.reduce((a, p) => a + Math.max(p.quantity, 0), 0) },
+      { label: 'Units in Stock', value: rows.reduce((a, p) => a + Math.max(p.stock_qty, 0), 0) },
       { label: 'Stock Value (Cost)', value: money(stockValue) },
       { label: 'Stock Value (Selling)', value: money(retailValue) },
     ],
@@ -535,8 +715,8 @@ async function build(b, sym, req = null) {
       { key: 'value', label: 'Stock Value', width: 12, align: 'right' },
     ],
     rows: rows.map((p) => ({
-      name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.quantity,
-      cost: money(p.cost), selling: money(p.selling_price), value: money(Math.max(p.quantity, 0) * p.cost),
+      name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.stock_qty,
+      cost: money(p.cost), selling: money(p.selling_price), value: money(Math.max(p.stock_qty, 0) * p.cost),
     })),
   };
 }
@@ -544,7 +724,11 @@ async function build(b, sym, req = null) {
 r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
   const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view')));
   const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create')]));
-  ok(res, { types, canSend, defaultRecipient: req.user.email || '' });
+  // names for the "By" filter of the stock movement and transfer reports
+  const users = types['stock-movement'] || types.transfers
+    ? (await query(`SELECT id, trim(concat(first_name, ' ', last_name)) AS name FROM users ORDER BY lower(first_name), lower(last_name)`)).rows
+    : [];
+  ok(res, { types, canSend, users, defaultRecipient: req.user.email || '' });
 }));
 
 // Any report on screen (the Sales report has its own richer GET /sales).

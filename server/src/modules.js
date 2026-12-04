@@ -24,7 +24,8 @@ export const MODULE_GROUPS = [
     moduleName: 'Locations',
     children: [
       { slug: 'locations', moduleName: 'Warehouses & shops', note: 'Edit also covers making a location the default.' },
-      { slug: 'stock_locations', moduleName: 'Stock by location', actions: ['view'] },
+      // Staff tied to a location see only its column.
+      { slug: 'stock_locations', moduleName: 'Stock by location', actions: ['view'], note: 'The products × locations grid and its Excel export.' },
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
       // Correcting a location's count (damaged, lost, found), always with a reason. No existing role has it.
@@ -92,6 +93,8 @@ export const MODULE_GROUPS = [
       { slug: 'report_cheques', moduleName: 'Cheque register', actions: ['view', 'create'] },
       { slug: 'report_overrides', moduleName: 'Sales rule overrides', actions: ['view', 'create'] },
       { slug: 'report_expenses', moduleName: 'Expenses & salaries', actions: ['view', 'create'], note: 'The salary report also needs Staff view.' },
+      { slug: 'report_stock_movement', moduleName: 'Stock movement', actions: ['view', 'create'] },
+      { slug: 'report_transfers', moduleName: 'Transfers', actions: ['view', 'create'] },
     ],
   },
   {
@@ -124,6 +127,8 @@ export const REPORT_SLUGS = {
   overrides: 'report_overrides',
   expenses: 'report_expenses',
   salaries: 'report_expenses',
+  'stock-movement': 'report_stock_movement',
+  transfers: 'report_transfers',
   // owner only: no role row, so only admins have it
   profit: 'report_profit',
 };

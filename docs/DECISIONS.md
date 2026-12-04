@@ -36,6 +36,22 @@ Choices made where the plan left room. Newest first.
 
 **Routes.** `POST /api/stock/adjust` and `GET /api/products/:id/stock`, `/movements` live in `routes/productStock.js`, apart from `products.js`, so the per-location work on products and the Stock by Location grid can grow beside them.
 
+## 2026-12-04 · Stock by Location and the stock reports (REQ-8.11, REQ-8.14)
+
+**What the grid shows.** Active products against the turned-on locations, default first. Total is the sum of the columns shown, so it always adds up on screen; stock at a turned-off location is not in the grid (the product's own total on Products still counts it). A location that never held a product shows 0.
+
+**Low** means above zero and at or below the alert level at any location shown: the location's own level, else the product's, else 5. Zero is out of stock, not low, as in the Low stock report. **Refill** means a shop at zero (or never stocked) while a turned-on warehouse holds some. Its Transfer button suggests the default shop first, then by name, filled from the warehouse holding the most.
+
+**Who.** A new view-only right, "Stock by location". No existing role gets it. Someone who sees one location (`stockScope`) gets only its column, even if they ask for another, and refill rows only into or out of it. The Transfer button shows only to people who may make transfers.
+
+**Excel export is a CSV with a byte order mark**, like the product and customer exports. The app has no xlsx writer (read-excel-file only reads), and a new dependency was not worth one file type. Excel opens the CSV directly. The export takes the filters on screen and every page.
+
+**New Transfer pre-fill.** `?product=` joins `?from=` and `?to=`. The grid passes the product's name along with the link; opened from elsewhere, the name is looked up (needs Products view, else the line starts empty).
+
+**Inventory reports by location.** With a location picked, Inventory / Low stock / Out of stock read that location's count and its own alert level. Price list ignores it. Someone who sees one location (the Location Manager rule, `stockScope`) gets that location's count whatever location is picked.
+
+**Stock movement and Transfer reports.** Each has its own right, on screen and by email (PDF + CSV) like the others. Someone who sees one location sees only its movements; anyone tied to a location sees only the transfers in or out of it, as on the Transfers page. The product filter matches the name kept on the movement or the barcode, so a deleted product's history is still found. Dates are the store's day. The list stops at 5,000 rows; the totals always count every matching row. A `created_at` index was added for date ranges across all locations.
+
 ## 2026-12-04 · Totals at the foot of the page (REQ-7.11)
 
 **Asked for:** the counts / notes / terms and the money block at the bottom of the invoice every time, even with one line, instead of right under the last line.

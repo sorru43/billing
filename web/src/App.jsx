@@ -26,6 +26,7 @@ import ReceivingView from './pages/ReceivingView.jsx';
 import Locations from './pages/Locations.jsx';
 import Transfers, { TransferView } from './pages/Transfers.jsx';
 import TransferCreate from './pages/TransferCreate.jsx';
+import StockByLocation from './pages/StockByLocation.jsx';
 import Returns from './pages/Returns.jsx';
 import ReturnCreate from './pages/ReturnCreate.jsx';
 import ReturnView from './pages/ReturnView.jsx';
@@ -150,6 +151,7 @@ export default function App() {
               <Route path="transfers" element={g('transfers', <Transfers />)} />
               <Route path="transfers/new" element={g('transfers', <TransferCreate />, 'create')} />
               <Route path="transfers/view/:id" element={g('transfers', <TransferView />)} />
+              <Route path="stock" element={g('stock_locations', <StockByLocation />)} />
               <Route path="returns" element={g('returns', <Returns />)} />
               <Route path="returns/new" element={g('returns', <ReturnCreate />, 'create')} />
               <Route path="returns/view/:id" element={g('returns', <ReturnView />)} />
