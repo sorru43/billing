@@ -52,9 +52,12 @@ const COLS = `p.*, c.name AS category_name, b.name AS brand_name, m.name AS matr
 const FROM = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
   LEFT JOIN product_matrices m ON m.id = p.matrix_id`;
 const SELECT = `SELECT ${COLS} ${FROM}`;
-// For a user who sees one location (locationScope.js), `quantity` is what it holds, read from bind
-// parameter `param`, and the product total is never selected for the answer.
-const selectFor = (scope, param) => (scope ? `SELECT ${COLS}, ${ownQtySql(param)} AS own_qty ${FROM}` : SELECT);
+// For a user who sees one location (locationScope.js), `quantity` is what it holds and `alertLevel` its
+// own level (as on the grid), read from bind parameter `param`; the product total is never selected.
+const ownAlertSql = (param) =>
+  `(SELECT ${LOCATION_ALERT_SQL} FROM product_stock s WHERE s.product_id = p.id AND s.location_id = ${param})`;
+const selectFor = (scope, param) =>
+  (scope ? `SELECT ${COLS}, ${ownQtySql(param)} AS own_qty, ${ownAlertSql(param)} AS own_alert ${FROM}` : SELECT);
 
 const out = (p) => ({
   id: p.id,
@@ -72,7 +75,7 @@ const out = (p) => ({
   brand: p.brand_id ? { id: p.brand_id, name: p.brand_name } : null,
   status: p.status,
   low_stock_alert: p.low_stock_alert,
-  alertLevel: p.low_stock_alert ?? DEFAULT_ALERT,
+  alertLevel: p.own_alert ?? p.low_stock_alert ?? DEFAULT_ALERT,
   matrix: p.matrix_id ? { id: p.matrix_id, name: p.matrix_name, option1: p.option1, option2: p.option2 } : null,
   createdAt: p.created_at,
   updatedAt: p.updated_at,
