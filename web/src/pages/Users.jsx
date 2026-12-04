@@ -16,7 +16,7 @@ const makePassword = () => {
 };
 
 export default function Users() {
-  const { can, user: me } = useAuth();
+  const { can, user: me, ownLocation } = useAuth();
   const list = useList('/users', 'users');
   const [roles, setRoles] = useState([]);
   const locations = useLocationOptions();
@@ -35,7 +35,7 @@ export default function Users() {
   }, []);
 
   const actions = [
-    can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, locationId: u.locationId || '', savedLocationId: u.locationId || '', password: '' })) },
+    can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, locationId: u.locationId || '', savedLocationId: u.locationId || '', savedRoleId: u.roleId, password: '' })) },
     can('users', 'edit') && { label: 'Change Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
     can('users', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
@@ -95,7 +95,7 @@ export default function Users() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Users" actionLabel={can('users', 'create') && 'New User'} onAction={() => (setErrors({}), setEditing({ ...EMPTY }))} />
+      <PageHeader title="Users" actionLabel={can('users', 'create') && 'New User'} onAction={() => (setErrors({}), setEditing({ ...EMPTY, locationId: ownLocation || '' }))} />
       <ListToolbar search={list.search} onSearch={list.setSearch} limit={list.limit} onLimit={list.setLimit} />
       <Table headers={headers}>
         {!list.loading &&
@@ -157,7 +157,8 @@ export default function Users() {
               <Field label="Role" required htmlFor="u-role" error={errors.roleId}>
                 <select id="u-role" required value={editing.roleId || ''} onChange={set('roleId')} className={`${inputCls} bg-white h-[42px]`}>
                   <option value="">Select role</option>
-                  {roles.map((r) => (
+                  {/* someone tied to a location gives only roles within their own rights (server routes/roles.js), and the one a user already has stays listed */}
+                  {roles.filter((r) => r.assignable !== false || r.id === editing.savedRoleId).map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.roleName}
                     </option>
@@ -166,7 +167,7 @@ export default function Users() {
               </Field>
               {(locations.length > 0 || editing.locationId || errors.locationId) && (
                 <Field label="Location" htmlFor="u-location" error={errors.locationId}>
-                  <LocationSelect id="u-location" value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} current={editing.savedLocationId ? { id: editing.savedLocationId, name: editing.locationName || 'Their location' } : null} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
+                  <LocationSelect id="u-location" disabled={Boolean(ownLocation)} value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} current={editing.savedLocationId ? { id: editing.savedLocationId, name: editing.locationName || 'Their location' } : null} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
                   <p className="text-xs text-gray-500 mt-1">Sees and moves only this location's stock. Billing staff see every location when Settings → Inventory allows it; a Location Manager never does.</p>
                 </Field>
               )}
