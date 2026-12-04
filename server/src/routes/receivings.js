@@ -126,6 +126,8 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     if (b.purchaseOrderId) {
       po = (await client.query(`SELECT * FROM purchase_orders WHERE id=$1 FOR UPDATE`, [b.purchaseOrderId])).rows[0];
       if (!po) return { errors: { purchaseOrderId: 'Purchase order not found' } };
+      // staff tied to a location receive the orders delivering there or anywhere, as their list shows
+      if (own && po.location_id && po.location_id !== own) return { errors: { purchaseOrderId: 'Purchase order not found' } };
       if (po.status !== 'open') return { errors: { purchaseOrderId: `Purchase order ${po.po_number} is already ${po.status}` } };
     }
     const loc = await receiveLocation(client, own || b.locationId, po?.location_id);

@@ -863,15 +863,20 @@ describe('staff tied to a location', () => {
   });
   const at = async (id, loc) => (await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [id, loc.id])).rows[0]?.quantity ?? 0;
 
-  test('a receiving goes into their own location, even for a purchase order delivering elsewhere; another is refused', async () => {
+  test('a receiving goes into their own location, for an order delivering there or anywhere; another is refused', async () => {
     const p = await product([[main, 1]], { name: `Mgr Receive Own ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Rcv Vendor ${seq++}` }), 201).data;
-    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: wh1.id, items: [{ productId: p.id, quantity: 3 }] }), 201).data;
+    const away = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: wh1.id, items: [{ productId: p.id, quantity: 3 }] }), 201).data;
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 3 }] }), 201).data;
     const clerk = await tied(shop, { receiving: { view: true, create: true }, products: { view: true } });
     const body = (extra) => ({ vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: p.id, quantity: 3, cost: 5 }], ...extra });
     const elsewhere = await clerk.post('/receivings', body({ locationId: wh1.id }));
     assert.equal(elsewhere.status, 403);
     assert.equal(elsewhere.message, 'You can only receive stock at your own location');
+    const theirs = await clerk.post('/receivings', body({ purchaseOrderId: away.id }));
+    assert.equal(theirs.status, 422, "a Warehouse order isn't theirs to receive");
+    assert.equal(theirs.body.errors.purchaseOrderId, 'Purchase order not found');
+    assert.equal((await srv.db.query(`SELECT status FROM purchase_orders WHERE id = $1`, [away.id])).rows[0].status, 'open');
     const rcv = expectStatus(await clerk.post('/receivings', body({ purchaseOrderId: po.id })), 201).data;
     assert.equal(rcv.locationId, shop.id);
     assert.deepEqual([await at(p.id, shop), await at(p.id, wh1)], [3, 0]);
