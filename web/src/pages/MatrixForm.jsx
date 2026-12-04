@@ -4,9 +4,9 @@ import { toast } from 'react-toastify';
 import { X } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { PRICE_KEYS, withoutPriceKeys } from '../prices.js';
 import { CancelButton, ConfirmModal, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 
-const PRICE_KEYS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
 const EMPTY = {
   name: '', category_id: '', brand_id: '', low_stock_alert: '', description: '', status: true,
   attr1_name: 'Flavor', attr1_values: [], attr2_name: '', attr2_values: [],
@@ -147,7 +147,7 @@ export default function MatrixForm() {
     setErrors({});
     setSaving(true);
     // Prices are left out for someone who doesn't see them; the server keeps the stored ones.
-    const priced = (o) => (seesPrices ? o : Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_KEYS.includes(k))));
+    const priced = (o) => (seesPrices ? o : withoutPriceKeys(o));
     const body = priced({
       ...form,
       attr2_name: two ? form.attr2_name : '',

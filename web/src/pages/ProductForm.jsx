@@ -4,6 +4,7 @@ import { toast } from 'react-toastify';
 import { Loader2, Search, Sparkles } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { withoutPriceKeys } from '../prices.js';
 import { CancelButton, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 import ProductStock from '../components/ProductStock.jsx';
 
@@ -11,7 +12,6 @@ const EMPTY = {
   name: '', cost: '', selling_price: '', top_customer_price: '', jobber_price: '', quantity: '0',
   barcode: '', description: '', category_id: '', brand_id: '', status: true, low_stock_alert: '',
 };
-const PRICE_KEYS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
 
 // EAN-13 with a valid check digit, so generated codes scan on standard readers.
 function generateEan13() {
@@ -110,7 +110,7 @@ export default function ProductForm() {
       // An edit never sends the quantity: stock changes through Adjust, with a reason. Prices are left out
       // for someone who doesn't see them; the server keeps the stored ones.
       const { quantity, ...rest } = form;
-      const body = seesPrices ? rest : Object.fromEntries(Object.entries(rest).filter(([k]) => !PRICE_KEYS.includes(k)));
+      const body = seesPrices ? rest : withoutPriceKeys(rest);
       if (id) await api.put(`/products/${id}`, body);
       else await api.post('/products', { ...body, quantity });
       toast.success(id ? 'Product updated successfully' : 'Product created successfully');
