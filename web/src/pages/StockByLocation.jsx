@@ -19,10 +19,13 @@ export default function StockByLocation() {
   const [cats, setCats] = useState([]);
   const [brands, setBrands] = useState([]);
   const [allLocations, setAllLocations] = useState([]);
+  const [locationsLoaded, setLocationsLoaded] = useState(false);
   const [optionsFailed, setOptionsFailed] = useState(false);
   const columns = list.meta.locations || [];
   // the one location this user sees, as the server says (null = every location)
   const own = list.meta.stockLocation || null;
+  // the options list only turned-on locations: the user's own missing from it is turned off
+  const ownOff = Boolean(own && locationsLoaded && !allLocations.some((l) => l.id === own.id));
 
   useEffect(() => {
     const fail = (set) => () => {
@@ -31,7 +34,7 @@ export default function StockByLocation() {
     };
     api.get('/categories/options').then((r) => setCats(r.data)).catch(fail(setCats));
     api.get('/brands/options').then((r) => setBrands(r.data)).catch(fail(setBrands));
-    api.get('/locations/options').then((r) => setAllLocations(r.data)).catch(fail(setAllLocations));
+    api.get('/locations/options').then((r) => (setAllLocations(r.data), setLocationsLoaded(true))).catch(fail(setAllLocations));
   }, []);
 
   const exportHref = `/api/stock/export?${new URLSearchParams([
@@ -113,7 +116,7 @@ export default function StockByLocation() {
               </td>
             </tr>
           ))}
-        <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No products match" />
+        <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText={ownOff ? 'Your location is turned off' : 'No products match'} />
       </Table>
       <Pagination pagination={list.pagination} onPage={list.setPage} />
     </div>
