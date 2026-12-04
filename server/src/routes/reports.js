@@ -10,7 +10,7 @@ import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
-import { stockScope, ownLocation, seesPrices } from '../locationScope.js';
+import { stockScope, ownLocation, seesPrices, stockedAtSql } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 import { activeUserOptions } from './users.js';
 
@@ -242,7 +242,7 @@ async function build(b, sym, req = null) {
     const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${loc}` : '';
     // someone who sees one location gets the products stocked there, as on the dashboard: a count, or stock moved there
     const stocked = seen
-      ? `AND (coalesce(s.quantity, 0) <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = ${loc}))`
+      ? `AND ${stockedAtSql(loc)}`
       : '';
     const cat = b.categoryId ? `AND p.category_id = ${bind(b.categoryId)}` : '';
     return (await query(

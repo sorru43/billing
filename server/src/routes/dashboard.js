@@ -6,7 +6,7 @@ import { h, ok } from '../http.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
-import { stockScope, seesPrices, ownLocation } from '../locationScope.js';
+import { stockScope, seesPrices, ownLocation, stockedAtSql } from '../locationScope.js';
 
 const r = Router();
 
@@ -22,7 +22,7 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   const from = scope ? 'products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
   const scopeParams = scope ? [scope.id] : [];
   const stocked = scope
-    ? ` AND (s.quantity <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = $1))`
+    ? ` AND ${stockedAtSql('$1')}`
     : '';
   if (can(req, 'products', 'view')) {
     data.stockLocation = scope;

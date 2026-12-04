@@ -50,6 +50,12 @@ export const storedPrices = (row) => Object.fromEntries(PRICE_FIELDS.map((k) => 
 // For zod .omit(): a form schema without the price fields.
 export const OMIT_PRICES = Object.fromEntries(PRICE_FIELDS.map((k) => [k, true]));
 
+// A product `p` is stocked at the location in bind parameter `param` when its row `s` there has a count
+// other than zero or stock has moved there; a row holding only an alert is not stock. Used by the
+// dashboard, the reorder list and the stock reports of someone who sees one location.
+export const stockedAtSql = (param) =>
+  `(coalesce(s.quantity, 0) <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = ${param}))`;
+
 // What the location in the bind parameter `param` holds of product row `p` (0 when it never had any).
 export const ownQtySql = (param) =>
   `coalesce((SELECT s.quantity FROM product_stock s WHERE s.product_id = p.id AND s.location_id = ${param}), 0)`;

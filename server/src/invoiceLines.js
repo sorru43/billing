@@ -109,7 +109,7 @@ export async function editProducts(req, ids) {
 }
 
 // A product row for an edit screen (with its matrix, from a query that joins product_matrices as m).
-export const editProductOut = (p) => ({
+const editProductOut = (p) => ({
   id: p.id,
   name: p.name,
   barcode: p.barcode || '',

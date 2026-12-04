@@ -10,7 +10,7 @@ import {
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { stockScope, ownLocation, OWN_ALERT, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
+import { stockScope, ownLocation, OWN_ALERT, ownQtySql, stockedAtSql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 const r = Router();
 
@@ -777,7 +777,7 @@ r.get('/low-stock', h(async (req, res) => {
   if (show === 'alert') conds.push(`${qty} <= ${alert}`);
   // at one location, only what is stocked there, as on the dashboard: a count, or stock moved there
   if (show === 'alert' && scope) {
-    conds.push(`(coalesce(s.quantity, 0) <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = $1))`);
+    conds.push(stockedAtSql('$1'));
   }
   if (show === 'below') {
     const n = Number(req.query.below);
