@@ -107,11 +107,12 @@ r.get('/managers', h(async (req, res) => {
   if (!can(req, 'locations', 'create') && !can(req, 'locations', 'edit')) return fail(res, 403, 'You do not have permission to do this');
   const managerRole = await getSetting('location_manager_role');
   const { rows } = await query(
-    `SELECT id, first_name, last_name, location_id, role_id FROM users
-      WHERE user_type = 2 AND status ORDER BY lower(first_name), lower(last_name) LIMIT 500`,
+    `SELECT u.id, u.first_name, u.last_name, u.location_id, u.role_id, l.name AS location_name
+       FROM users u LEFT JOIN locations l ON l.id = u.location_id
+      WHERE u.user_type = 2 AND u.status ORDER BY lower(u.first_name), lower(u.last_name) LIMIT 500`,
   );
   ok(res, rows.map((u) => ({
-    id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' '), locationId: u.location_id || null,
+    id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' '), locationId: u.location_id || null, locationName: u.location_name || null,
     isLocationManager: Boolean(managerRole) && u.role_id === managerRole,
   })));
 }));

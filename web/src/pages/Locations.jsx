@@ -93,9 +93,11 @@ function LocationFormModal({ location, onClose, onSaved }) {
               <option value={location.managerUserId}>{location.managerName || 'Current manager'} (disabled)</option>
             )}
           </select>
-          {picked && (!picked.isLocationManager || picked.locationId !== location.id) ? (
+          {picked && picked.locationId !== location.id ? (
             <p className="text-xs text-amber-700 mt-1" data-testid="manager-warning">
-              {picked.name} still sees every location. Tie them to this location on the Users screen.
+              {picked.locationId
+                ? `${picked.name} is tied to ${picked.locationName || 'another location'}, not here.`
+                : `${picked.name} is not tied to a location and sees every location.`}
             </p>
           ) : (
             <p className="text-xs text-gray-500 mt-1">Active users. Their login is tied to a location on the Users screen, or use "Create manager login" in the list.</p>
