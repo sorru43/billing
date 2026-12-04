@@ -866,7 +866,9 @@ export async function reportPdf({ title, subtitle, summary, columns, rows, compa
 export function toCsv(columns, rows) {
   const esc = (v) => {
     let s = String(v ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // stop spreadsheet formula injection
+    // Stop spreadsheet formula injection in text. A number is never a formula, and a quote would turn
+    // a negative stock count into text.
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return [columns.map((c) => esc(c.label)).join(','), ...rows.map((r) => columns.map((c) => esc(r[c.key])).join(','))].join('\n');
