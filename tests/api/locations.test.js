@@ -167,7 +167,9 @@ describe('stock at a location', () => {
     assert.equal((await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 10 })).status, 422, 'a new total too');
     assert.deepEqual(await stock(p.id), { [main.id]: 4 }, 'nothing moved');
     expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 4 }), 200, 'the same total passes');
-    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 0, location_id: wh.id }), 200, 'the same count there passes');
+    // the form showed the admin the total: a location in the body doesn't change what is compared
+    assert.equal((await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 0, location_id: wh.id })).status, 422, 'compared with the total');
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 4, location_id: wh.id }), 200, 'the total passes');
     expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), cost: 6 }), 200, 'no quantity sent');
     await fx.countAt(admin, p.id, wh.id, 9);
     assert.deepEqual(await stock(p.id), { [main.id]: 4, [wh.id]: 9 });
