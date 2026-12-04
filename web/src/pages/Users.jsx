@@ -167,7 +167,7 @@ export default function Users() {
               {(locations.length > 0 || editing.locationId || errors.locationId) && (
                 <Field label="Location" htmlFor="u-location" error={errors.locationId}>
                   <LocationSelect id="u-location" value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
-                  <p className="text-xs text-gray-500 mt-1">Sells from it and moves stock only in or out of it. A Location Manager sees only its stock.</p>
+                  <p className="text-xs text-gray-500 mt-1">Sees and moves only this location's stock. Billing staff see every location when Settings → Inventory allows it; a Location Manager never does.</p>
                 </Field>
               )}
               <Field label={editing.id ? 'New Password (leave blank to keep)' : 'Password'} required={!editing.id} htmlFor="u-pass" error={errors.password}>
