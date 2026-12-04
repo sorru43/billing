@@ -272,6 +272,35 @@ test('Stock by Location: staff whose location is turned off are told so', async 
   }
 });
 
+test('staff tied to a location get no Settings or Roles pages, whatever their role holds', async () => {
+  const s = await fx.staff(api, srv.url, { settings: { view: true, edit: true }, roles: { view: true, edit: true }, users: { view: true }, products: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, s.username]);
+  const pg = await newPage(browser);
+  await loginUI(pg, srv.url, s.username, s.password);
+  await go('/admin/products', pg);
+  await pg.locator('a[href="/admin/users"]').first().waitFor({ state: 'attached' });
+  assert.equal(await pg.locator('a[href="/admin/roles"]').count(), 0, 'no Roles nav');
+  assert.equal(await pg.locator('a[href="/admin/settings/company-settings"]').count(), 0, 'no Settings nav');
+  for (const path of ['/admin/roles', '/admin/settings/company-settings']) {
+    await go(path, pg);
+    await pg.getByText('You don’t have access to this page').waitFor();
+  }
+  noProblems(pg);
+  await pg.close();
+});
+
+test('Stock by Location names no location for a Location Manager who has none', async () => {
+  const body = { firstName: 'No', lastName: 'Where', username: 'uinowhere', password: 'No-Where-12345' };
+  expectStatus(await api.post(`/locations/${shop.id}/manager-login`, body), 201);
+  await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [body.username]);
+  const pg = await newPage(browser);
+  await loginUI(pg, srv.url, body.username, body.password);
+  await go('/admin/stock', pg);
+  await pg.getByTestId('stock-own').getByText('You see no location (ask an admin).').waitFor();
+  assert.equal(await pg.getByText('Your location is turned off').count(), 0);
+  await pg.close();
+});
+
 test("Receive Stock names a tied clerk's own location; the stock page links only references they may open", async () => {
   const id = await product('UI Mgr Clerk Ref', [[shop, 5]]);
   const sold = expectStatus(await api.post('/invoices', {

@@ -892,7 +892,7 @@ describe('staff tied to a location', () => {
     const mgr = await manager(shop);
     await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
     const list = (await mgr.get('/products', { search: 'Mgr Untied Sees' })).data;
-    assert.equal(list.stockLocation.name, 'No location');
+    assert.equal(list.stockLocation.name, 'no location (ask an admin)');
     assert.ok(list.products.every((x) => x.quantity === 0));
     const p = list.products[0];
     assert.equal((await mgr.post('/transfers', { fromLocationId: wh1.id, toLocationId: shop.id, items: [{ productId: p.id, quantity: 1 }] })).status, 403);
@@ -1035,7 +1035,7 @@ describe('staff tied to a location', () => {
     const s = await tied(shop, { settings: { view: true, edit: true }, invoices: { create: true }, products: { view: true } });
     const r = await s.put('/settings/inventory', { staffSeeAllLocations: true });
     assert.equal(r.status, 403);
-    assert.equal(r.message, 'Only an admin or office staff can change inventory settings');
+    assert.equal(r.message, 'Only an admin or office staff can change settings');
     assert.equal((await admin.get('/settings/inventory')).data.staffSeeAllLocations, false);
   });
 
@@ -1087,7 +1087,7 @@ describe('staff tied to a location', () => {
     const mgrUser = (await mgr.get('/auth/me')).data.user;
     const moved = await edit(mgrUser, { roleId: weak.id });
     assert.equal(moved.status, 403);
-    assert.equal(moved.message, "Only an admin can change a Location Manager's role");
+    assert.equal(moved.message, 'Only an admin can change a Location Manager');
   });
 
   test("a tied user edits only their own location's details, never its manager, status or selling", async () => {
@@ -1195,6 +1195,98 @@ describe('staff tied to a location', () => {
     const s = await tied(shop, { users: { view: true, edit: true } });
     const r = await s.put('/users/00000000-0000-4000-8000-000000000001', { firstName: 'Ghost', username: `mgrghost${seq++}`, roleId: (await managerRole()).id, status: true });
     assert.equal(r.status, 404);
+  });
+
+  test('a tied editor cannot disable, rename, demote, reset or delete a Location Manager or stronger staff at their location', async () => {
+    const strong = expectStatus(await admin.post('/roles', { roleName: `Mgr Strong ${seq++}`, status: true }), 201).data;
+    expectStatus(await admin.put(`/roles/${strong.id}/permissions`, { permissions: { products: { view: true, create: false, edit: false, delete: false } } }), 200);
+    const weak = expectStatus(await admin.post('/roles', { roleName: `Mgr Weak ${seq++}`, status: true }), 201).data;
+    const s = await tied(shop, { users: { view: true, create: true, edit: true, delete: true } });
+    const mgr = (await (await manager(shop)).get('/auth/me')).data.user;
+    const boss = expectStatus(await admin.post('/users', { firstName: 'Boss', username: `mgrstrong${seq++}`, password: 'Boss-Test-12345', roleId: strong.id, status: true, locationId: shop.id }), 201).data;
+    for (const [u, message] of [[mgr, 'Only an admin can change a Location Manager'], [boss, 'You can only change staff whose rights you have yourself']]) {
+      const edit = (extra) => s.put(`/users/${u.id}`, { firstName: u.firstName, username: u.username, roleId: u.roleId, status: true, ...extra });
+      for (const [what, r] of [
+        ['status', await edit({ status: false })],
+        ['username', await edit({ username: `${u.username}x` })],
+        ['demote', await edit({ roleId: weak.id })],
+        ['password', await s.put(`/users/${u.id}/password`, { password: 'Taken-Over-12345' })],
+        ['delete', await s.del(`/users/${u.id}`)],
+      ]) {
+        assert.equal(r.status, 403, `${u.username}: ${what}`);
+        assert.equal(r.message, message, `${u.username}: ${what}`);
+      }
+      const row = (await srv.db.query(`SELECT username, status, role_id FROM users WHERE id = $1`, [u.id])).rows[0];
+      assert.deepEqual(row, { username: u.username, status: true, role_id: u.roleId }, 'unchanged');
+    }
+  });
+
+  test('tied staff read the settings but change none of them', async () => {
+    const s = await tied(shop, { settings: { view: true, edit: true } });
+    const company = expectStatus(await s.get('/settings/company'), 200, 'they still read them').data;
+    for (const r of [
+      await s.put('/settings/company', { ...company, companyName: 'Taken Over' }),
+      await s.put('/settings/payments', {}),
+      await s.put('/settings/print', {}),
+      await s.put('/settings/sales-rules', {}),
+      await s.del('/settings/logo/dashboard'),
+    ]) {
+      assert.equal(r.status, 403);
+      assert.equal(r.message, 'Only an admin or office staff can change settings');
+    }
+    assert.notEqual((await admin.get('/settings/company')).data.companyName, 'Taken Over');
+  });
+
+  test('a tied user lists only the staff at their own location, and gets no manager picker', async () => {
+    const s = await tied(shop2, { users: { view: true }, locations: { view: true, edit: true } });
+    const away = expectStatus(await admin.post('/users', { firstName: 'Away', username: `mgraway${seq++}`, password: 'Away-Test-12345', roleId: (await admin.get('/roles/options')).data[0].id, status: true, locationId: shop.id }), 201).data;
+    const listed = (await s.get('/users', { limit: 100 })).data;
+    const there = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2 AND location_id = $1`, [shop2.id])).rows[0].n;
+    assert.equal(listed.pagination.total, there, 'the count too');
+    assert.ok(listed.users.every((u) => u.locationId === shop2.id));
+    assert.equal((await s.get('/users', { search: away.username })).data.users.length, 0);
+    const picker = await s.get('/locations/managers');
+    assert.equal(picker.status, 403);
+    assert.equal(picker.message, "Only an admin or office staff can change a location's manager");
+  });
+
+  test('a user moved away while a tied editor waits on them is refused, not changed or deleted', async () => {
+    const s = await tied(shop, { users: { view: true, edit: true, delete: true } });
+    const roleId = (await admin.post('/roles', { roleName: `Mgr Race ${seq++}`, status: true })).data.id;
+    for (const act of ['edit', 'delete']) {
+      const u = expectStatus(await admin.post('/users', { firstName: 'Race', username: `mgrrace${seq++}`, password: 'Race-Test-12345', roleId, status: true, locationId: shop.id }), 201).data;
+      const holder = await srv.db.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [u.id]);
+        const pending = act === 'edit'
+          ? s.put(`/users/${u.id}`, { firstName: 'Changed', username: u.username, roleId, status: true })
+          : s.del(`/users/${u.id}`);
+        await new Promise((r) => setTimeout(r, 400));
+        await holder.query(`UPDATE users SET location_id = $1 WHERE id = $2`, [shop2.id, u.id]);
+        await holder.query('COMMIT');
+        const r = await pending;
+        assert.equal(r.status, 403, act);
+        assert.equal(r.message, 'You can only change staff at your own location', act);
+      } finally {
+        holder.release();
+      }
+      const row = (await srv.db.query(`SELECT first_name FROM users WHERE id = $1`, [u.id])).rows[0];
+      assert.equal(row?.first_name, 'Race', `${act}: still there, unchanged`);
+    }
+  });
+
+  test('a Location Manager with no location reads "no location (ask an admin)" on Stock by Location and the stock reports', async () => {
+    const mgr = await fx.locationManager(admin, srv.url, shop, { reports: { view: true }, report_inventory: { view: true } });
+    try {
+      await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
+      assert.equal((await mgr.get('/stock')).data.stockLocation.name, 'no location (ask an admin)');
+      assert.equal((await mgr.get('/reports/types')).data.stockLocation.name, 'no location (ask an admin)');
+      const report = expectStatus(await mgr.get('/reports/view', { type: 'inventory' }), 200).data;
+      assert.match(report.subtitle, /· at no location \(ask an admin\)$/);
+    } finally {
+      await mgr.restore();
+    }
   });
 
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {

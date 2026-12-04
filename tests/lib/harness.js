@@ -61,7 +61,8 @@ async function dropDb(name) {
 // get a _s<slot> suffix and its servers move up <slot> × 1000 ports.
 const SLOT = Number(process.env.TEST_SLOT || 0);
 
-export async function startServer({ name = 'billing_autotest', port = 3799, keep = false } = {}) {
+// env: more variables for the server (SMTP_* for a test that reads the mail sent).
+export async function startServer({ name = 'billing_autotest', port = 3799, keep = false, env: extraEnv = {} } = {}) {
   if (SLOT) {
     name = `${name}_s${SLOT}`;
     port += SLOT * 1000;
@@ -83,6 +84,7 @@ export async function startServer({ name = 'billing_autotest', port = 3799, keep
     ADMIN_LAST_NAME: 'Admin',
     INVOICE_RETENTION_HOURS: '48',
     ARCHIVE_EMAIL: '',
+    ...extraEnv,
   };
   // cwd = tests/, so dotenv finds no .env and only the values above are used.
   execFileSync(process.execPath, [path.join(SERVER, 'src', 'migrate.js')], { cwd: TESTS, env, stdio: 'pipe' });
