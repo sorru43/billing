@@ -28,12 +28,9 @@ const schema = z.object({
   selling_price: price('Selling price'),
   top_customer_price: price('Top customer price'),
   jobber_price: price('Jobber price'),
-  // may be below zero when out-of-stock selling is on (sold before the stock was received).
-  // Left out on an edit = keep the stock as it is now (the form only sends it when it was changed,
-  // so saving a price change can't undo sales made while the form was open). New product: 0.
+  // New product: its opening stock (0 when left out). An edit never changes stock: the edit form doesn't
+  // send it, and a value other than what the form showed is refused (Adjust stock changes it).
   quantity: z.coerce.number().int('Quantity must be a whole number').min(-1e9).max(1e9).optional(),
-  // the location that quantity is counted at (default: the default receive location)
-  location_id: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   barcode: z.string().trim().max(64).regex(/^[A-Za-z0-9\-_.]*$/, 'Barcode may only contain letters, numbers, - _ .').default(''),
   description: z.string().max(5000).default(''),
   category_id: z.string().uuid('Category is required'),
@@ -47,6 +44,10 @@ const schema = z.object({
 // Someone who doesn't see prices (locationScope.js seesPrices) sends none: a new product starts at 0,
 // an edit keeps what is stored.
 const schemaWithoutPrices = schema.omit(OMIT_PRICES);
+// Create also takes where the opening stock goes (default: the default receive location).
+const openingAt = { location_id: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null) };
+const createSchema = schema.extend(openingAt);
+const createWithoutPrices = schemaWithoutPrices.extend(openingAt);
 
 const COLS = `p.*, c.name AS category_name, b.name AS brand_name, m.name AS matrix_name, m.status AS matrix_status`;
 const FROM = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
@@ -831,7 +832,7 @@ function dupError(e, res) {
 
 r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   const prices = await seesPrices(req);
-  const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
+  const b = validate(prices ? createSchema : createWithoutPrices, req.body, res);
   if (!b) return;
   if (!prices) Object.assign(b, storedPrices(null));
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
