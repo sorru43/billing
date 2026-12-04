@@ -255,7 +255,13 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
     const current = shownAt ? await stockAt(client, v.id, shownAt) : totals.get(v.id);
     if (v.quantity !== current) return { quantityRefused: true };
   }
-  const opening = b.variants.some((v) => !v.id && v.quantity) ? own || (await receiveLocation(client, null)).id : null;
+  // where new variants' opening stock goes: it must be turned on, or nothing is saved
+  let opening = null;
+  if (b.variants.some((v) => !v.id && v.quantity)) {
+    const loc = await receiveLocation(client, own);
+    if (loc.error) return { openingError: loc.error };
+    opening = loc.id;
+  }
 
   const keep = new Set(b.variants.filter((v) => v.id).map((v) => v.id));
   const removed = [...existingIds].filter((pid) => !keep.has(pid));
@@ -315,6 +321,7 @@ async function handleSave(req, res, id) {
   if (result.notFound) return fail(res, 404, 'Matrix item not found');
   if (result.badVariant) return fail(res, 422, 'A variant does not belong to this matrix item — reload and try again');
   if (result.forbidden) return fail(res, 403, 'Removing variants needs product delete permission');
+  if (result.openingError) return fail(res, 422, result.openingError, { variants: result.openingError });
   if (result.quantityRefused) return fail(res, 422, FORM_CHANGE_REFUSED, { variants: FORM_CHANGE_REFUSED });
   ok(res, { id: result.id }, id ? 'Matrix item updated' : 'Matrix item created', id ? 200 : 201);
 }

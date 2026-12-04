@@ -10,7 +10,7 @@ import {
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { stockScope, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
+import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 const r = Router();
 
@@ -766,16 +766,19 @@ function dupError(e, res) {
   return false;
 }
 
+// Staff tied to a location set their location's alert (routes/productStock.js), never the product's.
+const OWN_ALERT = "Set your location's alert on the product's stock page";
+
 r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
-  const scope = await stockScope(req);
-  const prices = await seesPrices(req, scope);
+  const prices = await seesPrices(req);
   const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
   if (!prices) Object.assign(b, storedPrices(null));
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
-  // Someone who sees one location's stock types that location's count.
-  if (scope) b.location_id = scope.id;
+  // A user tied to a location puts a new product's opening stock there, whatever the location settings say.
+  const own = ownLocation(req);
+  if (own) b.location_id = own;
   try {
     const out = await tx(async (client) => {
       const loc = await receiveLocation(client, b.location_id);
@@ -797,20 +800,22 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
 
 r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const scope = await stockScope(req);
-  const prices = await seesPrices(req, scope);
+  const prices = await seesPrices(req);
   const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   const owner = (await query(`SELECT matrix_id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (owner?.matrix_id) return fail(res, 422, 'This is a matrix variant — edit it from its matrix item');
-  if (scope) b.location_id = scope.id;
+  // A tied user's quantity is their own location's count; the product-wide alert is not theirs to change.
+  const own = ownLocation(req);
+  if (own) b.location_id = own;
   try {
     const out = await tx(async (client) => {
       const stored = (await client.query(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
       if (!stored) return { notFound: true };
       if (!prices) Object.assign(b, storedPrices(stored));
+      if (own && b.low_stock_alert !== stored.low_stock_alert) return { status: 403, message: OWN_ALERT };
       // The form never changes stock: an adjustment is a signed change with a reason (Adjust stock).
       // The same count passes, so an older form that still sends it saves.
       if (b.quantity !== undefined) {
@@ -827,6 +832,7 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
       return {};
     });
     if (out.notFound) return fail(res, 404, 'Product not found');
+    if (out.status) return fail(res, out.status, out.message);
     if (out.quantity) return fail(res, 422, out.quantity, { quantity: out.quantity });
     if (out.error) return fail(res, 422, out.error, { location_id: out.error });
     ok(res, null, 'Product updated');
@@ -848,6 +854,7 @@ r.patch('/:id/status', requirePerm('products', 'edit'), h(async (req, res) => {
 // which can't go through the full product form.
 r.patch('/:id/alert', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
+  if (ownLocation(req)) return fail(res, 403, OWN_ALERT);
   const parsed = alertLevel.safeParse(req.body?.lowStockAlert);
   if (!parsed.success) return fail(res, 422, parsed.error.issues[0]?.message || 'Invalid alert level');
   const { rowCount } = await query(`UPDATE products SET low_stock_alert=$1, updated_at=now() WHERE id=$2`, [parsed.data, req.params.id]);
