@@ -6,7 +6,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate 
 import { purchaseOrderPdf } from '../pdf.js';
 import { sendMail, escapeHtml } from '../mailer.js';
 import { getSetting } from '../settings.js';
-import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, withoutCosts } from '../locationScope.js';
+import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, withoutCosts, NO_LOCATION } from '../locationScope.js';
 
 // Purchase orders: what we plan to order from a vendor, priced at cost, so the total
 // is known before ordering. A PO never touches stock or vendor balances. Receiving it
@@ -48,11 +48,11 @@ const batchSchema = z.object({
 
 // Insert one PO inside a transaction. Returns { po } or { errors }. storedCost: each line at the product's
 // stored cost, whatever was sent (someone who doesn't see prices, whose screen sends 0).
-async function insertPo(client, { vendorId, orderDate, notes, locationId, items: rawItems }, userId, errPrefix = 'items', storedCost = false) {
+async function insertPo(client, { vendorId, orderDate, notes, locationId, fixedLocation = false, items: rawItems }, userId, errPrefix = 'items', storedCost = false) {
   const vendor = (await client.query(`SELECT id, name FROM vendors WHERE id=$1`, [vendorId])).rows[0];
   if (!vendor) return { errors: { vendorId: 'Vendor not found' } };
   if (locationId && !(await client.query(`SELECT 1 FROM locations WHERE id=$1 AND status`, [locationId])).rows.length) {
-    return { errors: { locationId: 'Choose a location that is turned on' } };
+    return { errors: { locationId: fixedLocation ? 'Your location is turned off: ask office staff to order' : 'Choose a location that is turned on' } };
   }
   // One line per product (the same product picked twice is merged).
   const merged = new Map();
@@ -167,6 +167,13 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
 // as their list shows them.
 const OWN_ORDER = 'You can only order for your own location';
 const otherLocation = (req, locationId) => Boolean(ownLocation(req) && locationId && locationId !== ownLocation(req));
+// Where an order delivers: staff tied to a location order for it, sent or not (an order with no deliver-to
+// is shared by every location, so theirs would reach the others). Others choose, or leave it to anywhere.
+const deliverTo = (req, locationId) => {
+  const own = ownLocation(req);
+  if (own === NO_LOCATION.id) return { error: 'You have no location to order for (ask an admin)' };
+  return own ? { locationId: own, fixedLocation: true } : { locationId: locationId || null, fixedLocation: false };
+};
 // whether a tied user may act on this order: it delivers to their location, or nowhere in particular
 async function poInScope(req, id) {
   const own = ownLocation(req);
@@ -178,8 +185,10 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   if (otherLocation(req, b.locationId)) return fail(res, 422, OWN_ORDER, { locationId: OWN_ORDER });
+  const to = deliverTo(req, b.locationId);
+  if (to.error) return fail(res, 422, to.error, { locationId: to.error });
   const prices = seesPrices(req);
-  const result = await tx(async (client) => insertPo(client, b, req.user.id, 'items', !prices));
+  const result = await tx(async (client) => insertPo(client, { ...b, ...to }, req.user.id, 'items', !prices));
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   ok(res, prices ? listOut(result.po) : withoutCosts(listOut(result.po)), 'Purchase order created', 201);
 }));
@@ -228,13 +237,15 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
   const vendorIds = b.orders.map((o) => o.vendorId);
   if (new Set(vendorIds).size !== vendorIds.length) return fail(res, 422, 'Each vendor can only have one order in a batch');
   if (otherLocation(req, b.locationId)) return fail(res, 422, OWN_ORDER, { locationId: OWN_ORDER });
+  const to = deliverTo(req, b.locationId);
+  if (to.error) return fail(res, 422, to.error, { locationId: to.error });
   const prices = seesPrices(req);
   let created;
   try {
     created = await tx(async (client) => {
       const list = [];
       for (const [i, o] of b.orders.entries()) {
-        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, locationId: b.locationId }, req.user.id, `orders.${i}.items`, !prices);
+        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, ...to }, req.user.id, `orders.${i}.items`, !prices);
         if (r2.errors) throw Object.assign(new Error('abort'), { errors: r2.errors });
         list.push(r2.po);
       }

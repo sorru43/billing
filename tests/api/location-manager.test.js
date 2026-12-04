@@ -1644,6 +1644,37 @@ describe('staff tied to a location', () => {
     expectStatus(await clerk.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201, 'with no deliver-to, as the list shows those');
   });
 
+  test("a tied clerk's order with no deliver-to is stored at their location, out of another shop's reach", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Own Order ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Own Order Vendor ${seq++}` }), 201).data;
+    const all = { view: true, create: true, edit: true, delete: true };
+    const clerk = await tied(shop, { receiving: all });
+    const other = await tied(shop2, { receiving: all });
+    // as New Purchase Order sends it for them: no locationId
+    const po = expectStatus(await clerk.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    const batch = expectStatus(await clerk.post('/purchase-orders/batch', { orderDate: today(), orders: [{ vendorId: v.id, items: [{ productId: p.id, quantity: 1 }] }] }), 201).data;
+    const ids = [po.id, ...(batch.orders || batch).map((x) => x.id)];
+    for (const id of ids) {
+      assert.equal((await srv.db.query(`SELECT location_id FROM purchase_orders WHERE id = $1`, [id])).rows[0].location_id, shop.id, 'stored at Shop');
+    }
+    const listed = expectStatus(await other.get('/purchase-orders', { limit: 100 }), 200).data.purchaseOrders.map((x) => x.id);
+    assert.ok(!listed.includes(po.id), 'not on the other shop\'s list');
+    for (const [what, call] of [
+      ['open', () => other.get(`/purchase-orders/${po.id}`)],
+      ['email', () => other.post(`/purchase-orders/${po.id}/email`, { to: 'vendor@test.local' })],
+      ['cancel', () => other.patch(`/purchase-orders/${po.id}/status`, { status: 'cancelled' })],
+      ['delete', () => other.del(`/purchase-orders/${po.id}`)],
+    ]) assert.equal((await call()).status, 404, `${what} from the other shop`);
+    const received = await other.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', purchaseOrderId: po.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    });
+    assert.equal(received.status, 422, 'received at the other shop');
+    assert.equal(received.body.errors?.purchaseOrderId, 'Purchase order not found');
+    assert.equal((await srv.db.query(`SELECT status FROM purchase_orders WHERE id = $1`, [po.id])).rows[0].status, 'open');
+    const office = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    assert.equal((await srv.db.query(`SELECT location_id FROM purchase_orders WHERE id = $1`, [office.id])).rows[0].location_id, null, 'the office may still order for anywhere');
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;
