@@ -7,6 +7,7 @@ import { useCustomerCredit, lockInvoice, pendingOnInvoice } from '../balance.js'
 import { startRetentionWindow } from '../archive.js';
 import { returnMoney, moneyPaid } from '../returnMoney.js';
 import { moveStock, receiveLocation } from '../stock.js';
+import { ownLocation } from '../locationScope.js';
 
 // Returns against an invoice. Items come back at the price the customer actually
 // paid on that invoice (never today's list price), optionally back into stock.
@@ -112,6 +113,9 @@ r.get('/:id', requirePerm('returns', 'view'), h(async (req, res) => {
 r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
+  // staff tied to a location take returns back there only, wherever the invoice sold from
+  const own = ownLocation(req);
+  if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only return stock to your own location');
   const result = await tx(async (client) => {
     // Lock the invoice (its customer first, as clearing a cheque does) so two returns cannot both take the
     // last returnable unit.
@@ -165,7 +169,7 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
     }
 
     // Goods come back to the location picked, else where the invoice sold from.
-    const loc = await receiveLocation(client, b.locationId, inv.location_id);
+    const loc = await receiveLocation(client, own || b.locationId, inv.location_id);
     if (loc.error) return { errors: { locationId: loc.error } };
     const { rows: [{ id: returnId, n: returnSeq }] } = await client.query(`SELECT gen_random_uuid() AS id, nextval('return_number_seq') AS n`);
     const returnNumber = `RET_${String(returnSeq).padStart(6, '0')}`;

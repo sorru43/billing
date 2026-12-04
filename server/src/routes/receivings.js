@@ -4,6 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { payVendor, useVendorCredit, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
+import { ownLocation } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -84,6 +85,9 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
+  // staff tied to a location receive there only, whatever the purchase order says
+  const own = ownLocation(req);
+  if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only receive stock at your own location');
   const result = await tx(async (client) => {
     const ids = [...new Set(b.items.map((i) => i.productId))];
     const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
@@ -105,7 +109,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       if (!po) return { errors: { purchaseOrderId: 'Purchase order not found' } };
       if (po.status !== 'open') return { errors: { purchaseOrderId: `Purchase order ${po.po_number} is already ${po.status}` } };
     }
-    const loc = await receiveLocation(client, b.locationId, po?.location_id);
+    const loc = await receiveLocation(client, own || b.locationId, po?.location_id);
     if (loc.error) return { errors: { locationId: loc.error } };
 
     let total = 0;

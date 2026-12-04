@@ -5,6 +5,7 @@ import { Search } from 'lucide-react';
 import { api } from '../api.js';
 import { useMoney, formatDate } from '../auth.jsx';
 import { CancelButton, StatusBadge, SubmitButton } from '../components/ui.jsx';
+import { OwnLocationNote } from '../components/Locations.jsx';
 
 const fieldCls = 'border border-gray-300 rounded-md px-3 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600';
 const th = 'text-left px-3 py-2 text-xs font-semibold text-gray-600 uppercase';
@@ -94,6 +95,7 @@ export default function ReturnCreate() {
 
       {inv && (
         <>
+          <OwnLocationNote label="Restocking into" />
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-md p-3">
             <span>Invoice <b className="text-gray-950">{inv.invoiceNumber}</b></span>
             <span>{formatDate(inv.invoiceDate)}</span>

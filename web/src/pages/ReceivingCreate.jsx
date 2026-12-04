@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { useMoney } from '../auth.jsx';
 import { CancelButton, DateInput, SubmitButton, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
+import { OwnLocationNote } from '../components/Locations.jsx';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -197,6 +198,8 @@ export default function ReceivingCreate() {
         </p>
       )}
       {errors.purchaseOrderId && <p className="text-sm text-red-600">{errors.purchaseOrderId}</p>}
+      <OwnLocationNote label="Receiving into" />
+      {errors.locationId && <p className="text-sm text-red-600">{errors.locationId}</p>}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Vendor <span className="text-red-500">*</span></label>

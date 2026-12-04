@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
 import { inputCls } from './ui.jsx';
 
 // Turned-on warehouses and shops (server routes/locations.js /options), default first.
@@ -22,5 +23,23 @@ export function LocationSelect({ id, value, onChange, locations, current, blank,
       {shown.map((l) => <option key={l.id} value={l.id}>{l.name}{l.isDefault ? ' (default)' : ''}</option>)}
       {missing && <option value={current.id}>{current.name} (turned off)</option>}
     </select>
+  );
+}
+
+// For staff tied to a location: where the stock goes, fixed (the server takes it there whatever is sent).
+// `label`: e.g. "Receiving into". Nothing for everyone else.
+export function OwnLocationNote({ label }) {
+  const { ownLocation } = useAuth();
+  const locations = useLocationOptions();
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (locations.length) setLoaded(true);
+  }, [locations]);
+  if (!ownLocation) return null;
+  const mine = locations.find((l) => l.id === ownLocation);
+  return (
+    <p className="text-sm text-gray-700" data-testid="own-location">
+      {label} <b className="text-gray-950">{mine ? mine.name : loaded ? 'your location (turned off)' : 'your location'}</b>
+    </p>
   );
 }
