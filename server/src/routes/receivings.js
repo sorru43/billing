@@ -47,6 +47,9 @@ const listOut = (x) => ({
   balance: Math.max(0, Math.round((Number(x.total) - Number(x.paid_amount || 0)) * 100) / 100),
   createdAt: x.created_at,
 });
+// Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
+export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
 
 // New price after a cost change. Prices only move up, and only when the cost went up.
@@ -95,6 +98,8 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   // the cost sent is ignored, the stored one kept, and prices left as they are.
   const seen = seesPrices(req);
   const priceRule = seen ? b.priceRule : 'none';
+  // nor pays the vendor: their receiving is saved unpaid, for the office to pay
+  if (!seen) b.status = 'unpaid';
   const result = await tx(async (client) => {
     const ids = [...new Set(b.items.map((i) => i.productId))];
     const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
@@ -181,6 +186,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
 }));
 
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
+  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
   const status = req.body?.status;
   if (!['paid', 'unpaid', 'partial'].includes(status)) return fail(res, 422, 'Invalid status');

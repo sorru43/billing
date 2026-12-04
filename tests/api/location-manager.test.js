@@ -1328,7 +1328,7 @@ describe('staff tied to a location', () => {
       }
     });
 
-    test('a receiving keeps the stored cost and prices, and answers without them', async () => {
+    test('a receiving keeps the stored cost and prices, is saved unpaid, and answers without them', async () => {
       const p = await product([[shop, 1]], { name: `Mgr Rcv Cost ${seq++}` });
       const before = await stored(p.id);
       const v = await vendor();
@@ -1340,10 +1340,47 @@ describe('staff tied to a location', () => {
         assert.equal(r.items[0].quantity, 2);
         assert.doesNotMatch(JSON.stringify(r), MONEY, 'the answer');
         assert.deepEqual(await stored(p.id), before, 'cost and prices unchanged');
-        const row = (await srv.db.query(`SELECT price_rule, items FROM receivings WHERE id = $1`, [r.id])).rows[0];
+        const row = (await srv.db.query(`SELECT price_rule, items, status, paid_amount FROM receivings WHERE id = $1`, [r.id])).rows[0];
         assert.equal(row.price_rule, 'none');
+        assert.equal(row.status, 'unpaid', 'sent as paid, saved unpaid for the office to pay');
+        assert.equal(Number(row.paid_amount || 0), 0);
+        assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE receiving_id = $1`, [r.id])).rows[0].n, 0, 'no vendor payment');
         assert.equal(row.items[0].cost, Number(before.cost), 'received at the stored cost');
         assert.equal(await at(p.id, shop), 3);
+      } finally {
+        await mgr.restore();
+      }
+    });
+
+    test('paying or unpaying a vendor is refused, and a vendor still owed is not deleted, with no amount said', async () => {
+      const p = await product([[shop, 1]], { name: `Mgr Pay ${seq++}` });
+      const v = await vendor();
+      const rcv = expectStatus(await admin.post('/receivings', {
+        vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: shop.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+      }), 201).data;
+      const paid = expectStatus(await admin.post('/receivings', {
+        vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', status: 'paid', locationId: shop.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+      }), 201).data;
+      const mgr = await fx.locationManager(admin, srv.url, shop, { receiving: { view: true, create: true, edit: true, delete: true } });
+      const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+      try {
+        for (const [what, call] of [
+          ['pay', () => mgr.patch(`/receivings/${rcv.id}/status`, { status: 'paid' })],
+          ['unpay', () => mgr.patch(`/receivings/${paid.id}/status`, { status: 'unpaid' })],
+          ['vendor payment', () => mgr.post(`/vendors/${v.id}/payments`, { amount: 5, method: 'cash' })],
+        ]) {
+          const r = await call();
+          assert.equal(r.status, 403, what);
+          assert.equal(r.message, NO_VENDOR_MONEY, what);
+        }
+        const status = async (id) => (await srv.db.query(`SELECT status FROM receivings WHERE id = $1`, [id])).rows[0].status;
+        assert.equal(await status(rcv.id), 'unpaid');
+        assert.equal(await status(paid.id), 'paid');
+        assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE vendor_id = $1`, [v.id])).rows[0].n, 1, 'only the admin\'s payment');
+        const del = await mgr.del(`/vendors/${v.id}`);
+        assert.equal(del.status, 409);
+        assert.equal(del.message, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+        assert.match((await admin.del(`/vendors/${v.id}`)).message, /is still owed 5\.00 on 1 receiving/, 'the admin is told the amount');
       } finally {
         await mgr.restore();
       }

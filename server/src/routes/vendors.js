@@ -4,6 +4,7 @@ import { query, tx } from '../db.js';
 import { payVendor, localDay } from '../balance.js';
 import { requirePerm, can } from '../auth.js';
 import { seesPrices } from '../locationScope.js';
+import { NO_VENDOR_MONEY } from './receivings.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isIsoDate, BAD_DATE } from '../http.js';
 
 // Vendors (suppliers) for inventory receiving. Uses the `receiving` permission.
@@ -102,6 +103,8 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
     [req.params.id],
   )).rows[0];
   if (open && (open.n > 0 || Number(open.credit_balance) > 0)) {
+    // someone who doesn't see prices is told why, without the amounts
+    if (!seesPrices(req)) return fail(res, 409, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
     const parts = [];
     if (open.n > 0) parts.push(`is still owed ${Number(open.owed).toFixed(2)} on ${open.n} receiving${open.n === 1 ? '' : 's'}`);
     if (Number(open.credit_balance) > 0) parts.push(`holds ${Number(open.credit_balance).toFixed(2)} of our credit`);
@@ -116,6 +119,7 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
 // receivings; anything left over is kept as credit for the next receiving.
 const payDate = (v) => v || localDay();
 r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => {
+  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
   const amount = Math.round(Number(req.body?.amount) * 100) / 100;
