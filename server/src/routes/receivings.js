@@ -48,9 +48,9 @@ const listOut = (x) => ({
   balance: Math.max(0, Math.round((Number(x.total) - Number(x.paid_amount || 0)) * 100) / 100),
   createdAt: x.created_at,
 });
-// Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
 // the location's name, for the list and the view (REQ-8.06)
 const WITH_LOCATION = `*, (SELECT name FROM locations WHERE id = receivings.location_id) AS location_name`;
+// Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
 export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
 
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
