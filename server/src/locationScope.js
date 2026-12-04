@@ -2,6 +2,11 @@ import { query } from './db.js';
 import { can } from './auth.js';
 import { getSetting } from './settings.js';
 
+// A Location Manager with no location (the Users screen refuses one; only a database edit makes it)
+// sees nothing rather than everything: a location id that matches no row. requireAuth sets the flag.
+export const NO_LOCATION = { id: '00000000-0000-0000-0000-000000000000', name: 'No location' };
+const untiedManager = (req) => req.user.user_type !== 1 && !req.user.location_id && req.user.is_location_manager === true;
+
 // Whose stock a user sees (REQ-8.10). Admins and staff not tied to a location see every location.
 // Anyone tied to a location sees only its stock, except billing staff (those who make invoices) when
 // Settings → Inventory → staffSeeAllLocations is on. A Location Manager never makes invoices, so the
@@ -9,7 +14,9 @@ import { getSetting } from './settings.js';
 // Returns { id, name } of the one location, or null for all of them. A tie to a location that no longer
 // exists still scopes to its id, which matches nothing: losing the row must never widen the view.
 export async function stockScope(req) {
-  if (req.user.user_type === 1 || !req.user.location_id) return null;
+  if (req.user.user_type === 1) return null;
+  if (untiedManager(req)) return NO_LOCATION;
+  if (!req.user.location_id) return null;
   if (can(req, 'invoices', 'create') && (await getSetting('inventory')).staffSeeAllLocations === true) return null;
   const loc = (await query(`SELECT id, name FROM locations WHERE id = $1`, [req.user.location_id])).rows[0];
   return loc ? { id: loc.id, name: loc.name } : { id: req.user.location_id, name: '' };
@@ -17,7 +24,10 @@ export async function stockScope(req) {
 
 // Where a user may move stock and whose transfers they see: their own location when tied to one,
 // whatever the Settings say; null (anywhere) for admins and staff not tied to one.
-export const ownLocation = (req) => (req && req.user.user_type !== 1 ? req.user.location_id || null : null);
+export const ownLocation = (req) => {
+  if (!req || req.user.user_type === 1) return null;
+  return req.user.location_id || (untiedManager(req) ? NO_LOCATION.id : null);
+};
 // Staff tied to a location set its alert on the product's stock (routes/productStock.js), never a
 // product's or matrix item's own level.
 export const OWN_ALERT = "Set your location's alert on the product's stock page";
