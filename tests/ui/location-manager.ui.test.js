@@ -356,6 +356,8 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     await go(`/admin/purchase-orders/view/${po.id}`, pg);
     await pg.getByText('UI Mgr Buy Widget').first().waitFor();
     await noMoney('purchase order view');
+    await go(`/admin/receiving/new?po=${po.id}`, pg);
+    await pg.getByText('Adjust quantities to what actually arrived; saving closes the PO.').waitFor();
     await go('/admin/receiving/new', pg);
     await pg.getByTestId('own-location').getByText('UI Mgr Shop').waitFor();
     assert.equal(await pg.getByText('Vendor Invoice Status').count(), 0, 'no paid status');

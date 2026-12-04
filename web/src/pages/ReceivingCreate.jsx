@@ -197,7 +197,7 @@ export default function ReceivingCreate() {
       <h1 className="text-2xl font-bold text-gray-950">Receive Stock</h1>
       {po && (
         <p className="text-sm bg-blue-50 border border-blue-200 text-blue-800 rounded-md px-3 py-2">
-          Receiving purchase order <b>{po.poNumber}</b> ({po.vendorName}). Adjust quantities and costs to what actually arrived; saving closes the PO.
+          Receiving purchase order <b>{po.poNumber}</b> ({po.vendorName}). Adjust {seesPrices ? 'quantities and costs' : 'quantities'} to what actually arrived; saving closes the PO.
         </p>
       )}
       {errors.purchaseOrderId && <p className="text-sm text-red-600">{errors.purchaseOrderId}</p>}
