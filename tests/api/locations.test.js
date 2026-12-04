@@ -309,6 +309,33 @@ describe('stock at a location', () => {
     assert.deepEqual(await mismatches(), []);
   });
 
+  test('selling below zero is for sales only: transfers, adjustments and transfer cancels still stop at zero', async () => {
+    const wh = await location();
+    const shop = await location({ type: 'shop' });
+    const p = await product(0);
+    await fx.countAt(admin, p.id, wh.id, 2);
+    const move = (from, to, quantity) => admin.post('/transfers', { fromLocationId: from.id, toLocationId: to.id, items: [{ productId: p.id, quantity }] });
+    expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: true }), 200);
+    try {
+      assert.equal((await move(wh, shop, 3)).status, 422, 'a transfer of more than it holds');
+      assert.equal((await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change: -3, reason: 'Count' })).status, 422, 'an adjustment below zero');
+      const inv = expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: wh.id })), 201, 'a sale may').data;
+      expectStatus(await admin.put(`/invoices/${inv.id}`, sale(p, 4)), 200, 'and its edit');
+      assert.deepEqual(await stock(p.id), { [wh.id]: -2 });
+      assert.equal((await move(wh, shop, 1)).status, 422, 'nothing to move from below zero');
+
+      // a transfer whose stock was sold since at the other end can't be cancelled into minus
+      await fx.countAt(admin, p.id, wh.id, 2);
+      const t = expectStatus(await move(wh, shop, 2), 201).data;
+      expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: shop.id })), 201);
+      assert.equal((await admin.post(`/transfers/${t.id}/cancel`, { reason: 'test' })).status, 422);
+      assert.deepEqual(await stock(p.id), { [wh.id]: 0, [shop.id]: -1 });
+      assert.deepEqual(await mismatches(), []);
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: false }), 200);
+    }
+  });
+
   test('receiving: into the location chosen, else the purchase order\'s deliver-to, else the default receive location', async () => {
     const v = expectStatus(await admin.post('/vendors', { name: `Loc Vendor ${seq++}` }), 201).data;
     const wh = await location({ canSell: false });

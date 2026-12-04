@@ -114,6 +114,34 @@ test('Reports: the Stock movement report filters by location and product, with u
   noProblems();
 });
 
+test('New Invoice sells below zero only when the setting allows it, at the location it sells from', async () => {
+  const id = await product('UI Oversell Item', [[main, 1]]);
+  const quote = async () => {
+    const q = expectStatus(await api.post('/quotations', {
+      quoteDate: new Date().toISOString().slice(0, 10), customerName: 'UI Oversell', customerId: null, priceLevel: 'selling',
+      items: [{ productId: id, quantity: 3, rate: 10 }],
+    }), 201).data;
+    expectStatus(await api.post(`/quotations/${q.id}/status`, { status: 'approved' }), 200);
+    await page.goto(`${srv.url}/admin/invoices/create-invoice?fromQuote=${q.id}`);
+    await page.getByTestId('from-quote').waitFor();
+  };
+  await quote();
+  await page.getByText('not enough stock', { exact: false }).waitFor();
+  expectStatus(await api.put('/settings/inventory', { allowOutOfStockSales: true }), 200);
+  try {
+    await quote();
+    await page.getByText('selling more than in stock', { exact: false }).waitFor();
+    await page.getByRole('button', { name: /^Next/ }).click();
+    await page.getByRole('button', { name: /^Not Paid/ }).first().click();
+    await page.getByRole('button', { name: /^Done/ }).click();
+    await page.waitForURL(/\/admin\/invoices\/view\//);
+    assert.equal(await at(id, main.id), -2);
+  } finally {
+    expectStatus(await api.put('/settings/inventory', { allowOutOfStockSales: false }), 200);
+  }
+  noProblems();
+});
+
 test("a deleted invoice's stock coming back reads Invoice deleted in the product's history", async () => {
   const id = await product('UI Deleted Sale', [[main, 5]]);
   const inv = expectStatus(await api.post('/invoices', {
