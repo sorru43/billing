@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { query } from '../db.js';
+import { query, tx } from '../db.js';
 import { requirePerm, publicUser } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
@@ -114,12 +114,6 @@ const ADMIN_MAKES_MANAGERS = 'Only an admin can make a Location Manager';
 // (routes/roles.js assignableRoleIds): that would hand them the right through a second login.
 const WITHIN_RIGHTS = 'You can only give a role with rights you have yourself';
 const STRONGER_STAFF = 'You can only change staff whose rights you have yourself';
-async function outsideOwn(req, userId) {
-  const own = ownLocation(req);
-  if (!own) return null;
-  const at = (await query(`SELECT location_id FROM users WHERE id = $1`, [userId])).rows[0]?.location_id ?? null;
-  return at === own ? null : OWN_STAFF_ONLY;
-}
 
 // A Location Manager not tied to a location would see every location's stock.
 const NEEDS_LOCATION = 'A Location Manager must be tied to a location';
@@ -154,53 +148,74 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   }
 }));
 
+// Whether a tied editor may change this stored user at all (row `u`: id, location_id, role_id). Only
+// staff at their own location, and (anyone but themselves) only staff whose role they could give: never a
+// Location Manager, nor someone holding a right their own role lacks. null = allowed.
+async function tiedRefusal(req, u) {
+  const own = ownLocation(req);
+  if (!own) return null;
+  if ((u.location_id ?? null) !== own) return OWN_STAFF_ONLY;
+  if (u.id === req.user.id) return null;
+  if (await isManagerRole(u.role_id)) return 'Only an admin can change a Location Manager';
+  return (await assignableRoleIds(req)).has(u.role_id) ? null : STRONGER_STAFF;
+}
+
+// The stored user, locked until the change commits, so the checks hold for the row that changes.
+const lockUser = async (client, id) =>
+  (await client.query(`SELECT id, location_id, role_id FROM users WHERE id = $1 AND user_type = 2 FOR UPDATE`, [id])).rows[0];
+const NOT_FOUND = { status: 404, message: 'User not found' };
+
 r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
   const b = validate(updateSchema, req.body, res);
   if (!b) return;
-  const stored = (await query(`SELECT location_id, role_id FROM users WHERE id = $1 AND user_type = 2`, [req.params.id])).rows[0];
-  if (!stored) return fail(res, 404, 'User not found');
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
-  const params = [b.firstName, b.lastName, b.username, b.email, b.phone, b.roleId, b.status, req.params.id];
-  let more = '';
-  if (b.password) {
-    params.push(await bcrypt.hash(b.password, 12));
-    more = `, password_hash = $${params.length}`;
-  }
-  const current = stored.location_id ?? null;
-  // staff can't move, untie or re-role themselves: that would widen what they see
-  if (req.params.id === req.user.id && req.user.user_type !== 1
-      && ((b.locationId !== undefined && b.locationId !== current) || b.roleId !== stored.role_id)) {
-    return fail(res, 403, 'Ask an admin to change your own location or role');
-  }
-  const locationAfter = b.locationId === undefined ? current : b.locationId;
+  const hash = b.password ? await bcrypt.hash(b.password, 12) : null;
   const own = ownLocation(req);
-  if (own && (current !== own || locationAfter !== own)) return fail(res, 403, OWN_STAFF_ONLY);
-  if (own && b.roleId !== stored.role_id) {
-    if (await isManagerRole(b.roleId)) return fail(res, 403, ADMIN_MAKES_MANAGERS);
-    if (await isManagerRole(stored.role_id)) return fail(res, 403, "Only an admin can change a Location Manager's role");
-    if (!(await assignableRoleIds(req)).has(b.roleId)) return fail(res, 403, WITHIN_RIGHTS);
-  }
-  if (own && b.password && req.params.id !== req.user.id && !(await assignableRoleIds(req)).has(stored.role_id)) return fail(res, 403, STRONGER_STAFF);
-  if (!locationAfter && (await isManagerRole(b.roleId))) return fail(res, 422, NEEDS_LOCATION, { locationId: NEEDS_LOCATION });
-  if (b.locationId !== undefined) {
-    const badLocation = await locationProblem(b.locationId, current);
-    if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
-    params.push(b.locationId);
-    more += `, location_id = $${params.length}`;
-  }
   try {
-    // A new password or disabling the user cuts off their existing sessions (one token_version bump;
-    // token_version may only be assigned once in the statement).
-    const { rows } = await query(
-      `UPDATE users SET first_name=$1,last_name=$2,username=$3,email=$4,phone=$5,role_id=$6,status=$7,
-              token_version = token_version + CASE WHEN (status AND NOT $7) OR ${b.password ? 'true' : 'false'} THEN 1 ELSE 0 END,
-              updated_at=now() ${more}
-        WHERE id=$8 AND user_type = 2 RETURNING *`,
-      params,
-    );
-    if (!rows.length) return fail(res, 404, 'User not found');
-    ok(res, publicUser(rows[0]), 'User updated');
+    const result = await tx(async (client) => {
+      const stored = await lockUser(client, req.params.id);
+      if (!stored) return NOT_FOUND;
+      const refused = await tiedRefusal(req, stored);
+      if (refused) return { status: 403, message: refused };
+      const current = stored.location_id ?? null;
+      // staff can't move, untie or re-role themselves: that would widen what they see
+      if (req.params.id === req.user.id && req.user.user_type !== 1
+          && ((b.locationId !== undefined && b.locationId !== current) || b.roleId !== stored.role_id)) {
+        return { status: 403, message: 'Ask an admin to change your own location or role' };
+      }
+      const locationAfter = b.locationId === undefined ? current : b.locationId;
+      if (own && locationAfter !== own) return { status: 403, message: OWN_STAFF_ONLY };
+      if (own && b.roleId !== stored.role_id) {
+        if (await isManagerRole(b.roleId)) return { status: 403, message: ADMIN_MAKES_MANAGERS };
+        if (!(await assignableRoleIds(req)).has(b.roleId)) return { status: 403, message: WITHIN_RIGHTS };
+      }
+      if (!locationAfter && (await isManagerRole(b.roleId))) return { status: 422, message: NEEDS_LOCATION, errors: { locationId: NEEDS_LOCATION } };
+      const params = [b.firstName, b.lastName, b.username, b.email, b.phone, b.roleId, b.status, req.params.id];
+      let more = '';
+      if (hash) {
+        params.push(hash);
+        more = `, password_hash = $${params.length}`;
+      }
+      if (b.locationId !== undefined) {
+        const badLocation = await locationProblem(b.locationId, current);
+        if (badLocation) return { status: 422, message: badLocation, errors: { locationId: badLocation } };
+        params.push(b.locationId);
+        more += `, location_id = $${params.length}`;
+      }
+      // A new password or disabling the user cuts off their existing sessions (one token_version bump;
+      // token_version may only be assigned once in the statement).
+      const { rows } = await client.query(
+        `UPDATE users SET first_name=$1,last_name=$2,username=$3,email=$4,phone=$5,role_id=$6,status=$7,
+                token_version = token_version + CASE WHEN (status AND NOT $7) OR ${hash ? 'true' : 'false'} THEN 1 ELSE 0 END,
+                updated_at=now() ${more}
+          WHERE id=$8 AND user_type = 2 RETURNING *`,
+        params,
+      );
+      return { user: rows[0] };
+    });
+    if (result.status) return fail(res, result.status, result.message, result.errors);
+    ok(res, publicUser(result.user), 'User updated');
   } catch (e) {
     if (!taken(e, res)) throw e;
   }
@@ -212,29 +227,35 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
   const b = validate(z.object({ password }), req.body, res);
   if (!b) return;
-  const outside = await outsideOwn(req, req.params.id);
-  if (outside) return fail(res, 403, outside);
-  if (ownLocation(req) && req.params.id !== req.user.id) {
-    const role = (await query(`SELECT role_id FROM users WHERE id = $1`, [req.params.id])).rows[0]?.role_id;
-    if (!(await assignableRoleIds(req)).has(role)) return fail(res, 403, STRONGER_STAFF);
-  }
-  const { rows } = await query(
-    `UPDATE users SET password_hash = $1, token_version = token_version + 1, updated_at = now()
-      WHERE id = $2 AND user_type = 2 RETURNING *`,
-    [await bcrypt.hash(b.password, 12), req.params.id],
-  );
-  if (!rows.length) return fail(res, 404, 'User not found');
-  const u = rows[0];
+  const hash = await bcrypt.hash(b.password, 12);
+  const result = await tx(async (client) => {
+    const stored = await lockUser(client, req.params.id);
+    if (!stored) return NOT_FOUND;
+    const refused = await tiedRefusal(req, stored);
+    if (refused) return { status: 403, message: refused };
+    const { rows } = await client.query(
+      `UPDATE users SET password_hash = $1, token_version = token_version + 1, updated_at = now() WHERE id = $2 RETURNING *`,
+      [hash, req.params.id],
+    );
+    return { user: rows[0] };
+  });
+  if (result.status) return fail(res, result.status, result.message);
+  const u = result.user;
   ok(res, null, `Password changed for ${[u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || u.email}. They are signed out and need the new password.`);
 }));
 
 r.delete('/:id', requirePerm('users', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
   if (req.params.id === req.user.id) return fail(res, 422, 'You cannot delete your own account');
-  const outside = await outsideOwn(req, req.params.id);
-  if (outside) return fail(res, 403, outside);
-  const { rowCount } = await query(`DELETE FROM users WHERE id=$1 AND user_type = 2`, [req.params.id]);
-  if (!rowCount) return fail(res, 404, 'User not found');
+  const result = await tx(async (client) => {
+    const stored = await lockUser(client, req.params.id);
+    if (!stored) return NOT_FOUND;
+    const refused = await tiedRefusal(req, stored);
+    if (refused) return { status: 403, message: refused };
+    await client.query(`DELETE FROM users WHERE id = $1`, [req.params.id]);
+    return {};
+  });
+  if (result.status) return fail(res, result.status, result.message);
   ok(res, null, 'User deleted');
 }));
 
