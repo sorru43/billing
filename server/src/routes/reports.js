@@ -10,6 +10,7 @@ import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
+import { dayStart, storeDate } from '../storeDay.js';
 import { stockScope, ownLocation, seesPrices, stockedAtSql, NO_LOCATION } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 import { activeUserOptions } from './users.js';
@@ -96,9 +97,6 @@ async function salesRows(where, params, order) {
 // Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
 const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
-// Midnight of a day (SQL date expression) in the store's time zone (the server's, like localDay).
-const STORE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const dayStart = (expr) => (/^[A-Za-z0-9_/+-]+$/.test(STORE_TZ) ? `((${expr})::timestamp AT TIME ZONE '${STORE_TZ}')` : `(${expr})::timestamptz`);
 
 const MAX_ROWS = 5000;
 const range = (b) => (b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates');
@@ -488,8 +486,7 @@ async function build(b, sym, req = null) {
     const s = range('invoice_date');
     const sales = Number((await query(`SELECT coalesce(sum(total), 0) AS n FROM customer_sales_records WHERE true${s.sql}`, s.params)).rows[0].n);
     // a return's day is the store's day (the server's time zone, like localDay), not the database's
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const rt = range(/^[A-Za-z0-9_/+-]+$/.test(tz) ? `(created_at AT TIME ZONE '${tz}')::date` : 'created_at::date');
+    const rt = range(storeDate('created_at'));
     const refunds = Number((await query(
       `SELECT coalesce(sum(coalesce(refund_amount, CASE WHEN settlement = 'refund' THEN total ELSE 0 END)), 0) AS n FROM returns WHERE true${rt.sql}`,
       rt.params,

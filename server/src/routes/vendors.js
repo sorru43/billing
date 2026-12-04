@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { payVendor, localDay } from '../balance.js';
+import { storeDate } from '../storeDay.js';
 import { requirePerm, can } from '../auth.js';
 import { seesPrices, ownLocation } from '../locationScope.js';
 import { NO_VENDOR_MONEY } from './receivings.js';
@@ -177,7 +178,7 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
   const { rows: payments } = own
     ? await query(
       `SELECT a.id, p.payment_number, round(a.amount - a.reversed, 2) AS amount,
-              CASE WHEN a.from_credit THEN a.created_at::date ELSE p.payment_date END AS payment_date, p.payment_method, p.reference,
+              CASE WHEN a.from_credit THEN ${storeDate('a.created_at')} ELSE p.payment_date END AS payment_date, p.payment_method, p.reference,
               CASE WHEN a.from_credit THEN 'Credit spent on ' || r.receiving_number
                    WHEN p.receiving_id IS DISTINCT FROM a.receiving_id THEN 'Part of a payment, on ' || r.receiving_number
                    ELSE p.notes END AS notes,
@@ -186,7 +187,7 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
          JOIN vendor_payments p ON p.id = a.payment_id
          JOIN receivings r ON r.id = a.receiving_id
         WHERE r.vendor_id = $1 AND r.location_id = $2 AND NOT a.to_credit AND a.amount > a.reversed
-        ORDER BY CASE WHEN a.from_credit THEN a.created_at::date ELSE p.payment_date END DESC, a.created_at DESC, a.id`,
+        ORDER BY CASE WHEN a.from_credit THEN ${storeDate('a.created_at')} ELSE p.payment_date END DESC, a.created_at DESC, a.id`,
       [vendor.id, own],
     )
     : await query(
