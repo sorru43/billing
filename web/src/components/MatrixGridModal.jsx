@@ -11,8 +11,10 @@ const keyOf = (o1, o2) => `${o1.toLowerCase()}\u0000${(o2 || '').toLowerCase()}`
 // The transfer screen passes `load` (the grid with each variant's count at From), no prices, and its own labels.
 export default function MatrixGridModal({
   matrixId, priceField, priceOf, onClose, onAdd, allowOversell = false,
-  load, showPrice = true, stockLabel = 'in stock', addLabel = 'Add to Invoice',
+  load, showPrice = true, stockLabel = 'in stock', addLabel = 'Add to Invoice', listed = null,
 }) {
+  // listed: Map productId → quantity already on the document; a cell takes at most what is left
+  const left = (v) => v.quantity - (listed?.get(v.id) || 0);
   // priceOf(variant): the price this invoice uses (e.g. the customer's own price); defaults to the price level.
   const unitPrice = (v) => (priceOf ? priceOf(v) : Number(v[priceField]));
   const money = useMoney();
@@ -38,7 +40,7 @@ export default function MatrixGridModal({
   const picked = [...byKey.values()].filter((v) => Number(qty[v.id]) > 0);
   const units = picked.reduce((a, v) => a + Number(qty[v.id]), 0);
   const amount = showPrice ? picked.reduce((a, v) => a + Number(qty[v.id]) * unitPrice(v), 0) : 0;
-  const over = !allowOversell && picked.some((v) => Number(qty[v.id]) > v.quantity);
+  const over = !allowOversell && picked.some((v) => Number(qty[v.id]) > left(v));
 
   const add = () => {
     onAdd(picked.map((v) => ({ product: { ...v, matrix: { id: matrix.id, name: matrix.name } }, quantity: Number(qty[v.id]) })));
@@ -75,23 +77,23 @@ export default function MatrixGridModal({
                       const v = byKey.get(keyOf(r, c));
                       if (!v) return <td key={c} className="bg-gray-100 text-center text-gray-400 px-3 py-2">—</td>;
                       const q = qty[v.id] ?? '';
-                      const bad = Number(q) > v.quantity;
+                      const bad = Number(q) > left(v);
                       return (
                         <td key={c} className="px-2 py-1.5 text-center">
                           <input
                             type="number"
                             min="0"
-                            max={allowOversell ? undefined : v.quantity}
+                            max={allowOversell ? undefined : left(v)}
                             step="1"
                             value={q}
-                            disabled={!allowOversell && v.quantity <= 0}
+                            disabled={!allowOversell && left(v) <= 0}
                             placeholder="0"
                             aria-label={`${r} ${c} quantity`}
                             onChange={(e) => setQty((s) => ({ ...s, [v.id]: e.target.value }))}
                             className={`w-20 h-9 p-1.5 text-center border rounded focus:outline-none focus:ring-1 focus:ring-purple-600 ${bad ? (allowOversell ? 'border-amber-500 text-amber-700' : 'border-red-500 text-red-600') : 'border-gray-200 text-gray-700'} disabled:bg-gray-50`}
                           />
                           <p className={`text-[11px] mt-0.5 ${v.quantity <= 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                            {v.quantity} {stockLabel}{showPrice && ` · ${money(unitPrice(v))}`}
+                            {v.quantity} {stockLabel}{listed?.get(v.id) ? ` · ${listed.get(v.id)} listed` : ''}{showPrice && ` · ${money(unitPrice(v))}`}
                           </p>
                         </td>
                       );
@@ -102,7 +104,7 @@ export default function MatrixGridModal({
             </table>
           </div>
           {over && <p className="text-xs text-red-600">Some quantities are more than what is {stockLabel}.</p>}
-          {allowOversell && picked.some((v) => Number(qty[v.id]) > v.quantity) && (
+          {allowOversell && picked.some((v) => Number(qty[v.id]) > left(v)) && (
             <p className="text-xs text-amber-700">Some quantities are more than what is in stock — allowed (out-of-stock selling is on); stock will go below zero.</p>
           )}
           <div className="flex flex-wrap justify-between items-center gap-3 border-t border-gray-200 pt-3">

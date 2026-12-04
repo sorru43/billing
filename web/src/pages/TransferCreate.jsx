@@ -282,6 +282,7 @@ export default function TransferCreate() {
         showPrice={false}
         stockLabel={`at ${locations.find((l) => l.id === gridFor?.fromLocationId)?.name || 'From'}`}
         addLabel="Add to Transfer"
+        listed={rows.reduce((m, r) => (r.product ? m.set(r.product.id, (m.get(r.product.id) || 0) + (Number(r.quantity) || 0)) : m), new Map())}
         onClose={() => setGridFor(null)}
         onAdd={addFromGrid}
       />
