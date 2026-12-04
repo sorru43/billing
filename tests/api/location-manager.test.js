@@ -1851,4 +1851,24 @@ describe('vendor payment allocations', () => {
     assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE vendor_id = $1`, [one.v.id])).rows[0].n, 0);
     assert.equal((await srv.db.query(`SELECT status FROM receivings WHERE id = $1`, [theirs.id])).rows[0].status, 'unpaid');
   });
+
+  test('two payments at once on a receiving with no saved vendor both count', async () => {
+    const p = await product([[main, 1]], { name: `Alloc Walk ${seq++}` });
+    const walkIn = async () => expectStatus(await admin.post('/receivings', {
+      vendorId: null, vendorName: `Alloc Walk Vendor ${seq++}`, receivedDate: today(), priceRule: 'none', locationId: main.id,
+      items: [{ productId: p.id, quantity: 1, cost: 100 }],
+    }), 201).data;
+    const pay = (r) => admin.patch(`/receivings/${r.id}/status`, { status: 'paid', amount: 50, paymentMethod: 'cash' });
+    for (let i = 0; i < 5; i++) {
+      const r = await walkIn();
+      const results = await Promise.all([pay(r), pay(r)]);
+      assert.deepEqual(results.map((x) => x.status), [200, 200]);
+      const row = (await srv.db.query(`SELECT status, paid_amount FROM receivings WHERE id = $1`, [r.id])).rows[0];
+      assert.deepEqual([row.status, Number(row.paid_amount)], ['paid', 100], `round ${i}: both payments count`);
+      const sum = (await srv.db.query(`SELECT coalesce(sum(amount), 0) AS s FROM vendor_payment_allocations WHERE receiving_id = $1`, [r.id])).rows[0].s;
+      assert.equal(Number(sum), 100);
+      const third = await pay(r);
+      assert.equal(third.status, 422, 'a third is refused: it is paid');
+    }
+  });
 });

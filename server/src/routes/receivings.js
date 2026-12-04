@@ -252,12 +252,15 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
     }, 'Vendor payment recorded');
   }
 
-  // No saved vendor: nowhere to carry extra money, so cap at what this receiving owes.
-  if (due <= 0) return fail(res, 422, 'This receiving is already paid');
-  const payAmount = Math.min(due, requested);
-  const newPaid = round2(currentPaid + payAmount);
-  const newStatus = newPaid >= total ? 'paid' : 'partial';
-  await tx(async (client) => {
+  // No saved vendor: nowhere to carry extra money, so cap at what this receiving owes. The figures come from
+  // the locked row, so two payments at once each count the other.
+  const done = await tx(async (client) => {
+    const row = (await client.query(`SELECT total, coalesce(paid_amount, 0) AS paid_amount FROM receivings WHERE id = $1 FOR UPDATE`, [rcv.id])).rows[0];
+    const owing = Math.max(0, round2(Number(row.total) - Number(row.paid_amount)));
+    if (owing <= 0) return { status: 422, message: 'This receiving is already paid' };
+    const payAmount = Math.min(owing, requested);
+    const newPaid = round2(Number(row.paid_amount) + payAmount);
+    const newStatus = newPaid >= Number(row.total) ? 'paid' : 'partial';
     await client.query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
     const pSeq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
     const pay = (await client.query(
@@ -266,8 +269,10 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
       [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
     )).rows[0];
     await recordVendorAllocations(client, pay.id, [{ id: rcv.id, applied: payAmount }], 0, req.user?.id);
+    return { newStatus };
   });
-  ok(res, null, `Vendor invoice status updated to ${newStatus}`);
+  if (done.message) return fail(res, done.status, done.message);
+  ok(res, null, `Vendor invoice status updated to ${done.newStatus}`);
 }));
 
 export default r;
