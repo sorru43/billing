@@ -216,6 +216,13 @@ test('New Transfer: add by matrix grid with what From holds; more than From hold
   await grid.getByRole('button', { name: 'Add to Transfer' }).click();
   await toast(page, /2 variants added/);
   await page.getByTestId('trf-total').getByText('2 lines · 7 units').waitFor();
+  // opened again, a cell takes only what is not on the list yet
+  await form.getByRole('button', { name: 'Open grid' }).click();
+  await grid.getByText(`6 at ${main.name} · 4 listed`).waitFor();
+  await grid.getByLabel('Mint S quantity').fill('3');
+  await grid.getByText(/more than what is at/).waitFor();
+  assert.equal(await grid.getByRole('button', { name: 'Add to Transfer' }).isDisabled(), true);
+  await grid.getByRole('button', { name: 'Cancel' }).click();
   await form.getByRole('button', { name: 'Move Stock' }).click();
   await toast(page, /7 units moved from/);
   await page.waitForURL(/\/admin\/transfers\/view\//);
@@ -263,4 +270,24 @@ test('Stock by Location: staff whose location is turned off are told so', async 
   } finally {
     expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: true }), 200);
   }
+});
+
+test("Receive Stock names a tied clerk's own location; the stock page links only references they may open", async () => {
+  const id = await product('UI Mgr Clerk Ref', [[shop, 5]]);
+  const sold = expectStatus(await api.post('/invoices', {
+    invoiceDate: new Date().toISOString().slice(0, 10), customerName: 'Walk-in', customerId: null, priceLevel: 'selling', locationId: shop.id,
+    items: [{ productId: id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  const clerk = await fx.staff(api, srv.url, { receiving: { view: true, create: true }, products: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, clerk.username]);
+  const pg = await newPage(browser);
+  await loginUI(pg, srv.url, clerk.username, clerk.password);
+  await go('/admin/receiving/new', pg);
+  await pg.getByTestId('own-location').getByText('UI Mgr Shop').waitFor();
+  await go(`/admin/products/stock/${id}`, pg);
+  await pg.getByText(sold.invoiceNumber).waitFor();
+  assert.equal(await pg.getByRole('link', { name: sold.invoiceNumber }).count(), 0, 'no Invoices right: plain text');
+  assert.equal(await page.goto(`${srv.url}/admin/products/stock/${id}`).then(() => page.getByRole('link', { name: sold.invoiceNumber }).first().waitFor()).then(() => true), true, 'the admin gets the link');
+  noProblems(pg);
+  await pg.close();
 });

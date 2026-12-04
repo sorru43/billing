@@ -776,6 +776,151 @@ describe('staff tied to a location', () => {
     assert.equal(await onHand(admin), 13);
   });
 
+  const sale = (prod, quantity) => ({
+    invoiceDate: today(), customerName: 'Walk-in', customerId: null, priceLevel: 'selling',
+    items: [{ productId: prod.id, quantity, rate: 10 }], payment: { isNotPaid: true },
+  });
+  const at = async (id, loc) => (await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [id, loc.id])).rows[0]?.quantity ?? 0;
+
+  test('a receiving goes into their own location, even for a purchase order delivering elsewhere; another is refused', async () => {
+    const p = await product([[main, 1]], { name: `Mgr Receive Own ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Rcv Vendor ${seq++}` }), 201).data;
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: wh1.id, items: [{ productId: p.id, quantity: 3 }] }), 201).data;
+    const clerk = await tied(shop, { receiving: { view: true, create: true }, products: { view: true } });
+    const body = (extra) => ({ vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: p.id, quantity: 3, cost: 5 }], ...extra });
+    const elsewhere = await clerk.post('/receivings', body({ locationId: wh1.id }));
+    assert.equal(elsewhere.status, 403);
+    assert.equal(elsewhere.message, 'You can only receive stock at your own location');
+    const rcv = expectStatus(await clerk.post('/receivings', body({ purchaseOrderId: po.id })), 201).data;
+    assert.equal(rcv.locationId, shop.id);
+    assert.deepEqual([await at(p.id, shop), await at(p.id, wh1)], [3, 0]);
+  });
+
+  test("a return goes back to their own location, wherever the invoice sold from; another is refused", async () => {
+    const p = await product([[main, 5]], { name: `Mgr Return Own ${seq++}` });
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 2)), 201).data;
+    const clerk = await tied(shop, { returns: { view: true, create: true }, invoices_unpaid: { view: true }, products: { view: true } });
+    const elsewhere = await clerk.post('/returns', { invoiceId: inv.id, settlement: 'credit', locationId: main.id, items: [{ productId: p.id, quantity: 1 }] });
+    assert.equal(elsewhere.status, 403);
+    assert.equal(elsewhere.message, 'You can only return stock to your own location');
+    const ret = expectStatus(await clerk.post('/returns', { invoiceId: inv.id, settlement: 'credit', items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    assert.equal(ret.locationId, shop.id);
+    assert.deepEqual([await at(p.id, shop), await at(p.id, main)], [1, 3]);
+  });
+
+  test('an invoice sold at another location is not theirs to edit; edit screens give their own counts', async () => {
+    const p = await product([[main, 10], [shop, 3]], { name: `Mgr Invoice Edit ${seq++}` });
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 1)), 201).data;
+    const seller = await tied(shop, {
+      invoices: { view: true, create: true, edit: true }, invoices_unpaid: { view: true, edit: true }, invoice_history: { view: true }, products: { view: true },
+      quotations: { view: true, create: true, edit: true }, quotation_convert: { view: true }, customers: { view: true },
+    });
+    const refused = await seller.put(`/invoices/${inv.id}`, sale(p, 2));
+    assert.equal(refused.status, 403);
+    assert.equal(refused.message, `This invoice was made at ${main.name}; only staff there or an admin can change it`);
+    assert.equal((await at(p.id, main)), 9, 'nothing moved');
+
+    const qty = (r) => expectStatus(r, 200).data.products.find((x) => x.id === p.id).quantity;
+    assert.equal(qty(await seller.get(`/invoices/${inv.id}/edit`)), 3);
+    const q = expectStatus(await seller.post('/quotations', {
+      quoteDate: today(), customerName: 'Quote Walk-in', customerId: null, priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10, discount: 0 }],
+    }), 201).data;
+    assert.equal(qty(await seller.get(`/quotations/${q.id}/edit`)), 3);
+    assert.equal(qty(await admin.get(`/quotations/${q.id}/edit`)), 12, 'the admin gets the total');
+    expectStatus(await admin.post(`/quotations/${q.id}/status`, { status: 'approved', note: '' }), 200);
+    assert.equal(qty(await seller.get(`/quotations/${q.id}/convert-draft`)), 3);
+  });
+
+  test("a purchase order's products give their own location's count", async () => {
+    const p = await product([[main, 10], [shop, 3]], { name: `Mgr PO View ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr PO View Vendor ${seq++}` }), 201).data;
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    const buyer = await tied(shop, { receiving: { view: true }, products: { view: true } });
+    assert.equal((await buyer.get(`/purchase-orders/${po.id}`)).data.items[0].product.quantity, 3);
+    assert.equal((await admin.get(`/purchase-orders/${po.id}`)).data.items[0].product.quantity, 13);
+  });
+
+  test('an import changing a count at their turned-off location is refused on that row; unchanged passes', async () => {
+    const spot = await location({ name: 'Mgr Import Off', type: 'shop' });
+    const p = await product([[spot, 4]], { name: `Mgr Import Off ${seq++}` });
+    const seller = await tied(spot, importRights);
+    const csv = await exportRows(seller, [p.name]);
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      assert.equal((await importAs(seller, csv)).data.failed, 0);
+      const changed = await importAs(seller, csv.replace(/,4,(?=[^,\n]*,Active)/, ',6,'));
+      assert.deepEqual(changed.data.errors.map((e) => e.message), ['Choose a location that is turned on']);
+      assert.equal(await at(p.id, spot), 4);
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
+  test('a Location Manager with no location sees no stock and moves none', async () => {
+    await product([[wh1, 5]], { name: `Mgr Untied Sees ${seq++}` });
+    const mgr = await manager(shop);
+    await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
+    const list = (await mgr.get('/products', { search: 'Mgr Untied Sees' })).data;
+    assert.equal(list.stockLocation.name, 'No location');
+    assert.ok(list.products.every((x) => x.quantity === 0));
+    const p = list.products[0];
+    assert.equal((await mgr.post('/transfers', { fromLocationId: wh1.id, toLocationId: shop.id, items: [{ productId: p.id, quantity: 1 }] })).status, 403);
+  });
+
+  test('Out of stock and Inventory at one location leave out products never stocked there', async () => {
+    const spot = await location({ name: 'Mgr Report Spot', type: 'shop' });
+    const cat2 = await fx.category(admin);
+    const sold = (await fx.product(admin, { name: `Mgr Report Sold ${seq++}`, quantity: 0, categoryId: cat2.id })).id;
+    await fx.countAt(admin, sold, spot.id, 2);
+    expectStatus(await admin.post('/stock/adjust', { productId: sold, locationId: spot.id, change: -2, reason: 'Sold off the books' }), 201);
+    const never = (await fx.product(admin, { name: `Mgr Report Never ${seq++}`, quantity: 0, categoryId: cat2.id })).id;
+    await fx.countAt(admin, never, wh1.id, 3);
+    const rights = { reports: { view: true }, report_inventory: { view: true }, report_out_of_stock: { view: true } };
+    const keeper = await tied(spot, rights);
+    for (const type of ['out-of-stock', 'inventory']) {
+      const names = (await keeper.get('/reports/view', { type, categoryId: cat2.id })).data.rows.map((r) => r.name);
+      assert.ok(!names.some((n) => n.startsWith('Mgr Report Never')), `${type}: never stocked there`);
+      assert.ok(names.some((n) => n.startsWith('Mgr Report Sold')), `${type}: sold down to zero`);
+    }
+  });
+
+  test('deleting a product or removing a variant with stock at other locations is refused for them', async () => {
+    const seller = await tied(shop, { products: { view: true, create: true, edit: true, delete: true }, invoices: { create: true } });
+    const away = await product([[wh1, 2], [shop, 1]], { name: `Mgr Delete Away ${seq++}` });
+    const r = await seller.del(`/products/${away.id}`);
+    assert.equal(r.status, 422);
+    assert.equal(r.message, '2 units are at other locations');
+    const mine = await product([[shop, 1]], { name: `Mgr Delete Mine ${seq++}` });
+    expectStatus(await seller.del(`/products/${mine.id}`), 200);
+    expectStatus(await admin.del(`/products/${away.id}`), 200, 'the admin still may');
+
+    const prices = { cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2 };
+    const item = { name: `Mgr Delete Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Size', attr1_values: ['S', 'M'], ...prices };
+    const m = expectStatus(await admin.post('/matrices', { ...item, variants: [{ option1: 'S', ...prices }, { option1: 'M', ...prices }] }), 201).data;
+    const variants = (await admin.get(`/matrices/${m.id}`)).data.variants;
+    await fx.countAt(admin, variants.find((v) => v.option1 === 'M').id, wh1.id, 1);
+    const keepS = variants.filter((v) => v.option1 === 'S').map((v) => ({ id: v.id, option1: 'S', ...prices }));
+    const removed = await seller.put(`/matrices/${m.id}`, { ...item, attr1_values: ['S'], variants: keepS });
+    assert.equal(removed.status, 422);
+    assert.equal(removed.message, '1 unit is at other locations');
+    assert.equal((await seller.del(`/matrices/${m.id}`)).status, 422);
+  });
+
+  test('a new product with no opening stock saves at a turned-off location; with some, the quantity says why not', async () => {
+    const spot = await location({ name: 'Mgr New Off', type: 'shop' });
+    const seller = await tied(spot, { products: { view: true, create: true }, invoices: { create: true } });
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      const body = (quantity) => ({ name: `Mgr New Off ${seq++}`, category_id: cat.id, quantity, ...{ cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2 } });
+      expectStatus(await seller.post('/products', body(0)), 201);
+      const r = await seller.post('/products', body(2));
+      assert.equal(r.status, 422);
+      assert.equal(r.body.errors.quantity, 'Choose a location that is turned on');
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {
     const spot = await location({ name: 'Mgr Off Spot', type: 'shop' });
     const maker = await tied(spot, { products: { view: true, create: true }, invoices: { create: true } });
