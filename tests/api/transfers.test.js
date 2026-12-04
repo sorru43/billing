@@ -120,6 +120,14 @@ describe('history', () => {
     assert.deepEqual(await numbers({ search: 'Findable Widget' }), [t.transferNumber]);
     assert.ok((await numbers({ status: 'completed', dateFrom: today(), dateTo: today() })).includes(t.transferNumber));
     assert.deepEqual(await numbers({ status: 'cancelled' }), []);
+    const adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
+    assert.ok((await numbers({ userId: adminId })).includes(t.transferNumber), 'by who made it');
+    const mover = await fx.staff(admin, srv.url, { transfers: { view: true, create: true } });
+    const theirs = expectStatus(await move(mover, shop, main, [[p, 1]]), 201).data;
+    const moverId = (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [mover.username])).rows[0].id;
+    assert.deepEqual(await numbers({ userId: moverId }), [theirs.transferNumber]);
+    assert.ok(!(await numbers({ userId: adminId })).includes(theirs.transferNumber));
+    assert.ok((await mover.get('/transfers/users')).data.some((u) => u.id === moverId), 'names for the By filter with Transfers view');
     const d = expectStatus(await admin.get(`/transfers/${t.id}`), 200).data;
     assert.equal(d.fromName, 'Trf Shop');
     assert.equal(d.toName, main.name);

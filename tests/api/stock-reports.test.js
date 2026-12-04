@@ -112,6 +112,17 @@ describe('transfer report', () => {
     assert.equal(summary(await view({ type: 'transfers', fromLocationId: wh2.id, userId: adminId, from: today(), until: today() })).Transfers, 3);
   });
 
+  test('the By filter lists active users only', async () => {
+    const gone = await fx.staff(admin, srv.url, { products: { view: true } });
+    const kept = await fx.staff(admin, srv.url, { products: { view: true } });
+    const idOf = async (u) => (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [u.username])).rows[0].id;
+    await srv.db.query(`UPDATE users SET status = false WHERE username = $1`, [gone.username]);
+    const ids = (await admin.get('/reports/types')).data.users.map((u) => u.id);
+    assert.ok(ids.includes(await idOf(kept)));
+    assert.ok(!ids.includes(await idOf(gone)), 'a turned-off user is not offered');
+    assert.deepEqual((await admin.get('/transfers/users')).data.map((u) => u.id), ids, 'the transfer history offers the same list');
+  });
+
   test('rights per report; staff tied to a location see only its transfers and movements', async () => {
     const none = await fx.staff(admin, srv.url, { report_inventory: { view: true } });
     assert.equal((await none.get('/reports/view', { type: 'transfers' })).status, 403);
@@ -127,6 +138,8 @@ describe('transfer report', () => {
     const types = (await staff.get('/reports/types')).data;
     assert.ok(types.types.transfers && types.types['stock-movement']);
     assert.ok(types.users.length > 0, 'names for the By filter');
+    assert.deepEqual(types.stockLocation, { id: shop.id, name: 'Grid Shop' }, 'whose stock the reports show');
+    assert.equal((await admin.get('/reports/types')).data.stockLocation, null);
     const seen = (await view({ type: 'transfers' }, staff)).rows.map((x) => x.number);
     assert.ok(seen.includes(inShop.transferNumber));
     assert.ok(!seen.includes(elsewhere.transferNumber));

@@ -52,6 +52,7 @@ describe('the grid', () => {
     const off = await location('Grid Closed', 'warehouse');
     expectStatus(await admin.patch(`/locations/${off.id}/status`, { status: false }), 200);
     const g = await grid(admin, { category: cat.id });
+    assert.equal(g.stockLocation, null, 'every location');
     assert.equal(g.locations[0].id, main.id);
     assert.deepEqual(g.locations.map((l) => l.name).slice(1).sort(), ['Grid Shop', 'Grid WH One', 'Grid WH Two']);
     assert.deepEqual(names(g), ['Grid Alpha', 'Grid Beta']);
@@ -139,6 +140,14 @@ describe('the grid', () => {
     assert.equal(lines[0], `Product,Barcode,Category,Brand,${main.name},Grid Shop,Grid WH One,Grid WH Two,Total`);
     assert.match(lines[1], /^"Grid Export ""Quoted"", Item",,[^,]+,,0,2,11,0,13$/);
   });
+
+  test('export: a count below zero stays a number; text that starts like a formula is still quoted', async () => {
+    const cat = await fx.category(admin);
+    // below zero: sold at the shop before the stock was received
+    await product('-Grid Oversold', cat, [[shop, -2], [wh1, 5]]);
+    const lines = (await csvOf(await admin.get('/stock/export', { category: cat.id }))).slice(1).split('\n');
+    assert.match(lines[1], /^'-Grid Oversold,,[^,]+,,0,-2,5,0,3$/);
+  });
 });
 
 describe('who may see the grid', () => {
@@ -159,6 +168,7 @@ describe('who may see the grid', () => {
     await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, staff.username]);
     for (const q of [{ category: cat.id }, { category: cat.id, location: wh1.id }]) {
       const g = await grid(staff, q);
+      assert.deepEqual(g.stockLocation, { id: shop.id, name: 'Grid Shop' }, 'the server says whose stock this is');
       assert.deepEqual(g.locations.map((l) => l.id), [shop.id]);
       assert.deepEqual(g.products.map((p) => [p.name, p.stock, p.total]), [['Grid Mine', { [shop.id]: 2 }, 2], ['Grid Not Here', { [shop.id]: 0 }, 0]]);
     }
