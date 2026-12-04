@@ -40,6 +40,10 @@ Choices made where the plan left room. Newest first.
 
 **Own location on receivings, returns and invoice edits.** Staff tied to a location move stock there only. A receiving goes into their location, even for a purchase order delivering elsewhere; a return goes back there, wherever the invoice sold from. Naming another location is refused ("You can only receive stock at your own location", "…return stock to your own location"). The receiving and return screens show where the stock goes. An invoice sold at another location can't be edited by them ("This invoice was made at …; only staff there or an admin can change it"). Deleting an invoice puts no stock back, so it is unchanged.
 
+**Managing staff from a location.** Assigning managers is an admin's (plan §10.7). Someone tied to a location who may manage users adds staff only at their own location ("You can only add staff at your own location"), and edits, resets the password of or deletes only staff tied there ("You can only change staff at your own location"). Only an untied user (an admin or office staff) gives the Location Manager role or uses "Create manager login" ("Only an admin can make a Location Manager"). Otherwise a tied user could make a login at another location and see or move its stock. The Users screen shows a user's location even when it is turned off, and anyone who may manage users gets the location list.
+
+**Selling from no location.** An invoice's location comes from the same rule as everything else: a Location Manager with no location who is given Invoices create sells from none. An invoice saved before locations reads as sold from the default location, on the view as on the server.
+
 **Staff can't change their own tie.** Someone who may edit users can't change their own location or role ("Ask an admin to change your own location or role"); unchanged values still save. The invoice edit screen refuses an invoice sold at another location up front, and the invoice view hides Edit for it.
 
 **Deleting stock they can't see.** Staff tied to a location can't delete a product or matrix item, or remove a variant, while other locations hold any of it ("2 units are at other locations"). Admins and untied staff are unchanged.
@@ -50,7 +54,7 @@ Choices made where the plan left room. Newest first.
 
 **Small screen rules.** On New Transfer the matrix grid shows what is already listed and caps each cell at what is left. On a product's stock history a reference links to its page only for those who may open it; others see the number.
 
-**The manager picker.** It sends only each user's name, location and whether they are a Location Manager. Picking someone who is not a Location Manager tied to this location warns that they still see every location. "Create manager login" on a location that has a manager asks first; the current manager keeps their login and location.
+**The manager picker.** It sends only each user's name, their location and its name, and whether they are a Location Manager. The warning follows the picked user's tie: someone tied to another location gets "<name> is tied to <other>, not here."; someone not tied gets "<name> is not tied to a location and sees every location."; anyone tied here gets none. "Create manager login" on a location that has a manager asks first; the current manager keeps their login and location.
 
 ## 2026-12-04 · Location Manager (REQ-8.10, REQ-8.01, REQ-8.07)
 
@@ -58,7 +62,7 @@ Choices made where the plan left room. Newest first.
 
 **Who is a manager.** Any user tied to a location (`users.location_id`, now set on the Users screen) with this role. Being picked as a location's manager on the location form does not tie the user to it: the picker only names who is in charge. "Create manager login" does both in one step.
 
-**Whose stock a user sees.** Admins and users not tied to a location see every location. Anyone tied to a location sees only its stock, with one exception: billing staff (who may make invoices) see every location when Settings → Inventory → "Staff tied to a location see every location's stock" is on. It is off by default. The switch never widens what a Location Manager sees, even one whose role is given Invoices create. Rejected: deciding by role name, which a rename would break.
+**Whose stock a user sees.** Admins and users not tied to a location see every location. Anyone tied to a location sees only its stock, with one exception: billing staff (who may make invoices) see every location when Settings → Inventory → "Billing staff tied to a location see every location's stock" is on. It is off by default. The switch never widens what a Location Manager sees, even one whose role is given Invoices create. Rejected: deciding by role name, which a rename would break.
 
 **What "own stock" covers.** The product list, product view, product search and scan, low stock, matrix items, the dashboard, the invoice and quotation edit screens, a quotation's convert-to-invoice screen and a purchase order's products give the location's count in the quantity field; the product total is not sent to them. A scoped user who may edit products cannot change a count on the form; they adjust their own location (see the Module 8 review entry). The export wrote totals at first; it now writes the location's count (see the Module 8 review entry).
 
@@ -90,7 +94,7 @@ Choices made where the plan left room. Newest first.
 
 **What the grid shows.** Active products against the turned-on locations, default first. Total is the sum of the columns shown, so it always adds up on screen; stock at a turned-off location is not in the grid (the product's own total on Products still counts it). A location that never held a product shows 0.
 
-**Low** means above zero and at or below the alert level at any location shown: the location's own level, else the product's, else 5. Zero is out of stock, not low, as in the Low stock report. **Refill** means a shop at zero (or never stocked) while a turned-on warehouse holds some. Its Transfer button suggests the default shop first, then by name, filled from the warehouse holding the most.
+**Low** means above zero and at or below the alert level at any location shown: the location's own level, else the product's, else 5. Zero is out of stock, not low, as in the Low stock report. **Refill** means a shop at zero (or never stocked) while a turned-on warehouse holds some. Its Transfer button suggests the default shop first, then by name, filled from the warehouse holding the most. For someone tied to a location the suggestion always has their location at one end; when none does, the row has no pre-filled Transfer.
 
 **Who.** A new view-only right, "Stock by location". No existing role gets it. Someone who sees one location (`stockScope`) gets only its column, even if they ask for another, and refill rows only into or out of it. The Transfer button shows only to people who may make transfers.
 
