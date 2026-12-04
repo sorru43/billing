@@ -94,7 +94,9 @@ export default function Dashboard() {
           <h2 className="text-2xl font-bold">
             {greeting}, {user?.firstName} {user?.lastName}
           </h2>
-          <p className="mt-1">{t('dash.welcome', 'Welcome back! Stay on top of your products and invoices today.')}</p>
+          <p className="mt-1" data-testid="dash-welcome">
+            {can('invoices') ? t('dash.welcome', 'Welcome back! Stay on top of your products and invoices today.') : t('dash.welcome_stock', 'Welcome back! Stay on top of your stock today.')}
+          </p>
           <div className="flex items-center gap-4 mt-3 text-sm">
             <span className="flex items-center gap-1">
               <Calendar size={16} /> {now.toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
@@ -158,9 +160,9 @@ export default function Dashboard() {
             {data.licencesExpiring && data.licencesExpiring.list.length > 0 && (
               <LicencesCard info={data.licencesExpiring} />
             )}
-            {(data.products || data.users !== undefined) && (
+            {(data.products?.stock_value !== undefined || data.users !== undefined) && (
               <Card title={t('dash.overview', 'Overview')} icon={<Users size={20} />}>
-                {data.products && <Stat icon={<Wallet size={18} />} label={t('dash.stock_value', 'Stock Value (Cost)')} value={money(data.products.stock_value, 0)} />}
+                {data.products?.stock_value !== undefined && <Stat icon={<Wallet size={18} />} label={t('dash.stock_value', 'Stock Value (Cost)')} value={money(data.products.stock_value, 0)} />}
                 {data.users !== undefined && <Stat icon={<Users size={18} />} label={t('dash.staff_users', 'Staff Users')} value={data.users} tone="blue" />}
               </Card>
             )}
