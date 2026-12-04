@@ -887,7 +887,9 @@ r.post('/:id/access/:userId', requireSuperAdmin, h(async (req, res) => {
 // Deleting an invoice puts its stock back where it was sold (reason invoice_delete), less what its
 // returns already took back (restocked or not, a return settled those units). Each line is its own
 // product, a matrix variant included; a product deleted since has no stock to put back.
-async function restockDeleted(client, inv, userId) {
+// `own`: staff tied to a location put it back there only, and are refused (not moved elsewhere) when it
+// is turned off, as a return is. Returns { error } before anything is written.
+async function restockDeleted(client, inv, userId, own) {
   const back = new Map();
   for (const it of inv.items || []) {
     if (it.productId && Number(it.quantity) > 0) back.set(it.productId, (back.get(it.productId) || 0) + Number(it.quantity));
@@ -899,15 +901,18 @@ async function restockDeleted(client, inv, userId) {
     for (const it of ret.items || []) if (back.has(it.productId)) back.set(it.productId, back.get(it.productId) - Number(it.quantity));
   }
   const ids = [...back.keys()].filter((id) => back.get(id) > 0).sort();
-  if (!ids.length) return;
+  if (!ids.length) return {};
   // back where it was sold, or (that location turned off since) the default receive location, as a return
-  const loc = await receiveLocation(client, null, inv.location_id || null);
-  if (loc.error) throw new Error(loc.error); // the default location is always on
+  const loc = await receiveLocation(client, own || null, inv.location_id || null, {
+    offMessage: own ? 'Your location is turned off: ask office staff' : null,
+  });
+  if (loc.error) return { error: loc.error };
   const ref = { type: 'invoice', id: inv.id, number: inv.invoice_number };
   for (const productId of ids) {
     const n = back.get(productId);
     await moveStock(client, { productId, locationId: loc.id, delta: n, reason: 'invoice_delete', ref, userId });
   }
+  return {};
 }
 
 // Delete invoice from active invoices table (Admin only).
@@ -928,7 +933,8 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
     if (pend > 0) {
       return { status: 409, message: `${pend.toFixed(2)} is still pending clearance on ${locked.invoice_number}. Mark the payment cleared, bounced or cancelled first.` };
     }
-    await restockDeleted(client, locked, req.user.id);
+    const back = await restockDeleted(client, locked, req.user.id, ownLocation(req));
+    if (back.error) return { status: 422, message: back.error };
     // Mark sales ledger record as deleted invoice, keeping the sale value permanently recorded
     await client.query(
       `UPDATE customer_sales_records SET invoice_deleted = true WHERE invoice_id = $1 OR (invoice_id IS NULL AND invoice_number = $2)`,

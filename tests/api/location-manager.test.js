@@ -1830,6 +1830,24 @@ describe('staff tied to a location', () => {
     }
   });
 
+  test("a tied user's delete of an invoice at their turned-off location is refused, and nothing changes", async () => {
+    const shopB = await location({ name: `Mgr Del Off ${seq++}`, type: 'shop' });
+    const p = await product([[shopB, 5]], { name: `Mgr Del Off Widget ${seq++}` });
+    const cashier = await tied(shopB, { invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
+    const inv = expectStatus(await admin.post('/invoices', { ...sale(p, 2), locationId: shopB.id }), 201).data;
+    expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: false }), 200);
+    try {
+      const refused = await cashier.del(`/invoices/${inv.id}`);
+      assert.equal(refused.status, 422);
+      assert.equal(refused.message, 'Your location is turned off: ask office staff');
+      assert.equal((await admin.get(`/invoices/${inv.id}`)).status, 200, 'the invoice is still there');
+      assert.equal(await at(p.id, shopB), 3, 'no stock moved');
+      assert.equal((await srv.db.query(`SELECT count(*)::int n FROM stock_movements WHERE reason = 'invoice_delete' AND ref_id = $1`, [inv.id])).rows[0].n, 0);
+    } finally {
+      expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: true }), 200);
+    }
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;
