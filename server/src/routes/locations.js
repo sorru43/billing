@@ -4,13 +4,16 @@ import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
-import { stockScope, seesPrices, ownLocation } from '../locationScope.js';
+import { stockScope, seesPrices, ownLocation, untiedOnly } from '../locationScope.js';
 import { loginSchema, insertUser, taken } from './users.js';
 
 // Warehouses and shops (Module 8). One location is the default: it takes stock when nothing else is
 // chosen, and it can be neither turned off nor deleted. A location with any history is turned off,
 // never deleted, so old invoices and movements keep pointing at it.
 const r = Router();
+// Staff tied to a location edit its own details only: which locations exist, which are on, which is the
+// default, whether one sells and who manages it decide what staff may see or do (plan §10.7).
+const TIED_NO = untiedOnly('Only an admin or office staff can add, delete, turn on or off, or set the default location');
 
 const text = (max) => z.string().trim().max(max).default('');
 const schema = z.object({
@@ -142,7 +145,7 @@ const values = (b, currentCanSell = false, currentManager = null) => [
   b.contactPerson, b.managerUserId === undefined ? currentManager : b.managerUserId, b.mapUrl, b.openingHours, b.type === 'shop' ? true : b.canSell ?? currentCanSell, b.notes, b.status,
 ];
 
-r.post('/', requirePerm('locations', 'create'), h(async (req, res) => {
+r.post('/', requirePerm('locations', 'create'), TIED_NO, h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   const bad = await managerProblem(b.managerUserId);
@@ -164,11 +167,17 @@ r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
   const b = validate(schema, req.body, res);
   if (!b) return;
+  const own = ownLocation(req);
+  if (own && req.params.id !== own) return fail(res, 403, 'You can only edit your own location');
   const bad = await managerProblem(b.managerUserId);
   if (bad) return fail(res, 422, bad, { managerUserId: bad });
-  const current = (await query(`SELECT is_default, can_sell, manager_user_id FROM locations WHERE id = $1`, [req.params.id])).rows[0];
+  const current = (await query(`SELECT type, status, is_default, can_sell, manager_user_id FROM locations WHERE id = $1`, [req.params.id])).rows[0];
   if (!current) return fail(res, 404, 'Location not found');
   const v = values(b, current.can_sell, current.manager_user_id);
+  if (own && v[12] !== current.manager_user_id) return fail(res, 403, "Only an admin or office staff can change a location's manager");
+  if (own && (b.type !== current.type || b.status !== current.status || v[15] !== current.can_sell)) {
+    return fail(res, 403, 'Only an admin or office staff can turn a location on or off or change whether it sells');
+  }
   if (current.is_default && !b.status) return fail(res, 422, 'The default location cannot be turned off', { status: 'Make another location the default first' });
   if (current.is_default && !v[15]) return fail(res, 422, 'The default location must sell', { canSell: 'Make another location the default first' });
   try {
@@ -214,7 +223,7 @@ r.post('/:id/manager-login', requirePerm('locations', 'edit'), requirePerm('user
   }
 }));
 
-r.patch('/:id/status', requirePerm('locations', 'edit'), h(async (req, res) => {
+r.patch('/:id/status', requirePerm('locations', 'edit'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
   if (typeof req.body?.status !== 'boolean') return fail(res, 422, 'Invalid status');
   const current = (await query(`SELECT is_default FROM locations WHERE id = $1`, [req.params.id])).rows[0];
@@ -226,7 +235,7 @@ r.patch('/:id/status', requirePerm('locations', 'edit'), h(async (req, res) => {
 }));
 
 // Make this the default location (takes stock and sells when nothing else is chosen).
-r.post('/:id/default', requirePerm('locations', 'edit'), h(async (req, res) => {
+r.post('/:id/default', requirePerm('locations', 'edit'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
   const result = await tx(async (client) => {
     const loc = (await client.query(`SELECT name, status, can_sell FROM locations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
@@ -240,7 +249,7 @@ r.post('/:id/default', requirePerm('locations', 'edit'), h(async (req, res) => {
   ok(res, null, `${result.name} is now the default location`);
 }));
 
-r.delete('/:id', requirePerm('locations', 'delete'), h(async (req, res) => {
+r.delete('/:id', requirePerm('locations', 'delete'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
   const result = await tx(async (client) => {
     const loc = (await client.query(`SELECT is_default FROM locations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
