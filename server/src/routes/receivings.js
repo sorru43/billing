@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { payVendor, useVendorCredit, localDay } from '../balance.js';
+import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
 import { ownLocation, seesPrices, withoutCosts } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
@@ -176,12 +176,13 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     // there, so the history and "Mark Unpaid" had nothing to show or reverse).
     if (b.status === 'paid' && round2(total) > 0) {
       const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
-      await client.query(
+      const pay = (await client.query(
         `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8) RETURNING id`,
         [`VPAY_${String(seq).padStart(6, '0')}`, vendorId, b.vendorName, round2(total), b.receivedDate,
          `Receiving ${rows[0].receiving_number}: saved as paid`, rows[0].id, req.user.id],
-      );
+      )).rows[0];
+      await recordVendorAllocations(client, pay.id, [{ id: rows[0].id, applied: round2(total) }], 0, req.user.id);
     }
     // Credit from an earlier vendor overpayment pays this receiving first.
     // (from a location, it pays this receiving only, never another location's)
@@ -207,26 +208,17 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (!['paid', 'unpaid', 'partial'].includes(status)) return fail(res, 422, 'Invalid status');
 
   if (status === 'unpaid') {
-    // "This was not paid after all": what was counted as paid is owed again, and the payment is
-    // reversed in the vendor's payment history (it used to stay there as if paid).
+    // "This was not paid after all": what was counted as paid is owed again. Cash taken against it is
+    // reversed in the payment history; what came from credit or ran on from another payment goes back to
+    // credit (balance.js unpayReceiving).
     const when = isIsoDate(req.body?.paymentDate) ? req.body.paymentDate : localDay();
-    const result = await tx(async (client) => {
-      const rcv = (await client.query(`SELECT * FROM receivings WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
-      if (!rcv) return { status: 404, message: 'Receiving not found' };
-      const paid = round2(Number(rcv.paid_amount) || 0);
-      if (!(paid > 0)) return { status: 422, message: 'Nothing has been paid on this receiving' };
-      await client.query(`UPDATE receivings SET status='unpaid', paid_amount=0 WHERE id=$1`, [rcv.id]);
-      const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
-      await client.query(
-        `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8)`,
-        [`VPAY_${String(seq).padStart(6, '0')}`, rcv.vendor_id, rcv.vendor_name, -paid, when,
-         `Receiving ${rcv.receiving_number} marked unpaid: payment reversed`, rcv.id, req.user?.id || null],
-      );
-      return { reversed: paid };
-    });
+    const result = await tx((client) => unpayReceiving(client, req.params.id, { date: when, userId: req.user?.id }));
     if (result.message) return fail(res, result.status, result.message);
-    return ok(res, result, `Vendor invoice marked unpaid: ${result.reversed.toFixed(2)} is owed again and reversed in the payment history`);
+    const how = [
+      result.reversed > 0 && `${result.reversed.toFixed(2)} reversed in the payment history`,
+      result.toCredit > 0 && `${result.toCredit.toFixed(2)} back to credit with the vendor`,
+    ].filter(Boolean).join(', ');
+    return ok(res, result, `Vendor invoice marked unpaid: ${result.owed.toFixed(2)} is owed again (${how})`);
   }
 
   const { rows } = await query(`SELECT * FROM receivings WHERE id=$1`, [req.params.id]);
@@ -264,13 +256,16 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   const payAmount = Math.min(due, requested);
   const newPaid = round2(currentPaid + payAmount);
   const newStatus = newPaid >= total ? 'paid' : 'partial';
-  await query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
-  const pSeq = (await query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
-  await query(
-    `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-     VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
-  );
+  await tx(async (client) => {
+    await client.query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
+    const pSeq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
+    const pay = (await client.query(
+      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
+    )).rows[0];
+    await recordVendorAllocations(client, pay.id, [{ id: rcv.id, applied: payAmount }], 0, req.user?.id);
+  });
   ok(res, null, `Vendor invoice status updated to ${newStatus}`);
 }));
 

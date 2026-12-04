@@ -1735,3 +1735,63 @@ describe('staff tied to a location', () => {
     }
   });
 });
+
+describe('vendor payment allocations', () => {
+  const vendorWith = async (n, name) => {
+    const p = await product([[main, 1]], { name: `Alloc ${name} ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Alloc ${name} ${seq++}` }), 201).data;
+    const receive = async (extra = {}) => expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: main.id, items: [{ productId: p.id, quantity: 1, cost: n }], ...extra,
+    }), 201).data;
+    return { v, receive };
+  };
+  const credit = async (v) => Number((await srv.db.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [v.id])).rows[0].credit_balance);
+  const reversals = async (r) => (await srv.db.query(`SELECT amount FROM vendor_payments WHERE receiving_id = $1 AND amount < 0`, [r.id])).rows.map((x) => Number(x.amount));
+
+  test("the admin's Mark Unpaid gives back to credit what came from credit or ran on, and reverses only cash", async () => {
+    const { v, receive } = await vendorWith(5, 'Unpay');
+    const [a, b] = [await receive(), await receive()];
+    expectStatus(await admin.patch(`/receivings/${a.id}/status`, { status: 'paid', amount: 100, paymentMethod: 'cash' }), 200);
+    assert.equal(await credit(v), 90);
+    const ranOn = expectStatus(await admin.patch(`/receivings/${b.id}/status`, { status: 'unpaid' }), 200).data;
+    assert.deepEqual([ranOn.toCredit, ranOn.reversed], [5, 0], 'the 100 was taken against the other receiving');
+    assert.equal(await credit(v), 95);
+    assert.deepEqual(await reversals(b), []);
+    const c = await receive();
+    assert.equal(await credit(v), 85, 'credit pays the new receiving, and b again');
+    const fromCredit = expectStatus(await admin.patch(`/receivings/${c.id}/status`, { status: 'unpaid' }), 200).data;
+    assert.deepEqual([fromCredit.toCredit, fromCredit.reversed], [5, 0]);
+    assert.equal(await credit(v), 90, 'the credit it spent is back, not lost');
+    const cash = expectStatus(await admin.patch(`/receivings/${a.id}/status`, { status: 'unpaid' }), 200).data;
+    assert.deepEqual([cash.toCredit, cash.reversed], [0, 5], 'taken against it: reversed as a payment');
+    assert.deepEqual(await reversals(a), [-5]);
+    assert.equal(await credit(v), 90);
+  });
+
+  test('the migration fills allocations for payments from before them, once', async () => {
+    const { v, receive } = await vendorWith(10, 'Backfill');
+    const [a, b] = [await receive(), await receive()];
+    expectStatus(await admin.patch(`/receivings/${a.id}/status`, { status: 'paid', amount: 25, paymentMethod: 'cash' }), 200);
+    const c = await receive({ status: 'paid' });
+    expectStatus(await admin.post(`/vendors/${v.id}/payments`, { amount: 3, paymentMethod: 'cash' }), 200);
+    assert.equal(await credit(v), 8);
+    const rows = async () => (await srv.db.query(
+      `SELECT a.receiving_id, a.amount, a.spent, a.to_credit FROM vendor_payment_allocations a JOIN vendor_payments p ON p.id = a.payment_id
+        WHERE p.vendor_id = $1 AND NOT a.from_credit ORDER BY p.created_at, a.to_credit, a.receiving_id`,
+      [v.id],
+    )).rows.map((x) => [x.receiving_id, Number(x.amount), Number(x.spent), x.to_credit]);
+    // as a database looked before the table: the payments with no allocation
+    await srv.db.query(`DELETE FROM vendor_payment_allocations WHERE payment_id IN (SELECT id FROM vendor_payments WHERE vendor_id = $1)`, [v.id]);
+    srv.migrate();
+    const once = await rows();
+    assert.deepEqual(once, [
+      [a.id, 10, 0, false], [null, 15, 10, true], // the 25 on a: a's 10, the rest to credit, 10 of it since spent (on b)
+      [c.id, 10, 0, false], // saved as paid
+      [null, 3, 0, true], // on account: still credit
+    ]);
+    assert.equal(once.filter((x) => x[3]).reduce((t, x) => t + x[1] - x[2], 0), await credit(v), 'unspent credit rows match the credit held');
+    srv.migrate();
+    assert.deepEqual(await rows(), once, 'a second run changes nothing');
+    assert.ok(b.id);
+  });
+});
