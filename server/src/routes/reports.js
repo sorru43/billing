@@ -732,10 +732,12 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
   const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view', prices)));
   const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create', prices)]));
   // names for the "By" filter of the stock movement and transfer reports
-  const users = types['stock-movement'] || types.transfers ? await activeUserOptions(ownLocation(req)) : [];
+  // the movement report follows whose stock the user sees; the transfer report, where they may move it
+  const users = types['stock-movement'] ? await activeUserOptions((await stockScope(req))?.id ?? null) : [];
+  const transferUsers = types.transfers ? await activeUserOptions(ownLocation(req)) : [];
   // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
   const stockLocation = await stockScope(req);
-  ok(res, { types, canSend, users, stockLocation, defaultRecipient: req.user.email || '' });
+  ok(res, { types, canSend, users, transferUsers, stockLocation, defaultRecipient: req.user.email || '' });
 }));
 
 // Any report on screen (the Sales report has its own richer GET /sales).

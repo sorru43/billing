@@ -144,7 +144,7 @@ export default function Reports() {
   });
   const [productText, setProductText] = useState('');
   const productSearch = useDebounced(productText.trim());
-  const [users, setUsers] = useState([]);
+  const [users, setUsers] = useState({ movements: [], transfers: [] });
   // the one location whose stock this user's stock reports show (server stockScope), else null
   const [stockLocation, setStockLocation] = useState(null);
   const locations = useLocationOptions();
@@ -156,7 +156,7 @@ export default function Reports() {
       .get('/reports/types')
       .then(({ data }) => {
         setTypes(data.types);
-        setUsers(data.users || []);
+        setUsers({ movements: data.users || [], transfers: data.transferUsers || [] });
         setStockLocation(data.stockLocation || null);
         setCanSend(data.canSend || {});
         setEmailTo(data.defaultRecipient || '');
@@ -722,7 +722,7 @@ export default function Reports() {
                   {pick('reason', 'Reason', 'r-reason', 'Any reason', Object.entries(REASON_LABELS).map(([id, name]) => ({ id, name })))}
                 </>
               )}
-              {(reportType === 'stock-movement' || reportType === 'transfers') && pick('userId', 'By', 'r-user', 'Anyone', users)}
+              {(reportType === 'stock-movement' || reportType === 'transfers') && pick('userId', 'By', 'r-user', 'Anyone', reportType === 'transfers' ? users.transfers : users.movements)}
 
               {reportType === 'low-stock' && (
                 <Field label="Low Stock Threshold (blank = each product's own alert level)" htmlFor="r-th">
