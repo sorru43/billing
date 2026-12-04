@@ -147,12 +147,15 @@ describe('Create manager login', () => {
     const gone = await fx.staff(admin, srv.url, { products: { view: true } });
     await srv.db.query(`UPDATE users SET status = false WHERE username = $1`, [gone.username]);
     const options = (await admin.get('/locations/managers')).data;
-    const logins = options.map((u) => u.login);
-    assert.ok(logins.includes(active.username));
-    assert.ok(!logins.includes(gone.username));
-    assert.ok(!logins.includes(ADMIN.email), 'staff only');
+    const idOf = async (username) => (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [username])).rows[0].id;
+    const activeId = await idOf(active.username);
+    const ids = options.map((u) => u.id);
+    assert.ok(ids.includes(activeId));
+    assert.ok(!ids.includes(await idOf(gone.username)));
+    const adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
+    assert.ok(!ids.includes(adminId), 'staff only');
 
-    const pick = options.find((u) => u.login === active.username);
+    const pick = options.find((u) => u.id === activeId);
     const body = { code: loc.code, name: loc.name, type: 'warehouse', managerUserId: pick.id };
     assert.equal(expectStatus(await admin.put(`/locations/${loc.id}`, body), 200).data.managerUserId, pick.id);
     const { managerUserId, ...withoutManager } = body;
@@ -162,6 +165,162 @@ describe('Create manager login', () => {
 
     const plain = await fx.staff(admin, srv.url, { locations: { view: true } });
     assert.equal((await plain.get('/locations/managers')).status, 403);
+  });
+
+  test('the manager picker sends only the id, name, tied location and whether they hold the Location Manager role', async () => {
+    const loc = await location({ name: 'Mgr Picker Shape', type: 'shop' });
+    const body = loginBody({ firstName: 'Shape', lastName: 'Check', email: `shape${seq++}@test.local` });
+    const made = expectStatus(await admin.post(`/locations/${loc.id}/manager-login`, body), 201).data;
+    const other = await fx.staff(admin, srv.url, { products: { view: true } });
+    const options = (await admin.get('/locations/managers')).data;
+    const mgr = options.find((u) => u.id === made.managerUserId);
+    assert.deepEqual(mgr, { id: made.managerUserId, name: 'Shape Check', locationId: loc.id, isLocationManager: true });
+    const plain = options.find((u) => u.name === 'Staff' && u.isLocationManager === false && u.locationId === null);
+    assert.ok(plain, `a user without the role: ${other.username}`);
+    for (const u of options) assert.deepEqual(Object.keys(u).sort(), ['id', 'isLocationManager', 'locationId', 'name']);
+    assert.ok(!JSON.stringify(options).includes(body.username) && !JSON.stringify(options).includes(body.email), 'no logins or emails');
+  });
+
+  test('on a location that already has a manager, a second login takes over the location; the first keeps their own login and tie', async () => {
+    const loc = await location({ name: 'Mgr Second Login', type: 'shop' });
+    const first = expectStatus(await admin.post(`/locations/${loc.id}/manager-login`, loginBody()), 201).data.managerUserId;
+    const second = expectStatus(await admin.post(`/locations/${loc.id}/manager-login`, loginBody()), 201).data.managerUserId;
+    assert.notEqual(first, second);
+    assert.equal((await admin.get(`/locations/${loc.id}`)).data.managerUserId, second);
+    const kept = (await srv.db.query(`SELECT location_id, status FROM users WHERE id = $1`, [first])).rows[0];
+    assert.deepEqual(kept, { location_id: loc.id, status: true });
+  });
+});
+
+describe('a location with users tied to it', () => {
+  test("can't be deleted while users are tied to it, and says how many; the manager stays on their own stock", async () => {
+    const loc = await location({ name: 'Mgr Delete Me', type: 'shop' });
+    const mgr = await manager(loc);
+    const other = await fx.staff(admin, srv.url, { products: { view: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [loc.id, other.username]);
+    const r = await admin.del(`/locations/${loc.id}`);
+    assert.equal(r.status, 422);
+    assert.equal(r.message, '2 users are tied to this location. Move them to another location on the Users screen first.');
+    assert.deepEqual((await mgr.get('/products', { limit: 1 })).data.stockLocation, { id: loc.id, name: 'Mgr Delete Me' }, 'still scoped');
+
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, other.username]);
+    const one = await admin.del(`/locations/${loc.id}`);
+    assert.equal(one.message, '1 user is tied to this location. Move them to another location on the Users screen first.');
+    const me = (await mgr.get('/auth/me')).data.user;
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE id = $2`, [shop.id, me.id]);
+    expectStatus(await admin.del(`/locations/${loc.id}`), 200, 'nobody tied: deleted');
+    assert.equal((await srv.db.query(`SELECT location_id FROM users WHERE id = $1`, [me.id])).rows[0].location_id, shop.id, 'the move was kept');
+  });
+
+  test('the database refuses to delete a location a user is tied to, rather than untie them', async () => {
+    const loc = await location({ name: 'Mgr DB Guard', type: 'shop' });
+    await manager(loc);
+    await assert.rejects(srv.db.query(`DELETE FROM locations WHERE id = $1`, [loc.id]), /violates foreign key constraint/);
+  });
+
+  test('a tie to a location whose row is gone sees no stock rather than every location', async () => {
+    const loc = await location({ name: 'Mgr Vanishing', type: 'shop' });
+    const mgr = await manager(loc);
+    const p = await product([[wh1, 12]], { name: 'Mgr Fail Closed Item' });
+    const c = await srv.db.connect();
+    try {
+      // what the old delete left behind: users still pointing at a missing row
+      await c.query(`SET session_replication_role = replica`);
+      await c.query(`UPDATE locations SET manager_user_id = NULL WHERE id = $1`, [loc.id]);
+      await c.query(`DELETE FROM locations WHERE id = $1`, [loc.id]);
+    } finally {
+      await c.query(`SET session_replication_role = DEFAULT`);
+      c.release();
+    }
+    const view = expectStatus(await mgr.get(`/products/${p.id}`), 200).data;
+    assert.equal(view.quantity, 0, 'not the 12 at WH1');
+    assert.equal(view.stockLocation.id, loc.id);
+    assert.deepEqual((await mgr.get(`/products/${p.id}/stock`)).data.locations, []);
+    assert.equal((await mgr.get(`/products/${p.id}/stock`)).data.total, null);
+    assert.deepEqual((await mgr.get('/stock', { q: 'Mgr Fail Closed' })).data.locations, []);
+    assert.equal((await move(mgr, wh1, shop, [[p, 1]])).status, 403, 'no transfers between other locations');
+  });
+});
+
+describe('a Location Manager must be tied to a location', () => {
+  test('creating one without a location, untying one, or giving the role to an untied user is refused', async () => {
+    const role = await managerRole();
+    const body = { firstName: 'Loose', username: `loose${Date.now().toString(36)}`, password: 'Loose-User-12345', roleId: role.id };
+    const none = await admin.post('/users', body);
+    assert.equal(none.status, 422);
+    assert.equal(none.body.errors.locationId, 'A Location Manager must be tied to a location');
+    assert.equal((await admin.post('/users', { ...body, locationId: '' })).status, 422);
+
+    const u = expectStatus(await admin.post('/users', { ...body, locationId: shop.id }), 201).data;
+    const { password, ...rest } = body;
+    const untie = await admin.put(`/users/${u.id}`, { ...rest, locationId: '' });
+    assert.equal(untie.status, 422);
+    assert.equal(untie.body.errors.locationId, 'A Location Manager must be tied to a location');
+    assert.equal((await srv.db.query(`SELECT location_id FROM users WHERE id = $1`, [u.id])).rows[0].location_id, shop.id);
+    expectStatus(await admin.put(`/users/${u.id}`, { ...rest, lastName: 'Kept' }), 200, 'an edit without the location keeps it');
+
+    const otherRole = expectStatus(await admin.post('/roles', { roleName: `Mgr Plain ${seq++}`, status: true }), 201).data;
+    const plain = expectStatus(await admin.post('/users', { ...body, username: `plain${Date.now().toString(36)}`, roleId: otherRole.id }), 201, 'other roles need no location').data;
+    const promote = await admin.put(`/users/${plain.id}`, { ...rest, username: plain.username, roleId: role.id });
+    assert.equal(promote.status, 422, 'the role on an untied user');
+    expectStatus(await admin.put(`/users/${plain.id}`, { ...rest, username: plain.username, roleId: role.id, locationId: wh1.id }), 200, 'with a location');
+  });
+});
+
+describe('prices for a Location Manager', () => {
+  test('no cost or price levels on products, matrix items or the dashboard; billing staff and the admin keep them', async () => {
+    const mgr = await manager(shop);
+    const p = await product([[shop, 3]], { name: 'Mgr Priced Widget' });
+    const m = expectStatus(await admin.post('/matrices', {
+      name: `Mgr Priced Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint'],
+      cost: 5, selling_price: 10, top_customer_price: 9, jobber_price: 8,
+      variants: [{ option1: 'Mint', quantity: 2, cost: 5, selling_price: 10, top_customer_price: 9, jobber_price: 8 }],
+    }), 201).data;
+    const priceKeys = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
+    const noPrices = (o, what) => priceKeys.forEach((k) => assert.equal(o[k], undefined, `${what}: ${k}`));
+
+    noPrices((await mgr.get('/products', { search: 'Mgr Priced Widget' })).data.products[0], 'list');
+    noPrices((await mgr.get(`/products/${p.id}`)).data, 'view');
+    noPrices((await mgr.get('/products/search', { q: 'Mgr Priced Widget' })).data.find((x) => x.id === p.id), 'search');
+    const barcode = 'MGRPRICE' + seq++;
+    await srv.db.query(`UPDATE products SET barcode = $1 WHERE id = $2`, [barcode, p.id]);
+    noPrices((await mgr.get('/products/scan', { code: barcode })).data.product, 'scan');
+    const low = (await mgr.get('/products/low-stock', { show: 'all' })).data.products.find((x) => x.id === p.id);
+    noPrices(low, 'low stock');
+    noPrices((await mgr.get('/matrices', { search: 'Mgr Priced Matrix' })).data.matrices[0], 'matrix list');
+    const mv = (await mgr.get(`/matrices/${m.id}`)).data;
+    noPrices(mv, 'matrix view');
+    mv.variants.forEach((v) => noPrices(v, 'variant'));
+    const stock = JSON.stringify((await mgr.get(`/products/${p.id}/stock`)).data);
+    assert.ok(!/"(cost|selling_price|top_customer_price|jobber_price)"/.test(stock), 'product stock');
+    const dash = (await mgr.get('/dashboard')).data;
+    assert.equal(dash.products.stock_value, undefined, 'no stock value at cost');
+    assert.equal((await mgr.get('/auth/me')).data.seesPrices, false);
+
+    assert.equal((await admin.get(`/products/${p.id}`)).data.cost, 5);
+    assert.ok((await admin.get('/dashboard')).data.products.stock_value !== undefined);
+    const cashier = await fx.staff(admin, srv.url, { products: { view: true }, invoices: { create: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, cashier.username]);
+    assert.equal((await cashier.get(`/products/${p.id}`)).data.selling_price, 10, 'billing staff tied to a shop still see prices');
+    assert.equal((await cashier.get('/auth/me')).data.seesPrices, true);
+  });
+
+  test('a manager who may edit products saves without prices and the stored ones stay', async () => {
+    const role = await managerRole();
+    const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
+    const p = await product([[shop, 5]], { name: 'Mgr Keep Prices' });
+    const mgr = await manager(shop);
+    try {
+      expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, products: { view: true, create: true, edit: true, delete: false } } }), 200);
+      expectStatus(await mgr.put(`/products/${p.id}`, { name: 'Mgr Keep Prices', category_id: cat.id, description: 'from the shop', cost: 0, selling_price: 0 }), 200, 'edit');
+      const saved = (await admin.get(`/products/${p.id}`)).data;
+      assert.deepEqual([saved.cost, saved.selling_price, saved.top_customer_price, saved.jobber_price, saved.description], [5, 10, 10, 10, 'from the shop']);
+      const made = expectStatus(await mgr.post('/products', { name: `Mgr New No Price ${seq++}`, category_id: cat.id, quantity: 2 }), 201, 'create').data;
+      const fresh = (await admin.get(`/products/${made.id}`)).data;
+      assert.deepEqual([fresh.cost, fresh.selling_price, fresh.quantity], [0, 0, 2]);
+    } finally {
+      expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
+    }
   });
 });
 
@@ -230,7 +389,12 @@ describe('own stock', () => {
     const mgr = await manager(shop);
     try {
       expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, products: { view: true, create: false, edit: true, delete: false } } }), 200);
-      expectStatus(await mgr.put(`/products/${p.id}`, { name: p.name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: 8 }), 200);
+      const body = { name: p.name, category_id: cat.id, quantity: 8 };
+      assert.equal((await mgr.put(`/products/${p.id}`, body)).status, 403, 'a new count needs Stock adjustments');
+      expectStatus(await admin.put(`/roles/${role.id}/permissions`, {
+        permissions: { ...perms, products: { view: true, create: false, edit: true, delete: false }, stock_adjustments: { view: false, create: true, edit: false, delete: false } },
+      }), 200);
+      expectStatus(await mgr.put(`/products/${p.id}`, body), 200);
       const rows = (await srv.db.query(`SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0 ORDER BY quantity`, [p.id])).rows;
       assert.deepEqual(rows, [{ location_id: shop.id, quantity: 8 }, { location_id: wh1.id, quantity: 40 }]);
     } finally {
@@ -272,7 +436,9 @@ describe('users tied to a location', () => {
     assert.equal(u.locationId, wh1.id);
     const { password, locationId, ...rest } = body;
     assert.equal(expectStatus(await admin.put(`/users/${u.id}`, { ...rest, lastName: 'Again' }), 200).data.locationId, wh1.id);
-    assert.equal(expectStatus(await admin.put(`/users/${u.id}`, { ...rest, locationId: '' }), 200).data.locationId, null);
+    const plainRole = expectStatus(await admin.post('/roles', { roleName: `Mgr Tied Plain ${seq++}`, status: true }), 201).data;
+    assert.equal(expectStatus(await admin.put(`/users/${u.id}`, { ...rest, roleId: plainRole.id, locationId: '' }), 200).data.locationId, null, 'blank unties (not a manager)');
+    expectStatus(await admin.put(`/users/${u.id}`, { ...rest, locationId: wh1.id }), 200);
 
     const off = await location({ name: 'Mgr Off WH' });
     expectStatus(await admin.patch(`/locations/${off.id}/status`, { status: false }), 200);
@@ -291,7 +457,10 @@ describe('matrix grid on New Transfer', () => {
         option1, option2, quantity, cost: 5, selling_price: 10, top_customer_price: 9, jobber_price: 8,
       })),
     }), 201, 'matrix').data;
-    assert.ok((await admin.get('/transfers/matrices')).data.some((x) => x.id === m.id));
+    const listed = async (loc) => (await admin.get('/transfers/matrices', { locationId: loc.id })).data.some((x) => x.id === m.id);
+    assert.ok(await listed(main), 'stock at From');
+    assert.ok(!(await listed(wh1)), 'nothing at WH1 yet');
+    assert.equal((await admin.get('/transfers/matrices')).status, 422, 'From is needed');
 
     // the quantities typed on the matrix are totals at the default receive location (the default)
     const grid = expectStatus(await admin.get('/transfers/stock', { locationId: main.id, matrixId: m.id }), 200).data;
@@ -306,12 +475,13 @@ describe('matrix grid on New Transfer', () => {
     expectStatus(await move(admin, main, wh1, [[mintS, 4], [mangoS, 3]]), 201, 'grid lines');
     const after = (await admin.get('/transfers/stock', { locationId: wh1.id, matrixId: m.id })).data.variants;
     assert.deepEqual(Object.fromEntries(after.filter((v) => v.quantity).map((v) => [`${v.option1}/${v.option2}`, v.quantity])), { 'Mint/S': 4, 'Mango/S': 3 });
+    assert.ok(await listed(wh1), 'listed at WH1 once it holds some');
     const over = await move(admin, main, wh1, [[mintS, 3]]);
     assert.equal(over.status, 422, 'more than From holds');
 
     assert.equal((await admin.get('/transfers/stock', { locationId: main.id, matrixId: 'nope' })).status, 404);
     const viewer = await fx.staff(admin, srv.url, { transfers: { view: true } });
-    assert.equal((await viewer.get('/transfers/matrices')).status, 403);
+    assert.equal((await viewer.get('/transfers/matrices', { locationId: main.id })).status, 403);
     assert.equal((await viewer.get('/transfers/stock', { locationId: main.id, matrixId: m.id })).status, 403);
   });
 });
