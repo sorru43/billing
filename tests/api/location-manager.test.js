@@ -1840,4 +1840,15 @@ describe('vendor payment allocations', () => {
     assert.deepEqual(await rows(), once, 'a second run changes nothing');
     assert.ok(b.id);
   });
+
+  test("a payment for another vendor's receiving is refused and records nothing", async () => {
+    const one = await vendorWith(5, 'Mine');
+    const other = await vendorWith(5, 'Theirs');
+    const theirs = await other.receive();
+    const r = await admin.post(`/vendors/${one.v.id}/payments`, { amount: 5, paymentMethod: 'cash', receivingId: theirs.id });
+    assert.equal(r.status, 422);
+    assert.equal(r.message, "That receiving isn't one of this vendor's receivings");
+    assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE vendor_id = $1`, [one.v.id])).rows[0].n, 0);
+    assert.equal((await srv.db.query(`SELECT status FROM receivings WHERE id = $1`, [theirs.id])).rows[0].status, 'unpaid');
+  });
 });

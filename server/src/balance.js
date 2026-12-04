@@ -585,6 +585,10 @@ export async function unpayReceiving(client, receivingId, { date, userId }) {
 export async function payVendor(client, { vendorId, amount, method, date, reference = '', notes = '', userId, receivingId, onlyAt = null }) {
   const vendor = await lockOwner(client, 'vendor', vendorId);
   if (!vendor) return { error: 'Vendor not found', status: 404 };
+  if (receivingId) {
+    const own = (await client.query(`SELECT vendor_id FROM receivings WHERE id = $1`, [receivingId])).rows[0];
+    if (!own || own.vendor_id !== vendor.id) return { error: "That receiving isn't one of this vendor's receivings", status: 422 };
+  }
   if (onlyAt) {
     const bill = (await client.query(
       `SELECT total, coalesce(paid_amount, 0) AS paid_amount FROM receivings WHERE id = $1 AND vendor_id = $2 AND location_id = $3 FOR UPDATE`,
