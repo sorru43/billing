@@ -368,6 +368,7 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     await go('/admin/customers', pg);
     await row(customer.name, pg).first().waitFor();
     await noMoney('customers');
+    assert.equal(await pg.getByLabel('Credit limit').count(), 0, 'no credit filter');
     assert.equal(await pg.getByRole('link', { name: /UI Mgr Owing Customer/ }).count(), 0, 'no link to the statement');
     // the role's billing rights don't reach a Location Manager: no nav, no pages, no invoice figures
     await go('/admin/dashboard', pg);

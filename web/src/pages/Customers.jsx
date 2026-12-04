@@ -516,11 +516,13 @@ export default function Customers() {
         )}
       </PageHeader>
       <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by name, company, email or phone..." limit={list.limit} onLimit={list.setLimit}>
-        <select aria-label="Credit limit" value={list.filter('credit')} onChange={(e) => list.setFilter('credit', e.target.value)}
-          className="border border-gray-300 px-3 py-2 rounded-md bg-white text-gray-950 focus:outline-none focus:ring-2 focus:ring-purple-600">
-          <option value="">All customers</option>
-          <option value="near">Over / near limit (90%+)</option>
-        </select>
+        {seesPrices && (
+          <select aria-label="Credit limit" value={list.filter('credit')} onChange={(e) => list.setFilter('credit', e.target.value)}
+            className="border border-gray-300 px-3 py-2 rounded-md bg-white text-gray-950 focus:outline-none focus:ring-2 focus:ring-purple-600">
+            <option value="">All customers</option>
+            <option value="near">Over / near limit (90%+)</option>
+          </select>
+        )}
       </ListToolbar>
       <Table headers={headers}>
         {!list.loading &&
