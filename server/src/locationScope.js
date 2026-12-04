@@ -29,6 +29,12 @@ export const ownLocation = (req) => {
   if (!req || req.user.user_type === 1) return null;
   return req.user.location_id || (untiedManager(req) ? NO_LOCATION.id : null);
 };
+// REQ-8.10: a Location Manager runs a location's stock and never bills, whatever billing rights their role
+// was given. Their invoices, quotations and returns are read-only (and without prices).
+export const NO_BILLING = "A Location Manager can't bill; ask office staff";
+export const notManager = (req, res, next) =>
+  req.user.user_type !== 1 && req.user.is_location_manager === true ? res.status(403).json({ success: false, message: NO_BILLING }) : next();
+
 // What decides what a location's staff may see or do (inventory settings, roles, locations) is for an
 // admin or untied office staff: someone tied to a location never changes it, whatever their role holds.
 export const untiedOnly = (message) => (req, res, next) =>

@@ -7,7 +7,7 @@ import { useCustomerCredit, lockInvoice, pendingOnInvoice } from '../balance.js'
 import { startRetentionWindow } from '../archive.js';
 import { returnMoney, moneyPaid } from '../returnMoney.js';
 import { moveStock, receiveLocation } from '../stock.js';
-import { ownLocation } from '../locationScope.js';
+import { ownLocation, notManager } from '../locationScope.js';
 
 // Returns against an invoice. Items come back at the price the customer actually
 // paid on that invoice (never today's list price), optionally back into stock.
@@ -110,7 +110,7 @@ r.get('/:id', requirePerm('returns', 'view'), h(async (req, res) => {
   ok(res, out(rows[0]));
 }));
 
-r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
+r.post('/', requirePerm('returns', 'create'), notManager, h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   // staff tied to a location take returns back there only, wherever the invoice sold from

@@ -75,7 +75,9 @@ export async function applyPriceRules(client, req, b, byId, saved = null, quoted
     if (agreed.get(it.productId)?.some((a) => a.rate === rate && disc <= round2(a.unit * it.quantity) + 0.001)) return;
     const auto = rateOf(it.productId);
     if (rate !== auto && !kept.get(it.productId)?.has(rate)) {
-      errors[`items.${idx}.rate`] = `Your role can't change prices: "${p.name}" is ${auto.toFixed(2)}. Remove the line and add it again.`;
+      errors[`items.${idx}.rate`] = seesPrices(req)
+        ? `Your role can't change prices: "${p.name}" is ${auto.toFixed(2)}. Remove the line and add it again.`
+        : `Your role can't change prices on "${p.name}". Remove the line and add it again.`;
     } else if (round2(it.discount) > 0) {
       errors[`items.${idx}.rate`] = `Your role can't give discounts on "${p.name}"`;
     }

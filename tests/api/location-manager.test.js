@@ -7,6 +7,15 @@ import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
 
+// A few checks call server modules directly. db.js is pointed at a database that does not exist, so a
+// call that reads one fails (the server under test gets its own env from startServer).
+process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
+process.env.JWT_SECRET ||= 'test-secret-test-secret-test-secret-0123456789';
+process.env.SETTINGS_ENC_KEY ||= '0'.repeat(64);
+const { seesPrices, NO_BILLING } = await import('../../server/src/locationScope.js');
+const { applyPriceRules } = await import('../../server/src/invoiceLines.js');
+const { pool } = await import('../../server/src/db.js');
+
 let srv;
 let admin;
 let main; // the default location
@@ -51,6 +60,7 @@ before(async () => {
 });
 after(async () => {
   await srv?.stop();
+  await pool.end();
 });
 
 describe('the Location Manager role', () => {
@@ -264,6 +274,19 @@ describe('a Location Manager must be tied to a location', () => {
 });
 
 describe('prices for a Location Manager', () => {
+  test("a changed price is refused without saying the price to someone who doesn't see prices", async () => {
+    const noDb = { query: () => assert.fail('no database read') };
+    const byId = new Map([['p1', { id: 'p1', name: 'Mgr Rule Widget', selling_price: '12.00' }]]);
+    const refusal = async (user) => {
+      const b = { customerId: null, priceLevel: 'selling', items: [{ productId: 'p1', quantity: 1, rate: 10, discount: 0 }] };
+      return (await applyPriceRules(noDb, { user: { id: 'u', user_type: 2, ...user }, permissions: {} }, b, byId))['items.0.rate'];
+    };
+    const mgr = await refusal({ is_location_manager: true });
+    assert.equal(mgr, `Your role can't change prices on "Mgr Rule Widget". Remove the line and add it again.`);
+    assert.doesNotMatch(mgr, /\d/);
+    assert.match(await refusal({ is_location_manager: false }), /is 12\.00\./, 'other staff are told the price');
+  });
+
   test('no cost or price levels on products, matrix items or the dashboard; billing staff and the admin keep them', async () => {
     const mgr = await manager(shop);
     const p = await product([[shop, 3]], { name: 'Mgr Priced Widget' });
@@ -1017,8 +1040,46 @@ describe('staff tied to a location', () => {
     try {
       await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
       const r = await mgr.post('/invoices', { ...sale(p, 1), locationId: main.id });
-      assert.equal(r.status, 422);
+      assert.equal(r.status, 403);
+      assert.equal(r.message, NO_BILLING);
       assert.equal(await at(p.id, main), 5);
+    } finally {
+      await mgr.restore();
+    }
+  });
+
+  test("a Location Manager can't bill whatever billing rights the role holds, and still views", async () => {
+    const p = await product([[shop, 5]], { name: `Mgr No Billing ${seq++}` });
+    const inv = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
+    const q = expectStatus(await admin.post('/quotations', {
+      quoteDate: today(), customerName: 'Quote Walk-in', customerId: null, priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10, discount: 0 }],
+    }), 201).data;
+    const all = { view: true, create: true, edit: true, delete: true };
+    const mgr = await fx.locationManager(admin, srv.url, shop, {
+      invoices: all, invoices_unpaid: all, invoices_paid: all, invoice_history: { view: true }, quotations: all, returns: all, customers: { view: true },
+    });
+    try {
+      const calls = [
+        ['POST /invoices', () => mgr.post('/invoices', { ...sale(p, 1), locationId: shop.id })],
+        ['PUT /invoices/:id', () => mgr.put(`/invoices/${inv.id}`, { ...sale(p, 2), locationId: shop.id })],
+        ['PATCH /invoices/:id/status', () => mgr.patch(`/invoices/${inv.id}/status`, { status: 'paid' })],
+        ['DELETE /invoices/:id', () => mgr.del(`/invoices/${inv.id}`)],
+        ['POST /quotations', () => mgr.post('/quotations', { quoteDate: today(), customerName: 'Nope', priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10 }] })],
+        ['PUT /quotations/:id', () => mgr.put(`/quotations/${q.id}`, { quoteDate: today(), customerName: 'Nope', priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10 }] })],
+        ['POST /quotations/:id/status', () => mgr.post(`/quotations/${q.id}/status`, { status: 'accepted' })],
+        ['POST /quotations/:id/duplicate', () => mgr.post(`/quotations/${q.id}/duplicate`, {})],
+        ['DELETE /quotations/:id', () => mgr.del(`/quotations/${q.id}`)],
+        ['POST /returns', () => mgr.post('/returns', { invoiceId: inv.id, settlement: 'refund', items: [{ productId: p.id, quantity: 1 }] })],
+      ];
+      for (const [what, call] of calls) {
+        const r = await call();
+        assert.equal(r.status, 403, what);
+        assert.equal(r.message, NO_BILLING, what);
+      }
+      assert.equal(await at(p.id, shop), 4, 'no stock moved');
+      expectStatus(await mgr.get(`/invoices/${inv.id}`), 200, 'the invoice is still theirs to view');
+      expectStatus(await admin.get(`/quotations/${q.id}`), 200, 'the quotation is still there');
+      expectStatus(await admin.get(`/invoices/${inv.id}`), 200, 'the invoice is still there');
     } finally {
       await mgr.restore();
     }

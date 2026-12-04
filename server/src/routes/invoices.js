@@ -17,7 +17,7 @@ import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, edit
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
-import { ownLocation } from '../locationScope.js';
+import { ownLocation, notManager } from '../locationScope.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -413,7 +413,7 @@ r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
   res.send(pdf);
 }));
 
-r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
+r.post('/', requirePerm('invoices', 'create'), notManager, h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   // Admin setting: allow selling more than is in stock (stock then goes below zero until received).
@@ -553,7 +553,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   ok(res, { ...fullOut(result.invoice), pricesRemembered: result.remembered, pendingAmount: result.pendingAmount }, msg, 201);
 }));
 
-r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
+r.patch('/:id/status', requirePerm('invoices', 'edit'), notManager, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const status = req.body?.status;
   if (!['paid', 'unpaid', 'partial'].includes(status)) return fail(res, 422, 'Invalid status');
@@ -697,7 +697,7 @@ async function madeElsewhere(client, req, inv) {
   return `This invoice was made at ${name}; only staff there or an admin can change it`;
 }
 
-r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
+r.put('/:id', requirePerm('invoices', 'edit'), notManager, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const b = validate(schema, req.body, res);
   if (!b) return;
@@ -879,7 +879,7 @@ r.post('/:id/access/:userId', requireSuperAdmin, h(async (req, res) => {
 
 // Delete invoice from active invoices table (Admin only).
 // Sale record is permanently retained in customer_sales_records so total sale value is never lost.
-r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
+r.delete('/:id', requirePerm('invoices', 'delete'), notManager, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
