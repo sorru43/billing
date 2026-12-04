@@ -813,6 +813,8 @@ CREATE TABLE IF NOT EXISTS stock_movements (
 );
 CREATE INDEX IF NOT EXISTS stock_mov_prod_idx ON stock_movements(product_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS stock_mov_loc_idx ON stock_movements(location_id, created_at DESC);
+-- the stock movement report by date across all locations
+CREATE INDEX IF NOT EXISTS stock_mov_created_idx ON stock_movements(created_at DESC);
 
 CREATE SEQUENCE IF NOT EXISTS transfer_number_seq START 1;
 CREATE TABLE IF NOT EXISTS stock_transfers (
