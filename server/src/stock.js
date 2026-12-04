@@ -22,7 +22,7 @@ export async function stockAt(client, productId, locationId) {
 // Callers check availability first and say what is allowed with allowNegative (out-of-stock selling,
 // sales only); this refuses anything else rather than let a location go below zero.
 // Returns the location's new quantity, or null when the product no longer exists.
-export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false }) {
+export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false, note = '' }) {
   if (!delta) return null;
   const product = (await client.query(`SELECT name FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
   if (!product) return null;
@@ -33,9 +33,9 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
   await client.query(`UPDATE product_stock SET quantity = $1, updated_at = now() WHERE product_id = $2 AND location_id = $3`, [after, productId, locationId]);
   await client.query(`UPDATE products SET quantity = quantity + $1, updated_at = now() WHERE id = $2`, [delta, productId]);
   await client.query(
-    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId],
+    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId, note],
   );
   return after;
 }

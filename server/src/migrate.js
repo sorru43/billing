@@ -886,6 +886,9 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_locations_2026_12_03', 'true');
   END IF;
 END $$;
+
+-- 2026-12-04: the reason typed for a stock adjustment (blank for other movements).
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
