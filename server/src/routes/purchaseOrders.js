@@ -46,8 +46,9 @@ const batchSchema = z.object({
   orders: z.array(z.object({ vendorId: z.string().uuid('Choose a vendor'), items: itemsSchema })).min(1, 'Add at least one product').max(100),
 });
 
-// Insert one PO inside a transaction. Returns { po } or { errors }.
-async function insertPo(client, { vendorId, orderDate, notes, locationId, items: rawItems }, userId, errPrefix = 'items') {
+// Insert one PO inside a transaction. Returns { po } or { errors }. storedCost: each line at the product's
+// stored cost, whatever was sent (someone who doesn't see prices, whose screen sends 0).
+async function insertPo(client, { vendorId, orderDate, notes, locationId, items: rawItems }, userId, errPrefix = 'items', storedCost = false) {
   const vendor = (await client.query(`SELECT id, name FROM vendors WHERE id=$1`, [vendorId])).rows[0];
   if (!vendor) return { errors: { vendorId: 'Vendor not found' } };
   if (locationId && !(await client.query(`SELECT 1 FROM locations WHERE id=$1 AND status`, [locationId])).rows.length) {
@@ -69,7 +70,7 @@ async function insertPo(client, { vendorId, orderDate, notes, locationId, items:
   for (const [i, it] of [...merged.values()].entries()) {
     const p = byId[it.productId];
     if (!p) return { errors: { [`${errPrefix}.${i}.productId`]: 'Product not found' } };
-    const cost = round2(it.cost ?? Number(p.cost));
+    const cost = round2(storedCost ? Number(p.cost) : it.cost ?? Number(p.cost));
     const amount = round2(cost * it.quantity);
     total += amount;
     items.push({ productId: p.id, name: p.name, barcode: p.barcode || '', quantity: it.quantity, cost, amount });
@@ -111,7 +112,7 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
     `SELECT * FROM purchase_orders ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  const shown = (await seesPrices(req)) ? listOut : (x) => withoutCosts(listOut(x));
+  const shown = seesPrices(req) ? listOut : (x) => withoutCosts(listOut(x));
   ok(res, { purchaseOrders: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
@@ -141,7 +142,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
       )).rows
     : [];
   // a Location Manager given Receiving view still sees no cost (locationScope.js seesPrices)
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   const byId = Object.fromEntries(products.map((p) => [p.id, prices ? p : withoutPrices(p)]));
   const body = {
     ...listOut(po),
@@ -157,9 +158,10 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
-  const result = await tx(async (client) => insertPo(client, b, req.user.id));
+  const prices = seesPrices(req);
+  const result = await tx(async (client) => insertPo(client, b, req.user.id, 'items', !prices));
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
-  ok(res, listOut(result.po), 'Purchase order created', 201);
+  ok(res, prices ? listOut(result.po) : withoutCosts(listOut(result.po)), 'Purchase order created', 201);
 }));
 
 // Who sold each product before, and at what cost (from saved receivings with a vendor).
@@ -205,12 +207,13 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
   if (!b) return;
   const vendorIds = b.orders.map((o) => o.vendorId);
   if (new Set(vendorIds).size !== vendorIds.length) return fail(res, 422, 'Each vendor can only have one order in a batch');
+  const prices = seesPrices(req);
   let created;
   try {
     created = await tx(async (client) => {
       const list = [];
       for (const [i, o] of b.orders.entries()) {
-        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, locationId: b.locationId }, req.user.id, `orders.${i}.items`);
+        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, locationId: b.locationId }, req.user.id, `orders.${i}.items`, !prices);
         if (r2.errors) throw Object.assign(new Error('abort'), { errors: r2.errors });
         list.push(r2.po);
       }
@@ -221,7 +224,8 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
     throw e;
   }
   const emails = Object.fromEntries((await query(`SELECT id, email FROM vendors WHERE id = ANY($1::uuid[])`, [vendorIds])).rows.map((v) => [v.id, v.email || '']));
-  ok(res, created.map((po) => ({ ...listOut(po), vendorEmail: emails[po.vendor_id] || '' })), `${created.length} purchase order${created.length === 1 ? '' : 's'} created`, 201);
+  const shown = (po) => (prices ? listOut(po) : withoutCosts(listOut(po)));
+  ok(res, created.map((po) => ({ ...shown(po), vendorEmail: emails[po.vendor_id] || '' })), `${created.length} purchase order${created.length === 1 ? '' : 's'} created`, 201);
 }));
 
 // Email the PO (PDF attached) to the vendor or another address.
