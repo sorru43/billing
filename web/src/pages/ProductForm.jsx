@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { Loader2, Search, Sparkles } from 'lucide-react';
@@ -11,6 +11,7 @@ const EMPTY = {
   name: '', cost: '', selling_price: '', top_customer_price: '', jobber_price: '', quantity: '0',
   barcode: '', description: '', category_id: '', brand_id: '', status: true, low_stock_alert: '',
 };
+const PRICE_KEYS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
 
 // EAN-13 with a valid check digit, so generated codes scan on standard readers.
 function generateEan13() {
@@ -23,7 +24,7 @@ export default function ProductForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState({});
   const [categories, setCategories] = useState([]);
@@ -33,8 +34,8 @@ export default function ProductForm() {
   const [lookingUp, setLookingUp] = useState(false);
   const [lookupImage, setLookupImage] = useState('');
   const [lookupSource, setLookupSource] = useState('');
-  // Stock as it was when the form opened: it is only sent back if it was changed here.
-  const loadedQty = useRef(null);
+  // Opens the Adjust box below (an existing product's stock changes only through it).
+  const [adjustRequest, setAdjustRequest] = useState(0);
 
   useEffect(() => {
     api.get('/categories/options').then((r) => setCategories(r.data)).catch(() => {});
@@ -45,7 +46,6 @@ export default function ProductForm() {
         .then(({ data }) => {
           // Variants are edited on their matrix item (name and options belong to it).
           if (data.matrix) return navigate(`/admin/matrix/edit/${data.matrix.id}`, { replace: true });
-          loadedQty.current = Number(data.quantity);
           setForm({
             ...EMPTY,
             ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, data[k] ?? EMPTY[k]])),
@@ -67,14 +67,8 @@ export default function ProductForm() {
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  // An adjustment below changes the total: the Quantity field follows unless it is being edited.
-  const followTotal = useCallback((total) => {
-    setForm((f) => {
-      if (loadedQty.current === null || Number(f.quantity) !== loadedQty.current) return f;
-      loadedQty.current = total;
-      return { ...f, quantity: String(total) };
-    });
-  }, []);
+  // The read-only Quantity follows what the stock below shows, after an adjustment too.
+  const followQuantity = useCallback((qty) => setForm((f) => ({ ...f, quantity: String(qty) })), []);
 
   const handleLookup = async (code = form.barcode) => {
     const b = String(code || '').trim();
@@ -111,10 +105,12 @@ export default function ProductForm() {
     setErrors({});
     setSaving(true);
     try {
-      // An untouched stock number is left out: sending it back would undo sales made since the form opened.
+      // An edit never sends the quantity: stock changes through Adjust, with a reason. Prices are left out
+      // for someone who doesn't see them; the server keeps the stored ones.
       const { quantity, ...rest } = form;
-      if (id) await api.put(`/products/${id}`, Number(quantity) === loadedQty.current ? rest : form);
-      else await api.post('/products', form);
+      const body = seesPrices ? rest : Object.fromEntries(Object.entries(rest).filter(([k]) => !PRICE_KEYS.includes(k)));
+      if (id) await api.put(`/products/${id}`, body);
+      else await api.post('/products', { ...body, quantity });
       toast.success(id ? 'Product updated successfully' : 'Product created successfully');
       navigate('/admin/products');
     } catch (err) {
@@ -180,9 +176,30 @@ export default function ProductForm() {
                 </p>
               )}
             </Field>
-            <Field label="Quantity" required htmlFor="quantity" error={errors.quantity}>
-              <input id="quantity" type="number" step="1" required value={form.quantity} onChange={set('quantity')} className={inputCls} />
-            </Field>
+            {id ? (
+              <Field label="Quantity" htmlFor="quantity" error={errors.quantity}>
+                <input id="quantity" type="number" readOnly value={form.quantity} className={`${inputCls} bg-gray-50 text-gray-500`} aria-describedby="quantity-help" />
+                <p id="quantity-help" className="text-xs text-gray-500 mt-1">
+                  Stock changes with a reason.{' '}
+                  {can('stock_adjustments', 'create') && (
+                    <a
+                      href="#product-stock"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setAdjustRequest((n) => n + 1);
+                      }}
+                      className="text-purple-600 font-semibold"
+                    >
+                      Adjust stock
+                    </a>
+                  )}
+                </p>
+              </Field>
+            ) : (
+              <Field label="Quantity" required htmlFor="quantity" error={errors.quantity}>
+                <input id="quantity" type="number" step="1" required value={form.quantity} onChange={set('quantity')} className={inputCls} />
+              </Field>
+            )}
             <Field label="Low Stock Alert at (blank = 5)" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
               <input
                 id="low_stock_alert"
@@ -196,10 +213,14 @@ export default function ProductForm() {
               />
               <p className="text-xs text-gray-500 mt-1">Alert when stock drops to this many. Set it higher for top sellers and items that take long to arrive.</p>
             </Field>
-            {money('cost', 'Cost')}
-            {money('selling_price', 'Selling Price')}
-            {money('top_customer_price', 'Top Customer Price')}
-            {money('jobber_price', 'Jobber Price')}
+            {seesPrices && (
+              <>
+                {money('cost', 'Cost')}
+                {money('selling_price', 'Selling Price')}
+                {money('top_customer_price', 'Top Customer Price')}
+                {money('jobber_price', 'Jobber Price')}
+              </>
+            )}
             <Field label="Barcode" htmlFor="barcode" error={errors.barcode}>
               <div className="mt-1 flex gap-1">
                 <input
@@ -279,7 +300,7 @@ export default function ProductForm() {
           </div>
         </form>
       </div>
-      {id && <ProductStock productId={id} onTotal={followTotal} />}
+      {id && <ProductStock productId={id} onQuantity={followQuantity} adjustRequest={adjustRequest} />}
     </div>
   );
 }

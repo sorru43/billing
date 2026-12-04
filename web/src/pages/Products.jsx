@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { toast } from 'react-toastify';
-import { Barcode, Bell, FileSpreadsheet, SquarePen, Trash2, Upload } from 'lucide-react';
+import { Barcode, Bell, FileSpreadsheet, SquarePen, Trash2, Upload, Boxes } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { Avatar, ConfirmModal, ListToolbar, PageHeader, Pagination, Row, Table, TableState, Toggle } from '../components/ui.jsx';
@@ -65,7 +65,7 @@ const btnCls =
 
 export default function Products() {
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const money = useMoney();
   const list = useList('/products', 'products');
   const [toDelete, setToDelete] = useState(null);
@@ -74,13 +74,14 @@ export default function Products() {
   const [lookupOpen, setLookupOpen] = useState(false);
 
   const actions = [
+    { label: 'Stock', icon: <Boxes size={14} />, onClick: (p) => navigate(`/admin/products/stock/${p.id}`) },
     can('products', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (p) => navigate(p.matrix ? `/admin/matrix/edit/${p.matrix.id}` : `/admin/products/edit/${p.id}`) },
     can('products', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  // Someone who sees one location's stock gets its count, never the total (server locationScope.js).
+  // Someone who sees one location's stock gets its count, never the total, and no prices (server locationScope.js).
   const own = list.meta.stockLocation;
-  const headers = ['#', 'Product', 'Category', 'Brand', 'Cost', 'Selling', 'Top Customer', 'Jobber', own ? `Qty at ${own.name}` : 'Qty', 'Alert at', 'Status'];
-  if (actions.length) headers.push('Actions');
+  const priceHeaders = seesPrices ? ['Cost', 'Selling', 'Top Customer', 'Jobber'] : [];
+  const headers = ['#', 'Product', 'Category', 'Brand', ...priceHeaders, own ? `Qty at ${own.name}` : 'Qty', 'Alert at', 'Status', 'Actions'];
 
   const toggleStatus = async (p, status) => {
     try {
@@ -145,15 +146,18 @@ export default function Products() {
               row={p}
               columns={[
                 <div>
-                  <Avatar name={p.name} sub={p.barcode} />
+                  {can('products', 'edit') ? (
+                    <Avatar name={p.name} sub={p.barcode} />
+                  ) : (
+                    <Link to={`/admin/products/stock/${p.id}`} className="block hover:text-purple-700" title="Stock by location and history">
+                      <Avatar name={p.name} sub={p.barcode} />
+                    </Link>
+                  )}
                   {p.matrix && <span className="ml-11 text-[11px] font-semibold text-purple-600">Matrix variant</span>}
                 </div>,
                 <p className="capitalize">{p.category?.name || 'N/A'}</p>,
                 <p>{p.brand?.name || '-'}</p>,
-                money(p.cost),
-                money(p.selling_price),
-                money(p.top_customer_price),
-                money(p.jobber_price),
+                ...(seesPrices ? [money(p.cost), money(p.selling_price), money(p.top_customer_price), money(p.jobber_price)] : []),
                 <span className={p.quantity <= 0 ? 'text-red-600 font-semibold' : p.quantity <= p.alertLevel ? 'text-yellow-700 font-semibold' : ''}>{p.quantity}</span>,
                 <AlertCell product={p} canEdit={can('products', 'edit')} onSaved={list.reload} />,
                 <Toggle name={`status-${p.id}`} checked={p.status} onChange={(v) => toggleStatus(p, v)} disabled={!can('products', 'edit')} />,

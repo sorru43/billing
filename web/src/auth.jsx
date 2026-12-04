@@ -5,7 +5,7 @@ import { useI18n } from './i18n.jsx';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {} });
+  const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {}, seesPrices: true });
   // Logo versions are public (the login page needs them), so they're tracked outside the session state.
   const [logos, setLogos] = useState({ dashboard: null, invoice: null, watermark: null });
   const refreshLogos = useCallback(async () => {
@@ -20,7 +20,8 @@ export function AuthProvider({ children }) {
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get('/auth/me');
-      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {} });
+      // seesPrices: false for someone who sees one location and can't make invoices (no cost or price levels)
+      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false });
     } catch {
       setState({ loading: false, user: null, permissions: {}, company: {} });
     }
@@ -79,6 +80,13 @@ export const formatDate = (d, explicitLang) => {
     lang === 'fr' ? 'fr-FR' : 'en-GB',
     { day: '2-digit', month: 'short', year: 'numeric' },
   );
+};
+
+// A date with the time, in the same style as formatDate.
+export const formatDateTime = (d, explicitLang) => {
+  if (!d) return '-';
+  const lang = explicitLang || (typeof window !== 'undefined' ? localStorage.getItem('billing_lang') : 'en') || 'en';
+  return new Date(d).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
 // Custom logo if one is uploaded, else the bundled Wise logo.

@@ -44,13 +44,13 @@ const noProblems = (p = page) => assert.deepEqual(p.problems, [], 'no console er
 const stockRow = (name, pg = page) => pg.getByTestId('stock-row').filter({ hasText: name });
 const history = (pg = page) => pg.getByTestId('movement-row');
 
-test('product page: stock per location with the low-stock alert, and the total', async () => {
+test('product page: stock per location with the low-stock alert, and the total; zero is not low', async () => {
   await go(`/admin/products/edit/${productId}`);
   await stockRow('UI Adj Warehouse').waitFor();
   assert.equal(await stockRow('UI Adj Warehouse').getByTestId('stock-qty').innerText(), '12');
   assert.doesNotMatch(await stockRow('UI Adj Warehouse').innerText(), /Low stock/);
   assert.equal(await stockRow(main.name).getByTestId('stock-qty').innerText(), '0');
-  assert.match(await stockRow(main.name).innerText(), /\(default\)[\s\S]*Low stock/);
+  assert.doesNotMatch(await stockRow(main.name).innerText(), /Low stock/, 'zero is out of stock, not low');
   assert.equal(await page.getByTestId('stock-total').innerText(), '12');
   noProblems();
 });
@@ -104,6 +104,49 @@ test('history filters by reason and location, and a transfer row links to the tr
   noProblems();
 });
 
+test('edit form: Quantity is read-only; "Adjust stock" opens Adjust, and the field follows the saved change', async () => {
+  await go(`/admin/products/edit/${productId}`);
+  await stockRow('UI Adj Warehouse').waitFor();
+  const qty = page.locator('#quantity');
+  assert.equal(await qty.getAttribute('readonly'), '', 'read-only');
+  const before = Number(await qty.inputValue());
+  await page.getByRole('link', { name: 'Adjust stock' }).click();
+  const form = page.getByTestId('adjust-form');
+  await form.waitFor();
+  await form.getByLabel('Location').selectOption(wh.id);
+  await form.getByLabel(/Change/).fill('2');
+  await form.getByLabel('Reason').fill('Found in the count');
+  await form.getByRole('button', { name: 'Save Adjustment' }).click();
+  await toast(page, /UI Adj Widget at UI Adj Warehouse/);
+  await page.waitForFunction((n) => document.querySelector('#quantity').value === String(n), before + 2);
+
+  // saving the form sends no quantity, so stock is untouched by a price edit
+  await page.locator('#selling_price').fill('11');
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await page.waitForURL(/\/admin\/products$/);
+  const p = (await api.get(`/products/${productId}`)).data;
+  assert.equal(p.selling_price, 11);
+  assert.equal(p.quantity, before + 2);
+  noProblems();
+});
+
+test('the per-location alert is edited in the stock table; blank goes back to the product level', async () => {
+  await go(`/admin/products/edit/${productId}`);
+  const row = stockRow('UI Adj Warehouse');
+  await row.getByTestId('stock-alert').click();
+  await row.getByLabel('Low stock alert at UI Adj Warehouse').fill('40');
+  await row.getByLabel('Low stock alert at UI Adj Warehouse').press('Enter');
+  await toast(page, /UI Adj Widget at UI Adj Warehouse: alert at 40/);
+  await row.getByText('Low stock').waitFor();
+  assert.equal(await row.getByTestId('stock-alert').innerText(), '40');
+  await row.getByTestId('stock-alert').click();
+  await row.getByLabel('Low stock alert at UI Adj Warehouse').fill('');
+  await row.getByLabel('Low stock alert at UI Adj Warehouse').press('Enter');
+  await toast(page, /alert at 5 \(the product's level\)/);
+  await row.getByText('Low stock').waitFor({ state: 'detached' });
+  noProblems();
+});
+
 test('the Adjust button shows only with Stock adjustments; phone width has no sideways scroll', async () => {
   const editor = await fx.staff(api, srv.url, { products: { view: true, create: true, edit: true } });
   const staffPage = await newPage(browser);
@@ -112,6 +155,8 @@ test('the Adjust button shows only with Stock adjustments; phone width has no si
   await stockRow('UI Adj Warehouse', staffPage).waitFor();
   await history(staffPage).first().waitFor();
   assert.equal(await staffPage.getByRole('button', { name: 'Adjust' }).count(), 0);
+  assert.equal(await staffPage.getByRole('link', { name: 'Adjust stock' }).count(), 0, 'no link on the read-only quantity either');
+  assert.equal(await staffPage.locator('#quantity').getAttribute('readonly'), '');
   await staffPage.context().close();
 
   const phone = await newPage(browser, { viewport: { width: 390, height: 844 } });

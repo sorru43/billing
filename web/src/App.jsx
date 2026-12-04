@@ -9,6 +9,7 @@ import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Products from './pages/Products.jsx';
 import ProductForm from './pages/ProductForm.jsx';
+import ProductStockView from './pages/ProductStockView.jsx';
 import Matrices from './pages/Matrices.jsx';
 import MatrixForm from './pages/MatrixForm.jsx';
 import Categories from './pages/Categories.jsx';
@@ -132,6 +133,7 @@ export default function App() {
               <Route path="products" element={g('products', <Products />)} />
               <Route path="products/new" element={g('products', <ProductForm />, 'create')} />
               <Route path="products/edit/:id" element={g('products', <ProductForm />, 'edit')} />
+              <Route path="products/stock/:id" element={g('products', <ProductStockView />)} />
               <Route path="matrix" element={g('products', <Matrices />)} />
               <Route path="matrix/new" element={g('products', <MatrixForm />, 'create')} />
               <Route path="matrix/edit/:id" element={g('products', <MatrixForm />, 'edit')} />

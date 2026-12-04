@@ -75,7 +75,10 @@ function ValuesInput({ values, onChange, placeholder, error }) {
 export default function MatrixForm() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
+  // An existing variant's stock changes on the form only with the Stock adjustments right (as on the
+  // product form); new variants take their opening stock here.
+  const mayAdjust = can('stock_adjustments', 'create');
   const [form, setForm] = useState(EMPTY);
   // Variant details keyed by option combination; combinations not in the grid are ignored.
   const [variants, setVariants] = useState({});
@@ -149,17 +152,19 @@ export default function MatrixForm() {
     setConfirmRemove(null);
     setErrors({});
     setSaving(true);
-    const body = {
+    // Prices are left out for someone who doesn't see them; the server keeps the stored ones.
+    const priced = (o) => (seesPrices ? o : Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_KEYS.includes(k))));
+    const body = priced({
       ...form,
       attr2_name: two ? form.attr2_name : '',
       attr2_values: two ? form.attr2_values : [],
       variants: included.map(({ include, name, description, ...v }) => {
-        const out = { ...v, option2: two ? v.option2 : '' };
+        const out = priced({ ...v, option2: two ? v.option2 : '' });
         // An untouched stock number is left out: sending it back would undo sales made since the form opened.
-        if (v.id && Number(v.quantity) === loadedQty.current.get(v.id)) delete out.quantity;
+        if (v.id && (!mayAdjust || Number(v.quantity) === loadedQty.current.get(v.id))) delete out.quantity;
         return out;
       }),
-    };
+    });
     try {
       if (id) await api.put(`/matrices/${id}`, body);
       else await api.post('/matrices', body);
@@ -195,17 +200,18 @@ export default function MatrixForm() {
       <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={inputCls} />
     </Field>
   );
-  const num = (v, k, step, placeholder, allowNegative) => (
+  const num = (v, k, step, placeholder, allowNegative, readOnly = false) => (
     <input
       type="number"
       min={allowNegative ? undefined : '0'}
       step={step}
       placeholder={placeholder}
       value={v[k]}
-      disabled={!v.include}
+      disabled={!v.include || readOnly}
+      title={readOnly ? 'Change stock with Adjust on the product page' : rowError(v, k)}
+      aria-label={readOnly ? `Quantity of ${[v.option1, v.option2].filter(Boolean).join(' ')} (read-only)` : undefined}
       onChange={(e) => setVariant(keyOf(v.option1, v.option2), { [k]: e.target.value })}
-      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''}`}
-      title={rowError(v, k)}
+      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''} ${readOnly ? 'bg-gray-50 text-gray-500' : ''}`}
     />
   );
 
@@ -278,24 +284,33 @@ export default function MatrixForm() {
           </div>
         </div>
 
-        <div className="border border-gray-200 rounded-lg p-4 space-y-3">
-          <div className="flex flex-wrap justify-between items-center gap-2">
-            <h2 className="font-bold text-gray-950">Default Prices</h2>
-            <button type="button" onClick={applyPrices} className="text-sm text-purple-600 font-semibold cursor-pointer">
-              Apply to all variants
-            </button>
+        {seesPrices && (
+          <div className="border border-gray-200 rounded-lg p-4 space-y-3">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h2 className="font-bold text-gray-950">Default Prices</h2>
+              <button type="button" onClick={applyPrices} className="text-sm text-purple-600 font-semibold cursor-pointer">
+                Apply to all variants
+              </button>
+            </div>
+            <p className="text-xs text-gray-500">New variants start with these prices and alert level. You can still change any variant below.</p>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              {money('cost', 'Cost')}
+              {money('selling_price', 'Selling Price')}
+              {money('top_customer_price', 'Top Customer Price')}
+              {money('jobber_price', 'Jobber Price')}
+              <Field label="Low Stock Alert at" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
+                <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} className={inputCls} />
+              </Field>
+            </div>
           </div>
-          <p className="text-xs text-gray-500">New variants start with these prices and alert level. You can still change any variant below.</p>
+        )}
+        {!seesPrices && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            {money('cost', 'Cost')}
-            {money('selling_price', 'Selling Price')}
-            {money('top_customer_price', 'Top Customer Price')}
-            {money('jobber_price', 'Jobber Price')}
             <Field label="Low Stock Alert at" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
               <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} className={inputCls} />
             </Field>
           </div>
-        </div>
+        )}
 
         <div className="border border-gray-200 rounded-lg p-4 space-y-3">
           <div className="flex flex-wrap justify-between items-center gap-2">
@@ -321,10 +336,14 @@ export default function MatrixForm() {
                     {two && <th className="px-2 py-2">{form.attr2_name}</th>}
                     <th className="px-2 py-2 w-48">Barcode</th>
                     <th className="px-2 py-2 w-20">Qty</th>
-                    <th className="px-2 py-2 w-24">Cost</th>
-                    <th className="px-2 py-2 w-24">Selling</th>
-                    <th className="px-2 py-2 w-24">Top Cust.</th>
-                    <th className="px-2 py-2 w-24">Jobber</th>
+                    {seesPrices && (
+                      <>
+                        <th className="px-2 py-2 w-24">Cost</th>
+                        <th className="px-2 py-2 w-24">Selling</th>
+                        <th className="px-2 py-2 w-24">Top Cust.</th>
+                        <th className="px-2 py-2 w-24">Jobber</th>
+                      </>
+                    )}
                     <th className="px-2 py-2 w-20" title="Low stock alert: warn when stock drops to this many (blank = 5)">Alert at</th>
                     <th className="px-2 py-2 w-16 rounded-r-md">Active</th>
                   </tr>
@@ -365,11 +384,15 @@ export default function MatrixForm() {
                             </button>
                           </div>
                         </td>
-                        <td className="px-2 py-1.5">{num(v, 'quantity', '1', '', true)}</td>
-                        <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'selling_price', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'top_customer_price', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'jobber_price', '0.01')}</td>
+                        <td className="px-2 py-1.5">{num(v, 'quantity', '1', '', true, Boolean(v.id) && !mayAdjust)}</td>
+                        {seesPrices && (
+                          <>
+                            <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>
+                            <td className="px-2 py-1.5">{num(v, 'selling_price', '0.01')}</td>
+                            <td className="px-2 py-1.5">{num(v, 'top_customer_price', '0.01')}</td>
+                            <td className="px-2 py-1.5">{num(v, 'jobber_price', '0.01')}</td>
+                          </>
+                        )}
                         <td className="px-2 py-1.5">{num(v, 'low_stock_alert', '1', '5')}</td>
                         <td className="px-2 py-1.5">
                           <Toggle name={`vs-${c.key}`} checked={v.status} disabled={!v.include} onChange={(s) => setVariant(c.key, { status: s })} />

@@ -9,7 +9,7 @@ import { useList } from '../components/useList.js';
 
 export default function Matrices() {
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const money = useMoney();
   const list = useList('/matrices', 'matrices');
   const [toDelete, setToDelete] = useState(null);
@@ -19,7 +19,7 @@ export default function Matrices() {
     can('products', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (m) => navigate(`/admin/matrix/edit/${m.id}`) },
     can('products', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Matrix Item', 'Category', 'Attributes', 'Variants', 'Total Qty', 'Selling', 'Status'];
+  const headers = ['#', 'Matrix Item', 'Category', 'Attributes', 'Variants', 'Total Qty', ...(seesPrices ? ['Selling'] : []), 'Status'];
   if (actions.length) headers.push('Actions');
 
   const toggleStatus = async (m, status) => {
@@ -66,7 +66,7 @@ export default function Matrices() {
                 </span>,
                 m.variantCount,
                 <span className={m.totalQty <= 0 ? 'text-red-600 font-semibold' : ''}>{m.totalQty}</span>,
-                money(m.selling_price),
+                ...(seesPrices ? [money(m.selling_price)] : []),
                 <Toggle name={`status-${m.id}`} checked={m.status} onChange={(v) => toggleStatus(m, v)} disabled={!can('products', 'edit')} />,
               ]}
               actions={actions}
