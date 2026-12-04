@@ -1709,7 +1709,7 @@ describe('staff tied to a location', () => {
     assert.equal(Number((await srv.db.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [v.id])).rows[0].credit_balance), 15);
   });
 
-  // The reviewer's probe: one office payment that pays receivings at two locations and leaves credit.
+  // One office payment that pays receivings at two locations and leaves credit.
   test("an office payment across locations: a tied clerk's statement lists only their receivings' parts, and their unpay returns credit", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Alloc ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Alloc Vendor ${seq++}` }), 201).data;
