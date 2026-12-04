@@ -21,7 +21,7 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await api.get('/auth/me');
       // seesPrices: false for the Location Manager role (no cost or price levels)
-      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false });
+      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false, ownLocation: data.ownLocation || null });
     } catch {
       setState({ loading: false, user: null, permissions: {}, company: {} });
     }
@@ -47,9 +47,10 @@ export function AuthProvider({ children }) {
     [state.user, state.permissions],
   );
 
-  // The location a staff user is tied to (server locationScope.js ownLocation): where they adjust stock
-  // and set alerts, whatever the location settings let them see.
-  const ownLocation = state.user && state.user.user_type !== 1 ? state.user.locationId || null : null;
+  // The location a staff user is tied to, as the server holds it (locationScope.js ownLocation, sent by
+  // /auth/me): where they adjust stock and set alerts, whatever the location settings let them see. A
+  // Location Manager with no location gets an id that matches none.
+  const ownLocation = state.user ? state.ownLocation || null : null;
   const value = useMemo(
     () => ({ ...state, refresh, logout, can, logos, refreshLogos, ownLocation }),
     [state, refresh, logout, can, logos, refreshLogos, ownLocation],

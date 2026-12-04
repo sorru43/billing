@@ -24,9 +24,9 @@ export default function TransferCreate() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { state } = useLocation();
-  const { user } = useAuth();
+  const { ownLocation } = useAuth();
   const locations = useLocationOptions();
-  const own = user?.user_type !== 1 ? user?.locationId || '' : '';
+  const own = ownLocation || '';
   const [form, setForm] = useState({ fromLocationId: params.get('from') || '', toLocationId: params.get('to') || '', transferDate: today(), notes: '' });
   const [rows, setRows] = useState(() => {
     const p = state?.product;

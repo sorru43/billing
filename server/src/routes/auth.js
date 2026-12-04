@@ -9,7 +9,7 @@ import { config } from '../config.js';
 import { COOKIE, issueSession, clearSession, publicUser, requireAuth } from '../auth.js';
 import { h, ok, fail, validate } from '../http.js';
 import { getSetting } from '../settings.js';
-import { seesPrices } from '../locationScope.js';
+import { seesPrices, ownLocation } from '../locationScope.js';
 
 const r = Router();
 
@@ -69,7 +69,12 @@ r.get('/me', requireAuth, h(async (req, res) => {
   const company = await getSetting('company');
   // seesPrices: whether cost and the price levels are sent to this user (locationScope.js), so the
   // screens can leave out the columns and inputs
-  ok(res, { user: publicUser(req.user), permissions: req.permissions, company, logos: await logoVersions(), seesPrices: await seesPrices(req) });
+  // ownLocation: where the server holds this user (locationScope.js), the nil id for a Location
+  // Manager with none, so the screens agree with it
+  ok(res, {
+    user: publicUser(req.user), permissions: req.permissions, company, logos: await logoVersions(), seesPrices: await seesPrices(req),
+    ownLocation: ownLocation(req),
+  });
 }));
 
 const passwordSchema = z.object({
