@@ -112,6 +112,7 @@ export default function PurchaseOrderView() {
                 <Link to={`/admin/receiving/view/${po.receivingId}`} className="text-purple-600 font-semibold">{po.receivingNumber}</Link>
               </p>
             )}
+            {po.receivedElsewhere && <p className="no-print text-gray-500" data-testid="po-received-elsewhere">Received at another location</p>}
           </div>
         </div>
 

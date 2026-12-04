@@ -529,6 +529,27 @@ test('a tied clerk managing users gets no row actions on a Location Manager or o
   }
 });
 
+test("a shared order received at another location reads so, with no link, for tied staff", async () => {
+  const id = await product('UI Mgr Shared Widget', [[shop, 1]]);
+  const vendor = expectStatus(await api.post('/vendors', { name: 'UI Mgr Shared Vendor' }), 201).data;
+  const day = new Date().toISOString().slice(0, 10);
+  const po = expectStatus(await api.post('/purchase-orders', { vendorId: vendor.id, orderDate: day, items: [{ productId: id, quantity: 1 }] }), 201).data;
+  const rcv = expectStatus(await api.post('/receivings', {
+    vendorId: vendor.id, vendorName: vendor.name, receivedDate: day, priceRule: 'none', locationId: wh1.id, purchaseOrderId: po.id, items: [{ productId: id, quantity: 1, cost: 5 }],
+  }), 201).data;
+  const clerk = await fx.staff(api, srv.url, { receiving: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, clerk.username]);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, clerk.username, clerk.password);
+    await go(`/admin/purchase-orders/view/${po.id}`, pg);
+    await pg.getByTestId('po-received-elsewhere').getByText('Received at another location').waitFor();
+    assert.equal(await pg.getByText(rcv.receivingNumber).count(), 0, 'no receiving named');
+  } finally {
+    await pg.close();
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

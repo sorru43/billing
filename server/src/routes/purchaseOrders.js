@@ -116,10 +116,13 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM purchase_orders ${where}`, params)).rows[0].n;
   const { rows } = await query(
-    `SELECT po.*, (SELECT l.name FROM locations l WHERE l.id = po.location_id) AS location_name
+    `SELECT po.*, (SELECT l.name FROM locations l WHERE l.id = po.location_id) AS location_name,
+            (SELECT rc.location_id FROM receivings rc WHERE rc.id = po.receiving_id) AS receiving_location
        FROM purchase_orders po ${where} ORDER BY po.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
+  // nor which receiving it was, when another location received a shared order
+  if (own) for (const x of rows) if (x.receiving_location !== own) x.receiving_id = null;
   const shown = seesPrices(req) ? listOut : (x) => withoutCosts(listOut(x));
   ok(res, { purchaseOrders: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
@@ -129,7 +132,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   const own = ownLocation(req);
   const { rows } = await query(
     `SELECT po.*, v.company AS vendor_company, v.email AS vendor_email, v.phone AS vendor_phone, v.address AS vendor_address,
-            rc.receiving_number, l.name AS location_name
+            rc.receiving_number, rc.location_id AS receiving_location, l.name AS location_name
        FROM purchase_orders po
        LEFT JOIN vendors v ON v.id = po.vendor_id
        LEFT JOIN receivings rc ON rc.id = po.receiving_id
@@ -154,10 +157,14 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   // a Location Manager given Receiving view still sees no cost (locationScope.js seesPrices)
   const prices = seesPrices(req);
   const byId = Object.fromEntries(products.map((p) => [p.id, prices ? p : withoutPrices(p)]));
+  // a shared order (no deliver-to) received at another location: they learn that, not which receiving
+  const elsewhere = Boolean(own && po.receiving_id && po.receiving_location !== own);
   const body = {
     ...listOut(po),
+    ...(elsewhere ? { receivingId: null } : {}),
+    receivedElsewhere: elsewhere,
     notes: po.notes,
-    receivingNumber: po.receiving_number || null,
+    receivingNumber: elsewhere ? null : po.receiving_number || null,
     vendor: { company: po.vendor_company || '', email: po.vendor_email || '', phone: po.vendor_phone || '', address: po.vendor_address || '' },
     // older orders stored an on-hand figure (the total, when an admin made them); no screen reads it
     items: po.items.map(({ onHand, ...i }) => ({ ...(prices ? i : withoutCosts(i)), product: byId[i.productId] || null })),

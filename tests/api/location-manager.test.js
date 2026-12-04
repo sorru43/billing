@@ -1693,6 +1693,23 @@ describe('staff tied to a location', () => {
     assert.equal(expectStatus(await admin.get(`/invoices/${old.id}`), 200).data.locationId, main.id);
   });
 
+  test("a shared order received at another location doesn't name that receiving to tied staff", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Shared PO ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Shared Vendor ${seq++}` }), 201).data;
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    const rcv = expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: wh1.id, purchaseOrderId: po.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    const clerk = await tied(shop, { receiving: { view: true } });
+    const seen = expectStatus(await clerk.get(`/purchase-orders/${po.id}`), 200).data;
+    assert.deepEqual([seen.status, seen.receivingId, seen.receivingNumber, seen.receivedElsewhere], ['received', null, null, true]);
+    assert.equal(expectStatus(await clerk.get('/purchase-orders', { vendorId: v.id }), 200).data.purchaseOrders[0].receivingId, null, 'nor on the list');
+    const office = expectStatus(await admin.get(`/purchase-orders/${po.id}`), 200).data;
+    assert.deepEqual([office.receivingId, office.receivingNumber, office.receivedElsewhere], [rcv.id, rcv.receivingNumber, false]);
+    const there = await tied(wh1, { receiving: { view: true } });
+    assert.equal(expectStatus(await there.get(`/purchase-orders/${po.id}`), 200).data.receivingNumber, rcv.receivingNumber, 'the location that received it sees it');
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;
