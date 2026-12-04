@@ -65,6 +65,8 @@ const SHOW_OPTIONS = [
 ];
 function LowStockModal({ isOpen, onClose, onAdd }) {
   const money = useMoney();
+  // low stock sends no cost to someone who doesn't see prices, so there is no cost column or total
+  const { seesPrices } = useAuth();
   const [items, setItems] = useState(null);
   const [qty, setQty] = useState({});
   const [seen, setSeen] = useState({}); // every product shown so far, so picks from other filters are kept
@@ -176,7 +178,7 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
                     <th className="px-3 py-2">Brand</th>
                     <th className="px-3 py-2 text-right">In Stock</th>
                     <th className="px-3 py-2 text-right">Alert at</th>
-                    <th className="px-3 py-2 text-right">Cost</th>
+                    {seesPrices && <th className="px-3 py-2 text-right">Cost</th>}
                     <th className="px-3 py-2 w-28">Order Qty</th>
                   </tr>
                 </thead>
@@ -191,7 +193,7 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
                       <td className="px-3 py-1.5 text-gray-600">{p.brand || '-'}</td>
                       <td className={`px-3 py-1.5 text-right font-semibold ${p.quantity <= 0 ? 'text-red-600' : p.quantity <= p.alertLevel ? 'text-yellow-700' : 'text-gray-700'}`}>{p.quantity}</td>
                       <td className="px-3 py-1.5 text-right text-gray-500">{p.alertLevel}</td>
-                      <td className="px-3 py-1.5 text-right text-gray-600">{money(p.cost)}</td>
+                      {seesPrices && <td className="px-3 py-1.5 text-right text-gray-600">{money(p.cost)}</td>}
                       <td className="px-3 py-1.5">
                         <input
                           type="number"
@@ -212,7 +214,8 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
         )}
         <div className="flex flex-wrap justify-between items-center gap-2">
           <p className="text-sm text-gray-600">
-            {chosen.length} product{chosen.length === 1 ? '' : 's'} · <b className="text-gray-950">{money(total)}</b> at cost
+            {chosen.length} product{chosen.length === 1 ? '' : 's'}
+            {seesPrices && <> · <b className="text-gray-950">{money(total)}</b> at cost</>}
             {hidden > 0 && <span className="text-xs text-gray-500"> (incl. {hidden} picked under other filters)</span>}
           </p>
           <div className="flex gap-2">
@@ -235,6 +238,7 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
 // After a split order: one PO per vendor, each can be emailed to its vendor.
 function CreatedModal({ pos, onDone, onSent }) {
   const money = useMoney();
+  const { seesPrices } = useAuth();
   const [emailing, setEmailing] = useState(null);
   const [busy, setBusy] = useState(false);
   const withEmail = (pos || []).filter((p) => p.vendorEmail && !p.emailedAt);
@@ -261,7 +265,7 @@ function CreatedModal({ pos, onDone, onSent }) {
               <div>
                 <Link to={`/admin/purchase-orders/view/${po.id}`} className="font-semibold text-purple-600 hover:underline">{po.poNumber}</Link>
                 <span className="text-gray-950"> · {po.vendorName}</span>
-                <span className="block text-xs text-gray-500">{po.itemCount} items · {money(po.total)} · {po.vendorEmail || 'no email saved for this vendor'}</span>
+                <span className="block text-xs text-gray-500">{po.itemCount} items · {seesPrices && <>{money(po.total)} · </>}{po.vendorEmail || 'no email saved for this vendor'}</span>
               </div>
               {po.emailedAt ? (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><Check size={14} /> Emailed to {po.emailedTo}</span>
@@ -442,7 +446,7 @@ export default function PurchaseOrderCreate() {
     setSaving(true);
     try {
       const { data } = await api.post('/purchase-orders', { vendorId: vendor.id, orderDate, notes, items: filled.map(item) });
-      toast.success(`${data.poNumber} created · ${money(data.total)}`);
+      toast.success(seesPrices ? `${data.poNumber} created · ${money(data.total)}` : `${data.poNumber} created`);
       navigate(`/admin/purchase-orders/view/${data.id}`);
     } catch (err) {
       const mapped = {};
@@ -513,7 +517,9 @@ export default function PurchaseOrderCreate() {
       <div className="flex flex-wrap justify-between items-center gap-2">
         <div>
           <h1 className="text-2xl font-bold text-gray-950">New Purchase Order</h1>
-          <p className="text-sm text-gray-500">Priced at cost so you know the total before ordering. Stock changes only when you receive it.</p>
+          <p className="text-sm text-gray-500">
+            {seesPrices ? 'Priced at cost so you know the total before ordering. ' : ''}Stock changes only when you receive it.
+          </p>
         </div>
         <button
           type="button"
@@ -568,8 +574,10 @@ export default function PurchaseOrderCreate() {
                   <th className="p-2">Product</th>
                   <th className="p-2 w-24 text-right">In Stock</th>
                   <th className="p-2 w-28">Order Qty</th>
-                  <th className="p-2 w-32">Cost</th>
-                  <th className="p-2 w-32 text-right">Total</th>
+                  {seesPrices && <>
+                    <th className="p-2 w-32">Cost</th>
+                    <th className="p-2 w-32 text-right">Total</th>
+                  </>}
                   <th className="p-2 w-10" />
                 </tr>
               </thead>
@@ -584,13 +592,15 @@ export default function PurchaseOrderCreate() {
                       {qtyInput(l)}
                       {errors[`${l.key}.quantity`] && <p className="text-xs text-red-600 mt-1">{errors[`${l.key}.quantity`]}</p>}
                     </td>
-                    <td className="p-2">{costInput(l)}</td>
-                    <td className="p-2 pt-4 text-right text-sm font-semibold text-gray-950">{l.product ? money(l.amount) : '-'}</td>
+                    {seesPrices && <>
+                      <td className="p-2">{costInput(l)}</td>
+                      <td className="p-2 pt-4 text-right text-sm font-semibold text-gray-950">{l.product ? money(l.amount) : '-'}</td>
+                    </>}
                     <td className="p-2 pt-3">{l.product && removeBtn(l)}</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot>
+              {seesPrices && <tfoot>
                 <tr className="border-t-2 border-gray-200">
                   <td colSpan={4} className="p-3 text-right text-sm font-semibold text-gray-700">
                     Order Total ({filled.length} item{filled.length === 1 ? '' : 's'}, at cost)
@@ -598,7 +608,7 @@ export default function PurchaseOrderCreate() {
                   <td className="p-3 text-right text-lg font-bold text-gray-950">{money(total)}</td>
                   <td />
                 </tr>
-              </tfoot>
+              </tfoot>}
             </table>
           </div>
           <button type="button" onClick={() => setRows((rs) => [...rs, newRow()])} className="inline-flex items-center gap-1 text-sm text-purple-600 font-medium cursor-pointer">
@@ -639,7 +649,8 @@ export default function PurchaseOrderCreate() {
                   )}
                 </div>
                 <span className="text-sm text-gray-700">
-                  {g.lines.length} item{g.lines.length === 1 ? '' : 's'} · <b className="text-gray-950">{money(g.total)}</b>
+                  {g.lines.length} item{g.lines.length === 1 ? '' : 's'}
+                  {seesPrices && <> · <b className="text-gray-950">{money(g.total)}</b></>}
                 </span>
               </div>
               <table className="w-full min-w-[860px]">
@@ -648,8 +659,10 @@ export default function PurchaseOrderCreate() {
                     <th className="p-2">Product</th>
                     <th className="p-2 w-20 text-right">In Stock</th>
                     <th className="p-2 w-24">Order Qty</th>
-                    <th className="p-2 w-28">Cost</th>
-                    <th className="p-2 w-28 text-right">Total</th>
+                    {seesPrices && <>
+                      <th className="p-2 w-28">Cost</th>
+                      <th className="p-2 w-28 text-right">Total</th>
+                    </>}
                     <th className="p-2 w-72">{g.vendorId ? 'Move to' : 'Vendor'}</th>
                     <th className="p-2 w-10" />
                   </tr>
@@ -663,8 +676,10 @@ export default function PurchaseOrderCreate() {
                       </td>
                       {stockCell(l)}
                       <td className="p-2">{qtyInput(l)}</td>
-                      <td className="p-2">{costInput(l)}</td>
-                      <td className="p-2 pt-4 text-right text-sm font-semibold text-gray-950">{money(l.amount)}</td>
+                      {seesPrices && <>
+                        <td className="p-2">{costInput(l)}</td>
+                        <td className="p-2 pt-4 text-right text-sm font-semibold text-gray-950">{money(l.amount)}</td>
+                      </>}
                       <td className="p-2">{moveSelect(l)}</td>
                       <td className="p-2 pt-3">{removeBtn(l)}</td>
                     </tr>
@@ -677,8 +692,8 @@ export default function PurchaseOrderCreate() {
           {filled.length > 0 && (
             <div className="flex justify-end text-sm text-gray-700">
               <span>
-                {vendorGroups.length} purchase order{vendorGroups.length === 1 ? '' : 's'} · {filled.length} item{filled.length === 1 ? '' : 's'} · Total{' '}
-                <b className="text-lg text-gray-950">{money(total)}</b>
+                {vendorGroups.length} purchase order{vendorGroups.length === 1 ? '' : 's'} · {filled.length} item{filled.length === 1 ? '' : 's'}
+                {seesPrices && <> · Total <b className="text-lg text-gray-950">{money(total)}</b></>}
               </span>
             </div>
           )}

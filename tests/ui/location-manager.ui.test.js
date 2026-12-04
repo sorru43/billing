@@ -320,3 +320,63 @@ test("Receive Stock names a tied clerk's own location; the stock page links only
   noProblems(pg);
   await pg.close();
 });
+
+test('a Location Manager given buying and billing rights sees no money, no Pay and no way to bill; Roles says why', async () => {
+  const id = await product('UI Mgr Buy Widget', [[shop, 2]]);
+  const vendor = expectStatus(await api.post('/vendors', { name: 'UI Mgr Buy Vendor' }), 201).data;
+  const day = new Date().toISOString().slice(0, 10);
+  const rcv = expectStatus(await api.post('/receivings', {
+    vendorId: vendor.id, vendorName: vendor.name, receivedDate: day, priceRule: 'none', locationId: shop.id, items: [{ productId: id, quantity: 3, cost: 7 }],
+  }), 201).data;
+  const po = expectStatus(await api.post('/purchase-orders', { vendorId: vendor.id, orderDate: day, locationId: shop.id, items: [{ productId: id, quantity: 4 }] }), 201).data;
+  const all = { view: true, create: true, edit: true, delete: true };
+  const mgr = await fx.locationManager(api, srv.url, shop, { receiving: all, invoices: all, invoices_unpaid: all, invoice_history: { view: true }, quotations: all, returns: all });
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, mgr.username, 'Manager-Test-12345');
+    const noMoney = async (where) => {
+      const text = await pg.locator('main').innerText();
+      assert.doesNotMatch(text, /\$\s?\d|NaN/, `${where}: no money`);
+      assert.doesNotMatch(text, /\bPay\b|Mark Unpaid/, `${where}: no Pay`);
+    };
+    await go('/admin/receiving', pg);
+    await row(vendor.name, pg).first().waitFor();
+    await noMoney('receivings');
+    await go(`/admin/receiving/view/${rcv.id}`, pg);
+    await pg.getByText('UI Mgr Buy Widget').first().waitFor();
+    await noMoney('receiving view');
+    await go('/admin/purchase-orders', pg);
+    await row(po.poNumber, pg).first().waitFor();
+    await noMoney('purchase orders');
+    await go(`/admin/purchase-orders/view/${po.id}`, pg);
+    await pg.getByText('UI Mgr Buy Widget').first().waitFor();
+    await noMoney('purchase order view');
+    await go('/admin/receiving/new', pg);
+    await pg.getByTestId('own-location').getByText('UI Mgr Shop').waitFor();
+    assert.equal(await pg.getByText('Vendor Invoice Status').count(), 0, 'no paid status');
+    assert.equal(await pg.getByText('When the new cost is higher than the old cost').count(), 0, 'no price rule');
+    await noMoney('new receiving');
+    await go('/admin/purchase-orders/new', pg);
+    await pg.getByRole('button', { name: 'Low Inventory' }).click();
+    await pg.getByRole('button', { name: 'All quantities' }).click();
+    await pg.getByLabel('Order quantity for UI Mgr Buy Widget').fill('2');
+    await pg.getByText('1 product').first().waitFor();
+    assert.doesNotMatch(await pg.locator('body').innerText(), /\$\s?\d|NaN/, 'the reorder list: no cost and no NaN');
+    await pg.getByRole('button', { name: 'Add to Order' }).click();
+    await noMoney('new purchase order');
+    for (const [path, button] of [['/admin/invoices', 'New Invoice'], ['/admin/quotations', 'New Quotation'], ['/admin/returns', 'New Return']]) {
+      await go(path, pg);
+      await pg.locator('main h1, main h2').first().waitFor();
+      assert.equal(await pg.getByRole('button', { name: button }).count(), 0, `${path}: no ${button}`);
+    }
+    await go('/admin/invoices/create-invoice', pg);
+    await pg.getByText('You don’t have access to this page').waitFor();
+    noProblems(pg);
+    const role = (await api.get('/roles', { limit: 100 })).data.roles.find((r) => r.roleName === 'Location Manager');
+    await go(`/admin/roles/permissions/${role.id}`);
+    await page.getByTestId('manager-billing-note').getByText("can't create, edit or delete them").waitFor();
+  } finally {
+    await pg.close();
+    await mgr.restore();
+  }
+});

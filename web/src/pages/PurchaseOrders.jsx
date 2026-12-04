@@ -9,7 +9,7 @@ export default function PurchaseOrders() {
   const { can, seesPrices } = useAuth();
   const money = useMoney();
   const list = useList('/purchase-orders', 'purchaseOrders');
-  const headers = ['#', 'PO #', 'Vendor', 'Order Date', 'Items', 'Total (cost)', 'Status', 'Actions'];
+  const headers = ['#', 'PO #', 'Vendor', 'Order Date', 'Items', ...(seesPrices ? ['Total (cost)'] : []), 'Status', 'Actions'];
   const actions = [{ label: 'View', icon: <Eye size={14} />, onClick: (x) => navigate(`/admin/purchase-orders/view/${x.id}`) }];
   return (
     <div className="space-y-4">
@@ -31,7 +31,7 @@ export default function PurchaseOrders() {
                 x.vendorId && seesPrices ? <Link to={`/admin/vendors/${x.vendorId}`} className="text-gray-700 hover:underline">{x.vendorName}</Link> : x.vendorName,
                 formatDate(x.orderDate),
                 x.itemCount,
-                <span className="text-gray-950 font-semibold">{money(x.total)}</span>,
+                ...(seesPrices ? [<span className="text-gray-950 font-semibold">{money(x.total)}</span>] : []),
                 <StatusBadge status={x.status} />,
               ]}
               actions={actions}

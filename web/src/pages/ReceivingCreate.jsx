@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { CirclePlus, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
-import { useMoney } from '../auth.jsx';
+import { useAuth, useMoney } from '../auth.jsx';
 import { CancelButton, DateInput, SubmitButton, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
 import { OwnLocationNote } from '../components/Locations.jsx';
@@ -77,6 +77,9 @@ function VendorPicker({ vendor, onPick }) {
 export default function ReceivingCreate() {
   const navigate = useNavigate();
   const money = useMoney();
+  // a Location Manager given Receiving rights counts what came in: no cost, prices or payment (the server
+  // keeps the stored cost and saves it unpaid)
+  const { seesPrices } = useAuth();
   const [params] = useSearchParams();
   const [vendor, setVendor] = useState({ id: '', name: '' });
   const [form, setForm] = useState({ vendorInvoiceNo: '', receivedDate: today(), status: 'unpaid', priceRule: 'percent', notes: '' });
@@ -214,31 +217,33 @@ export default function ReceivingCreate() {
           <label className="block text-sm font-medium text-gray-700 mb-1">Received Date <span className="text-red-500">*</span></label>
           <DateInput required value={form.receivedDate} onChange={setDay('receivedDate')} className={fieldCls} />
         </div>
-        <div>
+        {seesPrices && <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Vendor Invoice Status</label>
           <select value={form.status} onChange={set('status')} className={`${fieldCls} bg-white h-[42px]`}>
             <option value="unpaid">Unpaid</option>
             <option value="paid">Paid</option>
           </select>
-        </div>
+        </div>}
       </div>
-      <div>
+      {seesPrices && <div>
         <label className="block text-sm font-medium text-gray-700 mb-1">When the new cost is higher than the old cost</label>
         <select value={form.priceRule} onChange={set('priceRule')} className={`${fieldCls} bg-white h-[42px] max-w-xl`}>
           {PRICE_RULES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
-      </div>
+      </div>}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[860px]">
+        <table className={seesPrices ? 'w-full min-w-[860px]' : 'w-full'}>
           <thead>
             <tr className="bg-gray-50 text-left text-xs font-semibold text-gray-600 uppercase">
               <th className="p-2 w-[30%]">Product (scan or search)</th>
               <th className="p-2 w-24">Qty</th>
-              <th className="p-2 w-28">Old Cost</th>
-              <th className="p-2 w-32">New Cost</th>
-              <th className="p-2">Prices after receiving</th>
-              <th className="p-2 text-right w-28">Total</th>
+              {seesPrices && <>
+                <th className="p-2 w-28">Old Cost</th>
+                <th className="p-2 w-32">New Cost</th>
+                <th className="p-2">Prices after receiving</th>
+                <th className="p-2 text-right w-28">Total</th>
+              </>}
               <th className="p-2 w-10" />
             </tr>
           </thead>
@@ -253,26 +258,28 @@ export default function ReceivingCreate() {
                   <input type="number" min={1} step={1} value={l.quantity} onChange={(e) => setRow(l.key, { quantity: e.target.value })} className={smallCls} />
                   {errors[`${l.key}.quantity`] && <p className="text-xs text-red-600 mt-1">{errors[`${l.key}.quantity`]}</p>}
                 </td>
-                <td className="p-2 text-sm text-gray-600 pt-4">{l.product ? money(l.oldCost) : '-'}</td>
-                <td className="p-2">
-                  <input
-                    type="number" min={0} step="0.01" disabled={!l.product} value={l.cost}
-                    onChange={(e) => setRow(l.key, { cost: e.target.value })}
-                    className={`${smallCls} ${l.product && Number(l.cost) > l.oldCost ? 'border-amber-500 bg-amber-50' : ''}`}
-                  />
-                  {errors[`${l.key}.cost`] && <p className="text-xs text-red-600 mt-1">{errors[`${l.key}.cost`]}</p>}
-                </td>
-                <td className="p-2 text-xs text-gray-600">
-                  {l.product &&
-                    l.prices.map(([label, before, after]) => (
-                      <span key={label} className="block">
-                        {label}: {after !== before ? (
-                          <><s className="text-gray-400">{money(before)}</s> <b className="text-amber-700">{money(after)}</b></>
-                        ) : money(before)}
-                      </span>
-                    ))}
-                </td>
-                <td className="p-2 text-right text-sm text-gray-950 pt-4">{money(l.amount)}</td>
+                {seesPrices && <>
+                  <td className="p-2 text-sm text-gray-600 pt-4">{l.product ? money(l.oldCost) : '-'}</td>
+                  <td className="p-2">
+                    <input
+                      type="number" min={0} step="0.01" disabled={!l.product} value={l.cost}
+                      onChange={(e) => setRow(l.key, { cost: e.target.value })}
+                      className={`${smallCls} ${l.product && Number(l.cost) > l.oldCost ? 'border-amber-500 bg-amber-50' : ''}`}
+                    />
+                    {errors[`${l.key}.cost`] && <p className="text-xs text-red-600 mt-1">{errors[`${l.key}.cost`]}</p>}
+                  </td>
+                  <td className="p-2 text-xs text-gray-600">
+                    {l.product &&
+                      l.prices.map(([label, before, after]) => (
+                        <span key={label} className="block">
+                          {label}: {after !== before ? (
+                            <><s className="text-gray-400">{money(before)}</s> <b className="text-amber-700">{money(after)}</b></>
+                          ) : money(before)}
+                        </span>
+                      ))}
+                  </td>
+                  <td className="p-2 text-right text-sm text-gray-950 pt-4">{money(l.amount)}</td>
+                </>}
                 <td className="p-2 pt-3">
                   <button
                     type="button"
@@ -298,7 +305,7 @@ export default function ReceivingCreate() {
           <label className="block text-sm font-medium text-gray-700 mb-1">Notes</label>
           <textarea rows={2} maxLength={5000} value={form.notes} onChange={set('notes')} className={fieldCls} />
         </div>
-        <p className="text-lg font-bold text-gray-950">Total: {money(total)}</p>
+        {seesPrices && <p className="text-lg font-bold text-gray-950">Total: {money(total)}</p>}
       </div>
       <div className="flex justify-end gap-2">
         <CancelButton onClick={() => navigate('/admin/receiving')} />

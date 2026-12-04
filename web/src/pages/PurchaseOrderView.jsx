@@ -122,8 +122,10 @@ export default function PurchaseOrderView() {
                 <th className="px-3 py-2">Item</th>
                 <th className="px-3 py-2">Barcode</th>
                 <th className="px-3 py-2 text-right">Qty</th>
-                <th className="px-3 py-2 text-right">Cost</th>
-                <th className="px-3 py-2 text-right">Total</th>
+                {seesPrices && <>
+                  <th className="px-3 py-2 text-right">Cost</th>
+                  <th className="px-3 py-2 text-right">Total</th>
+                </>}
               </tr>
             </thead>
             <tbody>
@@ -133,16 +135,20 @@ export default function PurchaseOrderView() {
                   <td className="px-3 py-2 text-gray-950">{it.name}</td>
                   <td className="px-3 py-2 text-gray-500">{it.barcode || '-'}</td>
                   <td className="px-3 py-2 text-right">{it.quantity}</td>
-                  <td className="px-3 py-2 text-right">{money(it.cost)}</td>
-                  <td className="px-3 py-2 text-right font-semibold">{money(it.amount)}</td>
+                  {seesPrices && <>
+                    <td className="px-3 py-2 text-right">{money(it.cost)}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{money(it.amount)}</td>
+                  </>}
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-gray-300">
-                <td colSpan={3} className="px-3 py-3 text-gray-500">{po.items.length} items · {units} units</td>
-                <td colSpan={2} className="px-3 py-3 text-right font-semibold text-gray-700">Order Total</td>
-                <td className="px-3 py-3 text-right text-lg font-bold text-gray-950">{money(po.total)}</td>
+                <td colSpan={seesPrices ? 3 : 4} className="px-3 py-3 text-gray-500">{po.items.length} items · {units} units</td>
+                {seesPrices && <>
+                  <td colSpan={2} className="px-3 py-3 text-right font-semibold text-gray-700">Order Total</td>
+                  <td className="px-3 py-3 text-right text-lg font-bold text-gray-950">{money(po.total)}</td>
+                </>}
               </tr>
             </tfoot>
           </table>
