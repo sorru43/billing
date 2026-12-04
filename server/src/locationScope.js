@@ -52,6 +52,10 @@ const PRICE_FIELDS = ['cost', 'selling_price', 'top_customer_price', 'jobber_pri
 export const withoutPrices = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_FIELDS.includes(k)));
 // The price fields of a stored row, to keep them when its editor doesn't see prices; 0 without a row.
 export const storedPrices = (row) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, row ? row[k] : 0]));
+// A purchase order's or receiving's money (its lines at cost, the prices a receiving set, totals and
+// payments), left out likewise.
+const COST_FIELDS = ['cost', 'oldCost', 'amount', 'oldPrices', 'newPrices', 'total', 'paidAmount', 'balance'];
+export const withoutCosts = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !COST_FIELDS.includes(k)));
 // For zod .omit(): a form schema without the price fields.
 export const OMIT_PRICES = Object.fromEntries(PRICE_FIELDS.map((k) => [k, true]));
 

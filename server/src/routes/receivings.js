@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { payVendor, useVendorCredit, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
-import { ownLocation } from '../locationScope.js';
+import { ownLocation, seesPrices, withoutCosts } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -72,14 +72,17 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT * FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  ok(res, { receivings: rows.map(listOut), pagination: pagination(total, page, limit) });
+  // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
+  const shown = (await seesPrices(req)) ? listOut : (x) => withoutCosts(listOut(x));
+  ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
   const { rows } = await query(`SELECT * FROM receivings WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
-  ok(res, fullOut(rows[0]));
+  const x = fullOut(rows[0]);
+  ok(res, (await seesPrices(req)) ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {

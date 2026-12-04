@@ -6,7 +6,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate 
 import { purchaseOrderPdf } from '../pdf.js';
 import { sendMail, escapeHtml } from '../mailer.js';
 import { getSetting } from '../settings.js';
-import { stockScope, ownQtySql } from '../locationScope.js';
+import { stockScope, ownQtySql, seesPrices, withoutPrices, withoutCosts } from '../locationScope.js';
 
 // Purchase orders: what we plan to order from a vendor, priced at cost, so the total
 // is known before ordering. A PO never touches stock or vendor balances. Receiving it
@@ -111,7 +111,8 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
     `SELECT * FROM purchase_orders ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { purchaseOrders: rows.map(listOut), pagination: pagination(total, page, limit) });
+  const shown = (await seesPrices(req)) ? listOut : (x) => withoutCosts(listOut(x));
+  ok(res, { purchaseOrders: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
@@ -139,15 +140,18 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
         scope ? [ids, scope.id] : [ids],
       )).rows
     : [];
-  const byId = Object.fromEntries(products.map((p) => [p.id, p]));
-  ok(res, {
+  // a Location Manager given Receiving view still sees no cost (locationScope.js seesPrices)
+  const prices = await seesPrices(req);
+  const byId = Object.fromEntries(products.map((p) => [p.id, prices ? p : withoutPrices(p)]));
+  const body = {
     ...listOut(po),
     notes: po.notes,
     receivingNumber: po.receiving_number || null,
     vendor: { company: po.vendor_company || '', email: po.vendor_email || '', phone: po.vendor_phone || '', address: po.vendor_address || '' },
     // older orders stored an on-hand figure (the total, when an admin made them); no screen reads it
-    items: po.items.map(({ onHand, ...i }) => ({ ...i, product: byId[i.productId] || null })),
-  });
+    items: po.items.map(({ onHand, ...i }) => ({ ...(prices ? i : withoutCosts(i)), product: byId[i.productId] || null })),
+  };
+  ok(res, prices ? body : withoutCosts(body));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {

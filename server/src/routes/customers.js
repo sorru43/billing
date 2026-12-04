@@ -8,6 +8,7 @@ import { toCsv } from '../pdf.js';
 import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
+import { seesPrices } from '../locationScope.js';
 
 const r = Router();
 
@@ -238,13 +239,17 @@ const priceOut = (x) => ({
   updatedAt: x.updated_at,
 });
 
+const withoutCustomerPrices = ({ price, givenPrice, costBasis, cost, levelPrices, ...rest }) => rest;
+
 r.get('/:id/prices', h(async (req, res) => {
   if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !can(req, 'invoices', 'edit') && !writesQuotes(req)) {
     return fail(res, 403, 'You do not have permission to do this');
   }
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`${PRICES_SQL} ORDER BY lower(coalesce(p.name, m.name))`, [req.params.id]);
-  ok(res, rows.map(priceOut));
+  // a Location Manager given these rights gets which products have a price, not the prices or costs
+  const shown = (await seesPrices(req)) ? priceOut : (x) => withoutCustomerPrices(priceOut(x));
+  ok(res, rows.map(shown));
 }));
 
 // Add or change one price (same product / matrix item again = update).

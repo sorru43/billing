@@ -4,7 +4,7 @@
 import { can } from './auth.js';
 import { query } from './db.js';
 import { autoRates } from './customerPrices.js';
-import { stockScope, ownQtySql } from './locationScope.js';
+import { stockScope, ownQtySql, seesPrices, withoutPrices } from './locationScope.js';
 
 export const PRICE_FIELD = { selling: 'selling_price', top_customer: 'top_customer_price', jobber: 'jobber_price' };
 export const round2 = (n) => Math.round(n * 100) / 100;
@@ -105,7 +105,8 @@ export async function editProducts(req, ids) {
        FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
     scope ? [ids, scope.id] : [ids],
   );
-  return rows.map(editProductOut);
+  // a Location Manager given invoice or quotation rights still gets no price levels
+  return (await seesPrices(req)) ? rows.map(editProductOut) : rows.map((p) => withoutPrices(editProductOut(p)));
 }
 
 // A product row for an edit screen (with its matrix, from a query that joins product_matrices as m).
