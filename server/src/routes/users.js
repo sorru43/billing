@@ -137,7 +137,13 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
     params.push(await bcrypt.hash(b.password, 12));
     more = `, password_hash = $${params.length}`;
   }
-  const current = (await query(`SELECT location_id FROM users WHERE id = $1`, [req.params.id])).rows[0]?.location_id ?? null;
+  const stored = (await query(`SELECT location_id, role_id FROM users WHERE id = $1`, [req.params.id])).rows[0];
+  const current = stored?.location_id ?? null;
+  // staff can't move, untie or re-role themselves: that would widen what they see
+  if (req.params.id === req.user.id && req.user.user_type !== 1
+      && ((b.locationId !== undefined && b.locationId !== current) || b.roleId !== stored?.role_id)) {
+    return fail(res, 403, 'Ask an admin to change your own location or role');
+  }
   const locationAfter = b.locationId === undefined ? current : b.locationId;
   if (!locationAfter && (await isManagerRole(b.roleId))) return fail(res, 422, NEEDS_LOCATION, { locationId: NEEDS_LOCATION });
   if (b.locationId !== undefined) {
