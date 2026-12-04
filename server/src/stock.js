@@ -7,6 +7,9 @@ import { getSetting } from './settings.js';
 export const DEFAULT_ALERT = 5;
 // SQL for a product row aliased `p`.
 export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
+// At one location: its own level, else the product's, else the default. For a product_stock row aliased
+// `s` (left joined, so a location that never held the product falls back) and its product `p`.
+export const LOCATION_ALERT_SQL = `COALESCE(s.low_stock_alert, p.low_stock_alert, ${DEFAULT_ALERT})`;
 
 // Why stock moved. Shown in the history and the stock movement report.
 export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
@@ -41,19 +44,24 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
 }
 
 // Sets a location's stock to a counted number: the difference is recorded as an adjustment.
-export async function setStockAt(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
+export async function setStockAt(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment', note = '' }) {
   if (!(await client.query(`SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows.length) return null;
   const current = await stockAt(client, productId, locationId);
-  return moveStock(client, { productId, locationId, delta: quantity - current, reason, ref, userId, allowNegative: true });
+  return moveStock(client, { productId, locationId, delta: quantity - current, reason, ref, userId, allowNegative: true, note });
 }
 
 // Sets the product's total (all locations) to a number, the way the product form, the matrix grid and
 // the import show it: the difference goes to one location. A new product's total is simply its count there.
-export async function setTotalStock(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
+export async function setTotalStock(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment', note = '' }) {
   const product = (await client.query(`SELECT quantity FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
   if (!product) return null;
-  return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true });
+  return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true, note });
 }
+
+// A quantity typed on the product or matrix form for an existing product changes stock without an
+// adjustment's reason, so it needs the Stock adjustments right (REQ-8.13). The movement says where it came from.
+export const FORM_CHANGE_NOTE = 'Changed on the product form';
+export const FORM_CHANGE_REFUSED = 'Change stock with Adjust, which needs the Stock adjustments right';
 
 // ---- which location ---------------------------------------------------------------------------------
 export async function defaultLocationId(client) {

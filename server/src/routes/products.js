@@ -4,11 +4,13 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
-import { ALERT_SQL, DEFAULT_ALERT, setStockAt, setTotalStock, receiveLocation, defaultLocationId } from '../stock.js';
+import {
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_NOTE, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId,
+} from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { stockScope, ownQtySql } from '../locationScope.js';
+import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, PRICE_FIELDS } from '../locationScope.js';
 
 const r = Router();
 
@@ -42,6 +44,11 @@ const schema = z.object({
   low_stock_alert: alertLevel,
 });
 
+// Someone who doesn't see prices (locationScope.js seesPrices) sends none: a new product starts at 0,
+// an edit keeps what is stored.
+const schemaWithoutPrices = schema.omit(Object.fromEntries(PRICE_FIELDS.map((k) => [k, true])));
+const NO_PRICES = Object.fromEntries(PRICE_FIELDS.map((k) => [k, 0]));
+
 const COLS = `p.*, c.name AS category_name, b.name AS brand_name, m.name AS matrix_name, m.status AS matrix_status`;
 const FROM = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
   LEFT JOIN product_matrices m ON m.id = p.matrix_id`;
@@ -71,6 +78,8 @@ const out = (p) => ({
   createdAt: p.created_at,
   updatedAt: p.updated_at,
 });
+// `out`, without cost and the price levels for those who don't see prices (locationScope.js seesPrices).
+const outFor = async (req, scope) => ((await seesPrices(req, scope)) ? out : (p) => withoutPrices(out(p)));
 
 r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -95,8 +104,9 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
     `${selectFor(scope, `$${params.length + 1}`)} ${where} ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     scope ? [...params, scope.id] : params,
   );
+  const shape = await outFor(req, scope);
   // stockLocation: the one location the quantities are for (null = product totals)
-  ok(res, { products: rows.map(out), pagination: pagination(total, page, limit), stockLocation: scope });
+  ok(res, { products: rows.map(shape), pagination: pagination(total, page, limit), stockLocation: scope });
 }));
 
 // Product picker for the invoice editor: active products matching name or barcode.
@@ -125,7 +135,7 @@ r.get('/search', h(async (req, res) => {
     isMatrix: true, id: m.id, name: m.name, attributes: [m.attr1_name, m.attr2_name].filter(Boolean),
     variantCount: m.variant_count, quantity: m.total_qty,
   }));
-  ok(res, [...matrices, ...rows.map(out)]);
+  ok(res, [...matrices, ...rows.map(await outFor(req, scope))]);
 }));
 
 // Barcode scan on the invoice screen: the one active product with exactly this barcode.
@@ -149,7 +159,7 @@ r.get('/scan', h(async (req, res) => {
     return ok(res, { product: null, inactive: false, listed: l && { barcode: l.barcode, name: l.name, brand: l.brand, size: l.size, image: l.image } });
   }
   const active = p.status && (!p.matrix_id || p.matrix_status);
-  ok(res, active ? { product: out(p), inactive: false } : { product: null, inactive: true, name: p.name });
+  ok(res, active ? { product: (await outFor(req, scope))(p), inactive: false } : { product: null, inactive: true, name: p.name });
 }));
 
 // Lookup product details for a barcode: free sources first, paid ones only if needed (see barcodeLookup.js).
@@ -702,8 +712,10 @@ r.get('/low-stock', h(async (req, res) => {
   const params = [];
   const scope = await stockScope(req);
   if (scope) params.push(scope.id);
-  const qty = scope ? ownQtySql('$1') : 'p.quantity';
-  if (show === 'alert') conds.push(`${qty} <= ${ALERT_SQL}`);
+  // one location: its count and its own alert level (else the product's)
+  const qty = scope ? 'coalesce(s.quantity, 0)' : 'p.quantity';
+  const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
+  if (show === 'alert') conds.push(`${qty} <= ${alert}`);
   if (show === 'below') {
     const n = Number(req.query.below);
     if (!Number.isInteger(n) || n < 0 || n > 1e9) return fail(res, 422, 'Type a whole number to show items with less than that quantity');
@@ -717,15 +729,17 @@ r.get('/low-stock', h(async (req, res) => {
     }
   }
   const { rows } = await query(
-    `SELECT p.id, p.name, p.barcode, ${qty} AS quantity, p.cost, ${ALERT_SQL} AS alert_level, c.name AS category_name, b.name AS brand_name
+    `SELECT p.id, p.name, p.barcode, ${qty} AS quantity, p.cost, ${alert} AS alert_level, c.name AS category_name, b.name AS brand_name
        FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
        LEFT JOIN product_matrices m ON m.id = p.matrix_id
+       ${scope ? 'LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : ''}
       WHERE ${conds.join(' AND ')}
-      ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${ALERT_SQL}), p.name`} LIMIT 2000`,
+      ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${alert}), p.name`} LIMIT 2000`,
     params,
   );
+  const prices = await seesPrices(req, scope);
   ok(res, { products: rows.map((p) => ({
-    id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, cost: Number(p.cost),
+    id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(prices ? { cost: Number(p.cost) } : {}),
     alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',
   })) });
 }));
@@ -735,7 +749,7 @@ r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
   const { rows } = await query(`${selectFor(scope, '$2')} WHERE p.id = $1`, scope ? [req.params.id, scope.id] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Product not found');
-  ok(res, { ...out(rows[0]), stockLocation: scope });
+  ok(res, { ...(await outFor(req, scope))(rows[0]), stockLocation: scope });
 }));
 
 async function categoryExists(id) {
@@ -754,12 +768,14 @@ function dupError(e, res) {
 }
 
 r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
-  const b = validate(schema, req.body, res);
+  const scope = await stockScope(req);
+  const prices = await seesPrices(req, scope);
+  const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
+  if (!prices) Object.assign(b, NO_PRICES);
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   // Someone who sees one location's stock types that location's count.
-  const scope = await stockScope(req);
   if (scope) b.location_id = scope.id;
   try {
     const out = await tx(async (client) => {
@@ -782,36 +798,47 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
 
 r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const b = validate(schema, req.body, res);
+  const scope = await stockScope(req);
+  const prices = await seesPrices(req, scope);
+  const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   const owner = (await query(`SELECT matrix_id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (owner?.matrix_id) return fail(res, 422, 'This is a matrix variant — edit it from its matrix item');
-  const scope = await stockScope(req);
   if (scope) b.location_id = scope.id;
   try {
     const out = await tx(async (client) => {
-      const { rowCount } = await client.query(
+      const stored = (await client.query(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+      if (!stored) return { notFound: true };
+      if (!prices) PRICE_FIELDS.forEach((k) => { b[k] = stored[k]; });
+      // A quantity with a location is the count there; without one it is the product's total (what the
+      // form shows), and the difference goes to the default receive location. Checked before anything is
+      // written, so a refusal changes nothing.
+      let stock = null;
+      if (b.quantity !== undefined) {
+        const loc = await receiveLocation(client, b.location_id);
+        if (loc.error) return { error: loc.error };
+        const current = b.location_id ? await stockAt(client, stored.id, loc.id) : stored.quantity;
+        if (b.quantity !== current) {
+          if (!can(req, 'stock_adjustments', 'create')) return { status: 403, message: FORM_CHANGE_REFUSED };
+          const own = ownLocation(req);
+          if (own && own !== loc.id) return { status: 403, message: 'You can only adjust stock at your own location' };
+          stock = { loc, set: b.location_id ? setStockAt : setTotalStock };
+        }
+      }
+      await client.query(
         `UPDATE products SET name=$1,cost=$2,selling_price=$3,top_customer_price=$4,jobber_price=$5,barcode=$6,
                 description=$7,category_id=$8,status=$9,low_stock_alert=$10,brand_id=$11,updated_at=now() WHERE id=$12`,
         [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id, req.params.id],
       );
-      if (!rowCount) return { notFound: true };
-      // A changed quantity with a location is the count there; without one it is the product's total
-      // (what the form shows), and the difference goes to the default receive location.
-      if (b.quantity !== undefined) {
-        const loc = await receiveLocation(client, b.location_id);
-        if (loc.error) throw Object.assign(new Error(loc.error), { locationError: loc.error });
-        const set = b.location_id ? setStockAt : setTotalStock;
-        await set(client, { productId: req.params.id, locationId: loc.id, quantity: b.quantity, userId: req.user.id });
+      if (stock) {
+        await stock.set(client, { productId: stored.id, locationId: stock.loc.id, quantity: b.quantity, userId: req.user.id, note: FORM_CHANGE_NOTE });
       }
       return {};
-    }).catch((e) => {
-      if (e.locationError) return { error: e.locationError };
-      throw e;
     });
     if (out.notFound) return fail(res, 404, 'Product not found');
+    if (out.status) return fail(res, out.status, out.message);
     if (out.error) return fail(res, 422, out.error, { location_id: out.error });
     ok(res, null, 'Product updated');
   } catch (e) {

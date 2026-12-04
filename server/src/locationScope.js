@@ -15,6 +15,22 @@ export async function stockScope(req) {
   return loc ? { id: loc.id, name: loc.name } : { id: req.user.location_id, name: '' };
 }
 
+// Where a user may move stock and whose transfers they see: their own location when tied to one,
+// whatever the Settings say; null (anywhere) for admins and staff not tied to one.
+export const ownLocation = (req) => (req && req.user.user_type !== 1 ? req.user.location_id || null : null);
+
+// Cost and the price levels are for people who sell or see the whole business. Someone who sees one
+// location's stock and cannot make invoices (a Location Manager) gets neither. `scope`: stockScope(req),
+// when the caller already has it.
+export async function seesPrices(req, scope) {
+  if (can(req, 'invoices', 'create')) return true;
+  return (scope === undefined ? await stockScope(req) : scope) === null;
+}
+
+// The price fields of a product, matrix item or variant, left out for those who don't see prices.
+export const PRICE_FIELDS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
+export const withoutPrices = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_FIELDS.includes(k)));
+
 // What the location in the bind parameter `param` holds of product row `p` (0 when it never had any).
 export const ownQtySql = (param) =>
   `coalesce((SELECT s.quantity FROM product_stock s WHERE s.product_id = p.id AND s.location_id = ${param}), 0)`;
