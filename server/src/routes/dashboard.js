@@ -13,12 +13,12 @@ const r = Router();
 r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   const one = async (sql) => (await query(sql)).rows[0];
   const data = {};
-  // A user who sees one location gets its stock only (locationScope.js).
-  // One location: its count and its own alert level (else the product's).
+  // Active products only. A user who sees one location (locationScope.js) gets the products stocked
+  // there (a row at the location, even at zero), with its count and its own alert level, else the product's.
   const scope = await stockScope(req);
-  const qty = scope ? 'coalesce(s.quantity, 0)' : 'p.quantity';
+  const qty = scope ? 's.quantity' : 'p.quantity';
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
-  const from = scope ? 'products p LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
+  const from = scope ? 'products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
   const scopeParams = scope ? [scope.id] : [];
   if (can(req, 'products', 'view')) {
     data.stockLocation = scope;
@@ -26,13 +26,13 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
         count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
         count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock,
         COALESCE(sum(GREATEST(${qty},0) * p.cost),0) stock_value
-      FROM ${from}`, scopeParams)).rows[0];
+      FROM ${from} WHERE p.status`, scopeParams)).rows[0];
     // stock value is at cost: not for those who don't see prices
     if (!(await seesPrices(req, scope))) delete counts.stock_value;
     data.products = counts;
     data.lowStock = (await query(
       `SELECT p.id, p.name, ${qty} AS quantity, ${alert} AS alert_level FROM ${from}
-        WHERE ${qty} > 0 AND ${qty} <= ${alert} ORDER BY ${qty}, p.name LIMIT 5`,
+        WHERE p.status AND ${qty} > 0 AND ${qty} <= ${alert} ORDER BY ${qty}, p.name LIMIT 5`,
       scopeParams,
     )).rows;
   }
