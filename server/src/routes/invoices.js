@@ -17,6 +17,7 @@ import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, edit
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
+import { ownLocation } from '../locationScope.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -686,6 +687,15 @@ r.get('/:id/edit', requirePerm('invoices', 'edit'), h(async (req, res) => {
   ok(res, { ...fullOut(inv), products: products.map(editProductOut) });
 }));
 
+// Staff tied to a location change stock there only, so an invoice sold elsewhere is not theirs to edit.
+async function madeElsewhere(client, req, inv) {
+  const own = ownLocation(req);
+  const at = inv.location_id || (await defaultLocationId(client));
+  if (!own || at === own) return null;
+  const name = (await client.query(`SELECT name FROM locations WHERE id = $1`, [at])).rows[0]?.name || 'another location';
+  return `This invoice was made at ${name}; only staff there or an admin can change it`;
+}
+
 r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const b = validate(schema, req.body, res);
@@ -698,6 +708,8 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     if (!inv) return { status: 404, message: 'Invoice not found' };
     if (!canOnInvoice(req, inv.status, 'edit')) return { status: 403, message: noAccessMessage(inv.status, 'edit') };
     if (!(await lockState(req, inv.id)).open) return { status: 403, message: LOCKED_MESSAGE };
+    const elsewhere = await madeElsewhere(client, req, inv);
+    if (elsewhere) return { status: 403, message: elsewhere };
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited` };
 
