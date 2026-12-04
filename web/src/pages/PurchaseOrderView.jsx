@@ -103,6 +103,7 @@ export default function PurchaseOrderView() {
           </div>
           <div className="sm:text-right">
             <p><span className="text-gray-500">Order Date:</span> <b className="text-gray-950">{formatDate(po.orderDate)}</b></p>
+            <p data-testid="po-deliver-to"><span className="text-gray-500">Deliver to:</span> <b className="text-gray-950">{po.locationName || 'Any location'}</b></p>
             {po.emailedAt && (
               <p className="no-print text-xs text-emerald-700">Emailed to {po.emailedTo} on {formatDate(po.emailedAt)}</p>
             )}

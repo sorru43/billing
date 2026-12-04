@@ -445,6 +445,7 @@ test('New Purchase Order: office staff choose where it delivers, or any location
   await page.getByRole('button', { name: 'Add to Order' }).click();
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.waitForURL(/purchase-orders\/view\//);
+  await page.getByTestId('po-deliver-to').getByText('UI Mgr Shop').waitFor();
   const row = (await srv.db.query(`SELECT location_id FROM purchase_orders WHERE items::text LIKE $1`, [`%${id}%`])).rows[0];
   assert.equal(row.location_id, shop.id);
   noProblems();
