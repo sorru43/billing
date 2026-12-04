@@ -160,11 +160,10 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   }
 }));
 
-// Whether a tied editor may change this stored user at all (row `u`: id, location_id, role_id). Only
-// staff at their own location, and (anyone but themselves) only staff whose role they could give: never a
-// Location Manager, nor someone holding a right their own role lacks. null = allowed.
-// The one rule for staff tied to location `own` changing user `u`: null when they may, else why not.
-// mine: the role ids they may give; manager: the Location Manager role (looked up by the caller, once).
+// The one rule for staff tied to location `own` changing stored user `u` (id, location_id, role_id):
+// only staff at their own location, and (anyone but themselves) only staff whose role they could give,
+// never a Location Manager. null when they may, else why not. mine: the role ids they may give;
+// manager: the Location Manager role (both looked up by the caller, once).
 function tiedRule(req, own, u, mine, manager) {
   if (!own) return null;
   if ((u.location_id ?? null) !== own) return OWN_STAFF_ONLY;
