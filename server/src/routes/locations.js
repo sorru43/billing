@@ -87,17 +87,18 @@ r.get('/options', h(async (req, res) => {
   ok(res, rows.map((x) => ({ id: x.id, code: x.code, name: x.name, type: x.type, canSell: x.can_sell, isDefault: x.is_default })));
 }));
 
-// Active staff for the manager picker on the location form.
+// Active staff for the manager picker on the location form: only what the picker needs (no logins,
+// emails or role names), with whether each holds the Location Manager role and where they are tied.
 r.get('/managers', h(async (req, res) => {
   if (!can(req, 'locations', 'create') && !can(req, 'locations', 'edit')) return fail(res, 403, 'You do not have permission to do this');
+  const managerRole = await getSetting('location_manager_role');
   const { rows } = await query(
-    `SELECT u.id, u.first_name, u.last_name, u.username, u.email, r.role_name, l.name AS location_name
-       FROM users u LEFT JOIN roles r ON r.id = u.role_id LEFT JOIN locations l ON l.id = u.location_id
-      WHERE u.user_type = 2 AND u.status ORDER BY lower(u.first_name), lower(u.last_name) LIMIT 500`,
+    `SELECT id, first_name, last_name, location_id, role_id FROM users
+      WHERE user_type = 2 AND status ORDER BY lower(first_name), lower(last_name) LIMIT 500`,
   );
   ok(res, rows.map((u) => ({
-    id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' '), login: u.username || u.email || '',
-    roleName: u.role_name || '', locationName: u.location_name || '',
+    id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' '), locationId: u.location_id || null,
+    isLocationManager: Boolean(managerRole) && u.role_id === managerRole,
   })));
 }));
 
