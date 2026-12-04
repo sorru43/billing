@@ -1725,6 +1725,18 @@ describe('staff tied to a location', () => {
     assert.equal(listed.find((x) => x.id === roleId).locationManager, true, 'the list says which, for the Roles page');
   });
 
+  test("a tied user's save of their location leaves its status, type, selling and manager as stored", async () => {
+    const spot = await location({ name: `Mgr Save Spot ${seq++}`, type: 'shop' });
+    const s = await tied(spot, { locations: { view: true, edit: true } });
+    const cols = async () => (await srv.db.query(`SELECT status, type, can_sell, manager_user_id FROM locations WHERE id = $1`, [spot.id])).rows[0];
+    const before = await cols();
+    const mine = (await s.get(`/locations/${spot.id}`)).data;
+    expectStatus(await s.put(`/locations/${spot.id}`, { ...mine, name: `${mine.name} Renamed`, city: 'Elsewhere' }), 200);
+    const row = (await srv.db.query(`SELECT name, city FROM locations WHERE id = $1`, [spot.id])).rows[0];
+    assert.deepEqual([row.name, row.city], [`${mine.name} Renamed`, 'Elsewhere'], 'the details are saved');
+    assert.deepEqual(await cols(), before, 'the rest as stored');
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;

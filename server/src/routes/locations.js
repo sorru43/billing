@@ -181,14 +181,23 @@ r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
   if (current.is_default && !b.status) return fail(res, 422, 'The default location cannot be turned off', { status: 'Make another location the default first' });
   if (current.is_default && !v[15]) return fail(res, 422, 'The default location must sell', { canSell: 'Make another location the default first' });
   try {
-    // The default must stay on and selling even if it became the default since the check above.
-    const { rowCount } = await query(
-      `UPDATE locations SET code=$1, name=$2, type=$3, address_line1=$4, address_line2=$5, city=$6, state=$7, postal_code=$8, country=$9,
-              phone=$10, email=$11, contact_person=$12, manager_user_id=$13, map_url=$14, opening_hours=$15, can_sell=$16, notes=$17,
-              status=$18, updated_at=now()
-        WHERE id=$19 AND (NOT is_default OR ($18 AND $16))`,
-      [...v, req.params.id],
-    );
+    // Staff tied to a location save its details only: status, type, selling and manager keep what is
+    // stored, even if an admin changed them since the check above.
+    const { rowCount } = own
+      ? await query(
+        `UPDATE locations SET code=$1, name=$2, address_line1=$3, address_line2=$4, city=$5, state=$6, postal_code=$7, country=$8,
+                phone=$9, email=$10, contact_person=$11, map_url=$12, opening_hours=$13, notes=$14, updated_at=now()
+          WHERE id=$15`,
+        [v[0], v[1], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[13], v[14], v[16], req.params.id],
+      )
+      // The default must stay on and selling even if it became the default since the check above.
+      : await query(
+        `UPDATE locations SET code=$1, name=$2, type=$3, address_line1=$4, address_line2=$5, city=$6, state=$7, postal_code=$8, country=$9,
+                phone=$10, email=$11, contact_person=$12, manager_user_id=$13, map_url=$14, opening_hours=$15, can_sell=$16, notes=$17,
+                status=$18, updated_at=now()
+          WHERE id=$19 AND (NOT is_default OR ($18 AND $16))`,
+        [...v, req.params.id],
+      );
     if (!rowCount) return fail(res, 422, 'The default location must stay turned on and selling');
     ok(res, (await outFor(req))((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), 'Location updated');
   } catch (e) {
