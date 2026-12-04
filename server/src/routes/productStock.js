@@ -4,31 +4,26 @@ import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid } from '../http.js';
 import { stockScope } from '../locationScope.js';
-import { ALERT_SQL, MOVE_REASONS, moveStock } from '../stock.js';
+import { ALERT_SQL, DEFAULT_ALERT, LOCATION_ALERT_SQL, MOVE_REASONS } from '../stock.js';
 
-// A product's stock per location and its movement history (product page), and stock adjustments
-// (Module 8). An adjustment is a signed change at one location with a reason, never below zero.
-const isAdmin = (req) => req.user.user_type === 1;
-
-// The one location this user's stock views are limited to, or null for all (locationScope.js).
-const seenLocation = async (req) => (await stockScope(req))?.id ?? null;
+// A product's stock per location, its movement history and the per-location low-stock alert (product
+// page, Module 8). Mounted at /products. Adjustments are in routes/stock.js.
+const r = Router();
 
 const productName = async (id) => (isUuid(id) ? (await query(`SELECT name FROM products WHERE id = $1`, [id])).rows[0]?.name : null);
-
-// Mounted at /products
-export const productStockRoutes = Router();
+const isLow = (qty, alert) => qty > 0 && qty <= alert;
 
 // Every turned-on location (0 where it has none), plus a turned-off one still holding stock.
-productStockRoutes.get('/:id/stock', requirePerm('products', 'view'), h(async (req, res) => {
+r.get('/:id/stock', requirePerm('products', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const p = (await query(`SELECT p.id, p.name, p.quantity, ${ALERT_SQL} AS alert_level FROM products p WHERE p.id = $1`, [req.params.id])).rows[0];
+  const p = (await query(`SELECT p.id, p.name, p.quantity, p.low_stock_alert, ${ALERT_SQL} AS alert_level FROM products p WHERE p.id = $1`, [req.params.id])).rows[0];
   if (!p) return fail(res, 404, 'Product not found');
-  const own = await seenLocation(req);
+  const own = (await stockScope(req))?.id ?? null;
   const params = [p.id];
   if (own) params.push(own);
   const { rows } = await query(
     `SELECT l.id, l.code, l.name, l.type, l.status, l.is_default, coalesce(s.quantity, 0) AS quantity,
-            COALESCE(s.low_stock_alert, ${ALERT_SQL}) AS alert_level
+            s.low_stock_alert, ${LOCATION_ALERT_SQL} AS alert_level
        FROM products p CROSS JOIN locations l
        LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = l.id
       WHERE p.id = $1 AND (l.status OR coalesce(s.quantity, 0) <> 0) ${own ? 'AND l.id = $2' : ''}
@@ -41,23 +36,57 @@ productStockRoutes.get('/:id/stock', requirePerm('products', 'view'), h(async (r
     // one location's staff do not see the business total
     total: own ? null : p.quantity,
     alertLevel: p.alert_level,
-    low: own ? null : p.quantity <= p.alert_level,
+    low: own ? null : isLow(p.quantity, p.alert_level),
     locations: rows.map((l) => ({
       locationId: l.id, code: l.code, name: l.name, type: l.type, status: l.status, isDefault: l.is_default,
-      quantity: l.quantity, alertLevel: l.alert_level, low: l.quantity <= l.alert_level,
+      quantity: l.quantity, lowStockAlert: l.low_stock_alert, alertLevel: l.alert_level, low: isLow(l.quantity, l.alert_level),
     })),
   });
 }));
 
+// One location's own low-stock alert for the product; null goes back to the product's level.
+const alertSchema = z.object({
+  lowStockAlert: z.number({ message: 'Type a whole number, or leave it blank' }).int('Whole numbers only').min(0, "Can't be below zero").max(1e9).nullable(),
+});
+
+r.put('/:id/stock/:locationId', requirePerm('products', 'edit'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
+  if (!isUuid(req.params.locationId)) return fail(res, 404, 'Location not found');
+  const b = validate(alertSchema, req.body, res);
+  if (!b) return;
+  const own = (await stockScope(req))?.id ?? null;
+  if (own && own !== req.params.locationId) return fail(res, 403, 'You can only set the alert at your own location');
+  const result = await tx(async (client) => {
+    // the product first, then its row at the location: the order every stock change locks in
+    const p = (await client.query(`SELECT id, name, low_stock_alert FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+    if (!p) return { status: 404, message: 'Product not found' };
+    const loc = (await client.query(`SELECT id, name FROM locations WHERE id = $1`, [req.params.locationId])).rows[0];
+    if (!loc) return { status: 404, message: 'Location not found' };
+    await client.query(
+      `INSERT INTO product_stock (product_id, location_id, low_stock_alert) VALUES ($1, $2, $3)
+       ON CONFLICT (product_id, location_id) DO UPDATE SET low_stock_alert = EXCLUDED.low_stock_alert, updated_at = now()`,
+      [p.id, loc.id, b.lowStockAlert],
+    );
+    return { p, loc };
+  });
+  if (result.status) return fail(res, result.status, result.message);
+  const alertLevel = b.lowStockAlert ?? result.p.low_stock_alert ?? DEFAULT_ALERT;
+  ok(
+    res,
+    { productId: result.p.id, locationId: result.loc.id, lowStockAlert: b.lowStockAlert, alertLevel },
+    `${result.p.name} at ${result.loc.name}: alert at ${alertLevel}${b.lowStockAlert === null ? " (the product's level)" : ''}`,
+  );
+}));
+
 // Newest first. Filters: location, reason. The history stays after the product is deleted, but the
 // product page is gone with it, so only existing products are served here.
-productStockRoutes.get('/:id/movements', requirePerm('products', 'view'), h(async (req, res) => {
+r.get('/:id/movements', requirePerm('products', 'view'), h(async (req, res) => {
   if (!(await productName(req.params.id))) return fail(res, 404, 'Product not found');
   const { limit, page, offset } = paging(req);
   const conds = ['m.product_id = $1'];
   const params = [req.params.id];
   const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
-  const own = await seenLocation(req);
+  const own = (await stockScope(req))?.id ?? null;
   if (own) add('m.location_id = $?', own);
   if (isUuid(req.query.location)) add('m.location_id = $?', req.query.location);
   if (MOVE_REASONS.includes(req.query.reason)) add('m.reason = $?', req.query.reason);
@@ -79,47 +108,4 @@ productStockRoutes.get('/:id/movements', requirePerm('products', 'view'), h(asyn
   });
 }));
 
-// Mounted at /stock
-export const stockAdjustRoutes = Router();
-
-const CHANGE = 'Type how many to add (+) or take off (−)';
-const adjustSchema = z.object({
-  productId: z.string({ message: 'Select a product' }).uuid('Select a product'),
-  locationId: z.string({ message: 'Choose a location' }).uuid('Choose a location'),
-  change: z.coerce.number({ message: CHANGE }).int('Whole numbers only').min(-1e6).max(1e6).refine((v) => v !== 0, CHANGE),
-  reason: z.string({ message: 'Say why the stock changes' }).trim().min(1, 'Say why the stock changes').max(500),
-});
-
-stockAdjustRoutes.post('/adjust', requirePerm('stock_adjustments', 'create'), h(async (req, res) => {
-  const b = validate(adjustSchema, req.body, res);
-  if (!b) return;
-  if (!isAdmin(req) && req.user.location_id && req.user.location_id !== b.locationId) {
-    return fail(res, 403, 'You can only adjust stock at your own location');
-  }
-  const result = await tx(async (client) => {
-    // the product, then its row at the location: the order every stock change locks in
-    const p = (await client.query(`SELECT id, name FROM products WHERE id = $1 FOR UPDATE`, [b.productId])).rows[0];
-    if (!p) return { status: 404, message: 'Product not found' };
-    const loc = (await client.query(`SELECT id, name, status FROM locations WHERE id = $1`, [b.locationId])).rows[0];
-    if (!loc || !loc.status) return { errors: { locationId: 'Choose a location that is turned on' } };
-    const before = (await client.query(
-      `SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2 FOR UPDATE`, [p.id, loc.id],
-    )).rows[0]?.quantity ?? 0;
-    if (b.change < 0 && before + b.change < 0) {
-      return { errors: { change: `Only ${Math.max(before, 0)} of "${p.name}" at ${loc.name}: the stock can't go below zero` } };
-    }
-    const after = await moveStock(client, {
-      productId: p.id, locationId: loc.id, delta: b.change, reason: 'adjustment', ref: { type: 'adjustment' }, userId: req.user.id, note: b.reason,
-    });
-    const total = (await client.query(`SELECT quantity FROM products WHERE id = $1`, [p.id])).rows[0].quantity;
-    return { name: p.name, loc, before, after, total };
-  });
-  if (result.status) return fail(res, result.status, result.message);
-  if (result.errors) return fail(res, 422, 'Please fix the highlighted fields', result.errors);
-  ok(
-    res,
-    { productId: b.productId, locationId: result.loc.id, locationName: result.loc.name, before: result.before, quantity: result.after, total: result.total },
-    `${result.name} at ${result.loc.name}: ${result.before} → ${result.after}`,
-    201,
-  );
-}));
+export default r;

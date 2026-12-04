@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../db.js';
+import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { h, ok, validate, paging, pagination, likeEscape } from '../http.js';
-import { DEFAULT_ALERT } from '../stock.js';
+import { h, ok, fail, validate, paging, pagination, likeEscape } from '../http.js';
+import { LOCATION_ALERT_SQL, moveStock } from '../stock.js';
 import { toCsv } from '../pdf.js';
-import { stockScope } from '../locationScope.js';
+import { stockScope, ownLocation } from '../locationScope.js';
 
 // Stock by Location (Module 8): every active product against the turned-on locations, with a Total of
 // the columns shown. Someone who sees one location (locationScope.js) gets only its column.
+// Also stock adjustments: a signed change at one location with a reason, never below zero.
 const r = Router();
 
 const blankUuid = z.string().uuid().optional().or(z.literal('')).transform((v) => v || null);
@@ -21,13 +22,9 @@ const filters = z.object({
   filter: z.enum(['low', 'refill']).optional().or(z.literal('')).transform((v) => v || null),
 });
 
-// A location's own alert level, else the product's, else the default.
-const CELL_ALERT = `COALESCE(s.low_stock_alert, p.low_stock_alert, ${DEFAULT_ALERT})`;
-
 // The columns this user sees: the turned-on locations, default first, narrowed to ?location or their own.
-async function columns(req, b) {
-  const own = (await stockScope(req))?.id ?? null;
-  const only = own || b.location;
+async function columns(scope, b) {
+  const only = scope?.id || b.location;
   const { rows } = await query(
     `SELECT id, code, name, type FROM locations WHERE status ${only ? 'AND id = $1' : ''} ORDER BY is_default DESC, lower(name)`,
     only ? [only] : [],
@@ -45,7 +42,7 @@ function where(b, cols) {
   const shown = cols.map((c) => c.id);
   if (b.filter === 'low') {
     add(`EXISTS (SELECT 1 FROM product_stock s WHERE s.product_id = p.id AND s.location_id = ANY($?::uuid[])
-                  AND s.quantity > 0 AND s.quantity <= ${CELL_ALERT})`, shown);
+                  AND s.quantity > 0 AND s.quantity <= ${LOCATION_ALERT_SQL})`, shown);
   }
   // A shop with no stock row has never held the product: that counts as zero. One side of the pair must
   // be a column shown, so staff tied to a location only see refills in or out of it.
@@ -61,8 +58,8 @@ function where(b, cols) {
 }
 
 // A fixed few queries: the count, the products, their stock at the columns, the refill suggestion.
-async function grid(req, b, { limit, offset } = {}) {
-  const cols = await columns(req, b);
+async function grid(scope, b, { limit, offset } = {}) {
+  const cols = await columns(scope, b);
   const w = where(b, cols);
   const page = limit ? `LIMIT ${limit} OFFSET ${offset}` : '';
   const total = cols.length && limit ? (await query(`SELECT count(*)::int n FROM products p ${w.sql}`, w.params)).rows[0].n : 0;
@@ -77,7 +74,7 @@ async function grid(req, b, { limit, offset } = {}) {
   const ids = products.map((p) => p.id);
   const cells = ids.length
     ? (await query(
-      `SELECT s.product_id, s.location_id, s.quantity, ${CELL_ALERT} AS alert
+      `SELECT s.product_id, s.location_id, s.quantity, ${LOCATION_ALERT_SQL} AS alert
          FROM product_stock s JOIN products p ON p.id = s.product_id
         WHERE s.product_id = ANY($1::uuid[]) AND s.location_id = ANY($2::uuid[])`,
       [ids, cols.map((c) => c.id)],
@@ -128,16 +125,18 @@ r.get('/', requirePerm('stock_locations', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
   const b = validate(filters, { ...req.query, q: req.query.q ?? search }, res);
   if (!b) return;
-  const g = await grid(req, b, { limit, offset });
-  ok(res, { locations: g.cols.map(colOut), products: g.rows, pagination: pagination(g.total, page, limit) });
+  const scope = await stockScope(req);
+  const g = await grid(scope, b, { limit, offset });
+  // stockLocation: the one location this user sees (null = every location), as on /products
+  ok(res, { locations: g.cols.map(colOut), products: g.rows, pagination: pagination(g.total, page, limit), stockLocation: scope });
 }));
 
 // The filtered grid, every page, as a spreadsheet (CSV with a BOM so Excel opens it as UTF-8).
 r.get('/export', requirePerm('stock_locations', 'view'), h(async (req, res) => {
   const b = validate(filters, { ...req.query, q: req.query.q ?? req.query.search ?? '' }, res);
   if (!b) return;
-  const g = await grid(req, b);
-  const columns = [
+  const g = await grid(await stockScope(req), b);
+  const csvColumns = [
     { key: 'name', label: 'Product' },
     { key: 'barcode', label: 'Barcode' },
     { key: 'category', label: 'Category' },
@@ -145,10 +144,55 @@ r.get('/export', requirePerm('stock_locations', 'view'), h(async (req, res) => {
     ...g.cols.map((c) => ({ key: c.id, label: c.name })),
     { key: 'total', label: 'Total' },
   ];
-  const csv = toCsv(columns, g.rows.map((x) => ({ ...x, ...x.stock })));
+  const csv = toCsv(csvColumns, g.rows.map((x) => ({ ...x, ...x.stock })));
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="stock-by-location-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send('﻿' + csv);
+}));
+
+const CHANGE = 'Type how many to add (+) or take off (−)';
+const adjustSchema = z.object({
+  productId: z.string({ message: 'Select a product' }).uuid('Select a product'),
+  locationId: z.string({ message: 'Choose a location' }).uuid('Choose a location'),
+  // a number, or a whole number typed as text; anything else (true, "", "3abc") is refused, not coerced
+  change: z.preprocess(
+    (v) => (typeof v === 'string' && /^\s*[+-]?\d+\s*$/.test(v) ? Number(v) : v),
+    z.number({ message: CHANGE }).int('Whole numbers only').min(-1e6).max(1e6).refine((v) => v !== 0, CHANGE),
+  ),
+  reason: z.string({ message: 'Say why the stock changes' }).trim().min(1, 'Say why the stock changes').max(500),
+});
+
+r.post('/adjust', requirePerm('stock_adjustments', 'create'), h(async (req, res) => {
+  const b = validate(adjustSchema, req.body, res);
+  if (!b) return;
+  const own = ownLocation(req);
+  if (own && own !== b.locationId) return fail(res, 403, 'You can only adjust stock at your own location');
+  const result = await tx(async (client) => {
+    // the product, then its row at the location: the order every stock change locks in
+    const p = (await client.query(`SELECT id, name FROM products WHERE id = $1 FOR UPDATE`, [b.productId])).rows[0];
+    if (!p) return { status: 404, message: 'Product not found' };
+    const loc = (await client.query(`SELECT id, name, status FROM locations WHERE id = $1`, [b.locationId])).rows[0];
+    if (!loc || !loc.status) return { errors: { locationId: 'Choose a location that is turned on' } };
+    const before = (await client.query(
+      `SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2 FOR UPDATE`, [p.id, loc.id],
+    )).rows[0]?.quantity ?? 0;
+    if (b.change < 0 && before + b.change < 0) {
+      return { errors: { change: `Only ${Math.max(before, 0)} of "${p.name}" at ${loc.name}: the stock can't go below zero` } };
+    }
+    const after = await moveStock(client, {
+      productId: p.id, locationId: loc.id, delta: b.change, reason: 'adjustment', ref: { type: 'adjustment' }, userId: req.user.id, note: b.reason,
+    });
+    const total = (await client.query(`SELECT quantity FROM products WHERE id = $1`, [p.id])).rows[0].quantity;
+    return { name: p.name, loc, before, after, total };
+  });
+  if (result.status) return fail(res, result.status, result.message);
+  if (result.errors) return fail(res, 422, 'Please fix the highlighted fields', result.errors);
+  ok(
+    res,
+    { productId: b.productId, locationId: result.loc.id, locationName: result.loc.name, before: result.before, quantity: result.after, total: result.total },
+    `${result.name} at ${result.loc.name}: ${result.before} → ${result.after}`,
+    201,
+  );
 }));
 
 export default r;
