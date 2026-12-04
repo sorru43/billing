@@ -91,6 +91,10 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   // staff tied to a location receive there only, whatever the purchase order says
   const own = ownLocation(req);
   if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only receive stock at your own location');
+  // A Location Manager given Receiving create (locationScope.js seesPrices) neither sees nor sets cost:
+  // the cost sent is ignored, the stored one kept, and prices left as they are.
+  const seen = seesPrices(req);
+  const priceRule = seen ? b.priceRule : 'none';
   const result = await tx(async (client) => {
     const ids = [...new Set(b.items.map((i) => i.productId))];
     const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
@@ -120,13 +124,16 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     for (const it of b.items) {
       const p = byId.get(it.productId);
       const oldCost = Number(p.cost);
-      const cost = round2(it.cost);
+      // someone who doesn't see prices receives at the stored cost and never moves a price
+      const cost = seen ? round2(it.cost) : oldCost;
       const prices = {};
-      for (const f of PRICE_FIELDS) prices[f] = raisedPrice(Number(p[f]), oldCost, cost, b.priceRule);
-      await client.query(
-        `UPDATE products SET cost = $1, selling_price = $2, top_customer_price = $3, jobber_price = $4, updated_at = now() WHERE id = $5`,
-        [cost, prices.selling_price, prices.top_customer_price, prices.jobber_price, p.id],
-      );
+      for (const f of PRICE_FIELDS) prices[f] = raisedPrice(Number(p[f]), oldCost, cost, priceRule);
+      if (seen) {
+        await client.query(
+          `UPDATE products SET cost = $1, selling_price = $2, top_customer_price = $3, jobber_price = $4, updated_at = now() WHERE id = $5`,
+          [cost, prices.selling_price, prices.top_customer_price, prices.jobber_price, p.id],
+        );
+      }
       const amount = round2(it.quantity * cost);
       total += amount;
       items.push({
@@ -140,7 +147,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       `INSERT INTO receivings (receiving_number, vendor_id, vendor_name, vendor_invoice_no, received_date, status, price_rule, items, total, notes, created_by,
                                paid_amount, purchase_order_id, location_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-      [`RCV_${String(n[0].n).padStart(6, '0')}`, vendorId, b.vendorName, b.vendorInvoiceNo, b.receivedDate, b.status, b.priceRule,
+      [`RCV_${String(n[0].n).padStart(6, '0')}`, vendorId, b.vendorName, b.vendorInvoiceNo, b.receivedDate, b.status, priceRule,
        JSON.stringify(items), round2(total), b.notes, req.user.id, b.status === 'paid' ? round2(total) : 0, po?.id || null, loc.id],
     );
     const ref = { type: 'receiving', id: rows[0].id, number: rows[0].receiving_number };
@@ -169,7 +176,8 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     return { receiving: rows[0] };
   });
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
-  ok(res, fullOut(result.receiving), 'Inventory received', 201);
+  const x = fullOut(result.receiving);
+  ok(res, seen ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }), 'Inventory received', 201);
 }));
 
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
