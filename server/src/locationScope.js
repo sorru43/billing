@@ -4,20 +4,21 @@ import { getSetting } from './settings.js';
 
 // A Location Manager with no location (the Users screen refuses one; only a database edit makes it)
 // sees nothing rather than everything: a location id that matches no row. requireAuth sets the flag.
-export const NO_LOCATION = { id: '00000000-0000-0000-0000-000000000000', name: 'No location' };
+const NO_LOCATION = { id: '00000000-0000-0000-0000-000000000000', name: 'No location' };
 const untiedManager = (req) => req.user.user_type !== 1 && !req.user.location_id && req.user.is_location_manager === true;
 
 // Whose stock a user sees (REQ-8.10). Admins and staff not tied to a location see every location.
 // Anyone tied to a location sees only its stock, except billing staff (those who make invoices) when
-// Settings → Inventory → staffSeeAllLocations is on. A Location Manager never makes invoices, so the
-// setting never widens what a manager sees.
+// Settings → Inventory → staffSeeAllLocations is on. The setting never widens what a Location Manager
+// sees, even one whose role is given Invoices create.
 // Returns { id, name } of the one location, or null for all of them. A tie to a location that no longer
 // exists still scopes to its id, which matches nothing: losing the row must never widen the view.
 export async function stockScope(req) {
   if (req.user.user_type === 1) return null;
   if (untiedManager(req)) return NO_LOCATION;
   if (!req.user.location_id) return null;
-  if (can(req, 'invoices', 'create') && (await getSetting('inventory')).staffSeeAllLocations === true) return null;
+  // the setting is for billing staff: a Location Manager given Invoices create still sees one location
+  if (!req.user.is_location_manager && can(req, 'invoices', 'create') && (await getSetting('inventory')).staffSeeAllLocations === true) return null;
   const loc = (await query(`SELECT id, name FROM locations WHERE id = $1`, [req.user.location_id])).rows[0];
   return loc ? { id: loc.id, name: loc.name } : { id: req.user.location_id, name: '' };
 }
