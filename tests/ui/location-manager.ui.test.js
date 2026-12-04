@@ -391,6 +391,40 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
   }
 });
 
+test("a tied clerk pays a vendor per receiving at their location, never on account, and sees that location's figures", async () => {
+  const id = await product('UI Mgr Pay Widget', [[shop, 2]]);
+  const vendor = expectStatus(await api.post('/vendors', { name: 'UI Mgr Pay Vendor' }), 201).data;
+  const day = new Date().toISOString().slice(0, 10);
+  for (const [loc, cost] of [[wh1, 7], [shop, 5]]) {
+    expectStatus(await api.post('/receivings', {
+      vendorId: vendor.id, vendorName: vendor.name, receivedDate: day, priceRule: 'none', locationId: loc.id, items: [{ productId: id, quantity: 1, cost }],
+    }), 201);
+  }
+  const clerk = await fx.staff(api, srv.url, { receiving: { view: true, edit: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, clerk.username]);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, clerk.username, clerk.password);
+    await go('/admin/vendors', pg);
+    const line = row(vendor.name, pg).first();
+    await line.waitFor();
+    assert.match(await line.innerText(), /\$5\.00/, 'the Shop figure');
+    assert.doesNotMatch(await line.innerText(), /\$12\.00/, 'not every location');
+    assert.equal(await line.getByRole('button', { name: 'Pay', exact: true }).count(), 0, 'no Pay on account in the list');
+    await go(`/admin/vendors/${vendor.id}`, pg);
+    await pg.getByText('Owed to Vendor').waitFor();
+    assert.equal(await pg.getByRole('button', { name: /Pay Vendor/ }).count(), 0, 'no Pay Vendor on account');
+    const pay = pg.locator('tbody').getByRole('button', { name: 'Pay', exact: true });
+    assert.equal(await pay.count(), 1, 'Pay on their one receiving');
+    await pay.click();
+    await pg.locator('input[type="number"]').first().fill('8');
+    await pg.getByText('A payment from your location pays this receiving only: at most $5.00.').waitFor();
+    noProblems(pg);
+  } finally {
+    await pg.close();
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

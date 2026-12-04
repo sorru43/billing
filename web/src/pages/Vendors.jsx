@@ -14,7 +14,9 @@ const EMPTY = { name: '', company: '', email: '', phone: '', address: '', notes:
 
 export default function Vendors() {
   // a Location Manager given Receiving rights gets no vendor money: no totals, no statement, no paying
-  const { can, seesPrices } = useAuth();
+  const { can, seesPrices, ownLocation } = useAuth();
+  // staff tied to a location pay one of their receivings (on the vendor's page), never the vendor on account
+  const paysVendor = seesPrices && !ownLocation && can('receiving', 'edit');
   const navigate = useNavigate();
   const money = useMoney();
   const list = useList('/vendors', 'vendors');
@@ -27,7 +29,7 @@ export default function Vendors() {
 
   const actions = [
     seesPrices && { label: 'View / Statement', icon: <Eye size={14} />, onClick: (v) => navigate(`/admin/vendors/${v.id}`) },
-    seesPrices && can('receiving', 'edit') && { label: 'Pay Vendor', icon: <DollarSign size={14} />, onClick: (v) => setPayingVendor(v) },
+    paysVendor && { label: 'Pay Vendor', icon: <DollarSign size={14} />, onClick: (v) => setPayingVendor(v) },
     { label: 'Receivings', icon: <ReceiptText size={14} />, onClick: (v) => navigate(`/admin/receiving?vendorId=${v.id}`) },
     can('receiving', 'create') && { label: 'New Purchase Order', icon: <ClipboardList size={14} />, onClick: (v) => navigate(`/admin/purchase-orders/new?vendorId=${v.id}`) },
     can('receiving', 'create') && { label: 'Receive Stock', icon: <PackagePlus size={14} />, onClick: (v) => navigate(`/admin/receiving/new?vendorId=${v.id}`) },
@@ -102,7 +104,7 @@ export default function Vendors() {
                 <span className="text-gray-950 font-medium">{money(v.totals?.bought || 0)}</span>,
                 <span className="text-emerald-600 font-semibold">{money(v.totals?.paid || 0)}</span>,
                 <span className={v.totals?.owed > 0 ? 'text-red-600 font-bold' : 'text-gray-500'}>{money(v.totals?.owed || 0)}</span>,
-                can('receiving', 'edit') ? (
+                paysVendor ? (
                   <button
                     type="button"
                     onClick={() => setPayingVendor(v)}
