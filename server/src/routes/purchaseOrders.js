@@ -165,7 +165,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
 
 // Staff tied to a location order for it, or with no deliver-to (received wherever the receiver is),
 // as their list shows them.
-export const OWN_ORDER = 'You can only order for your own location';
+const OWN_ORDER = 'You can only order for your own location';
 const otherLocation = (req, locationId) => Boolean(ownLocation(req) && locationId && locationId !== ownLocation(req));
 // whether a tied user may act on this order: it delivers to their location, or nowhere in particular
 async function poInScope(req, id) {

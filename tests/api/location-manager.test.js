@@ -12,7 +12,8 @@ import * as fx from '../lib/fixtures.js';
 process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
 process.env.JWT_SECRET ||= 'test-secret-test-secret-test-secret-0123456789';
 process.env.SETTINGS_ENC_KEY ||= '0'.repeat(64);
-const { seesPrices, NO_MONEY, MONEY_MODULES } = await import('../../server/src/locationScope.js');
+const { seesPrices } = await import('../../server/src/locationScope.js');
+const { NO_MONEY, MONEY_MODULES } = await import('../../server/src/modules.js');
 const { pool } = await import('../../server/src/db.js');
 
 let srv;

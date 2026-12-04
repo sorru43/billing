@@ -29,8 +29,6 @@ export const ownLocation = (req) => {
   if (!req || req.user.user_type === 1) return null;
   return req.user.location_id || (untiedManager(req) ? NO_LOCATION.id : null);
 };
-// REQ-8.10: what a Location Manager never holds, and what they are told (one list, in modules.js)
-export { MONEY_MODULES, NO_MONEY } from './modules.js';
 
 // What decides what a location's staff may see or do (inventory settings, roles, locations) is for an
 // admin or untied office staff: someone tied to a location never changes it, whatever their role holds.
