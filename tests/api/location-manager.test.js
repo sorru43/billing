@@ -1709,6 +1709,52 @@ describe('staff tied to a location', () => {
     assert.equal(Number((await srv.db.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [v.id])).rows[0].credit_balance), 15);
   });
 
+  // The reviewer's probe: one office payment that pays receivings at two locations and leaves credit.
+  test("an office payment across locations: a tied clerk's statement lists only their receivings' parts, and their unpay returns credit", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Alloc ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Alloc Vendor ${seq++}` }), 201).data;
+    const body = (loc) => ({
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: loc.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    });
+    const away = expectStatus(await admin.post('/receivings', body(wh1)), 201).data;
+    const [first, second] = [expectStatus(await admin.post('/receivings', body(shop)), 201).data, expectStatus(await admin.post('/receivings', body(shop)), 201).data];
+    const paid = expectStatus(await admin.patch(`/receivings/${first.id}/status`, { status: 'paid', amount: 100, paymentMethod: 'cash' }), 200).data;
+    assert.equal(paid.creditBalance, 85, 'all three paid, 85 kept as credit');
+    const credit = async () => Number((await srv.db.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [v.id])).rows[0].credit_balance);
+    const status = async (r) => (await srv.db.query(`SELECT status FROM receivings WHERE id = $1`, [r.id])).rows[0].status;
+    assert.deepEqual([await status(away), await status(first), await status(second)], ['paid', 'paid', 'paid']);
+
+    const clerk = await tied(shop, { receiving: { view: true, create: true, edit: true, delete: true } });
+    const listed = async () => {
+      const s = expectStatus(await clerk.get(`/vendors/${v.id}/statement`), 200).data;
+      const sum = s.payments.reduce((t, x) => t + Number(x.amount), 0);
+      assert.equal(Math.round(sum * 100) / 100, s.vendor.totals.paid, 'the payments listed add up to what is paid');
+      assert.equal(s.vendor.totals.creditBalance, 0, 'no credit');
+      return s.payments.map((x) => Number(x.amount)).sort();
+    };
+    assert.deepEqual(await listed(), [5, 5], 'the two Shop parts of the 100, never the 100');
+
+    const gone = await clerk.del(`/vendors/${v.id}`);
+    assert.equal(gone.status, 409);
+    assert.equal(gone.message, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+
+    const third = expectStatus(await clerk.post('/receivings', body(shop)), 201).data;
+    assert.equal(await status(third), 'paid', 'paid from credit');
+    assert.equal(await credit(), 80);
+    const undone = expectStatus(await clerk.patch(`/receivings/${third.id}/status`, { status: 'unpaid' }), 200).data;
+    assert.deepEqual([undone.toCredit, undone.reversed], [5, 0]);
+    assert.equal(await credit(), 85, 'the credit it spent is back');
+    assert.equal(await status(third), 'unpaid');
+    assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE receiving_id = $1 AND amount < 0`, [third.id])).rows[0].n, 0, 'no payment reversed');
+
+    const part = expectStatus(await clerk.patch(`/receivings/${third.id}/status`, { status: 'paid', amount: 2, paymentMethod: 'cash' }), 200).data;
+    assert.equal(part.creditBalance, 0, 'the office credit is not in their answer');
+    const more = expectStatus(await clerk.post(`/vendors/${v.id}/payments`, { amount: 1, paymentMethod: 'cash', receivingId: third.id }), 200).data;
+    assert.equal(more.creditBalance, 0);
+    assert.equal(await credit(), 85);
+    assert.deepEqual(await listed(), [1, 2, 5, 5]);
+  });
+
   test("the dashboard counts the staff at a tied user's own location", async () => {
     const s = await tied(shop2, { dashboard: { view: true }, users: { view: true } });
     const there = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2 AND location_id = $1`, [shop2.id])).rows[0].n;

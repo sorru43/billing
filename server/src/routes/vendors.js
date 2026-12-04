@@ -110,8 +110,8 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
     [req.params.id],
   )).rows[0];
   if (open && (open.n > 0 || Number(open.credit_balance) > 0)) {
-    // someone who doesn't see prices is told why, without the amounts
-    if (!seesPrices(req)) return fail(res, 409, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+    // someone who doesn't see prices, or sees one location's figures only, is told why without the amounts
+    if (!seesPrices(req) || ownLocation(req)) return fail(res, 409, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
     const parts = [];
     if (open.n > 0) parts.push(`is still owed ${Number(open.owed).toFixed(2)} on ${open.n} receiving${open.n === 1 ? '' : 's'}`);
     if (Number(open.credit_balance) > 0) parts.push(`holds ${Number(open.credit_balance).toFixed(2)} of our credit`);
@@ -151,7 +151,8 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
     payment: result.payment,
     clearedReceivings: result.applied.map((a) => ({ receivingNumber: a.number, applied: a.applied, status: a.status })),
     creditAdded: result.creditAdded,
-    creditBalance: result.creditBalance,
+    // the vendor's credit is the office's, not one location's
+    creditBalance: own ? 0 : result.creditBalance,
   }, 'Vendor payment recorded');
 }));
 
@@ -171,14 +172,27 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
     own ? [vendor.id, own] : [vendor.id],
   );
 
-  // and the payments taken against those receivings (a payment records the receiving it was taken against)
-  const { rows: payments } = await query(
-    `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at
-     FROM vendor_payments WHERE vendor_id=$1
-      ${own ? 'AND receiving_id IN (SELECT id FROM receivings WHERE vendor_id = $1 AND location_id = $2)' : ''}
-     ORDER BY payment_date DESC, created_at DESC`,
-    own ? [vendor.id, own] : [vendor.id],
-  );
+  // and, from a location, the parts of payments (and of credit) that paid those receivings, each at the amount
+  // it paid there: they add up to what the location shows paid. The office gets the payments whole.
+  const { rows: payments } = own
+    ? await query(
+      `SELECT a.id, p.payment_number, round(a.amount - a.reversed, 2) AS amount, p.payment_date, p.payment_method, p.reference,
+              CASE WHEN a.from_credit THEN 'Credit spent on ' || r.receiving_number
+                   WHEN p.receiving_id IS DISTINCT FROM a.receiving_id THEN 'Part of a payment, on ' || r.receiving_number
+                   ELSE p.notes END AS notes,
+              a.created_at, r.receiving_number, a.from_credit
+         FROM vendor_payment_allocations a
+         JOIN vendor_payments p ON p.id = a.payment_id
+         JOIN receivings r ON r.id = a.receiving_id
+        WHERE r.vendor_id = $1 AND r.location_id = $2 AND NOT a.to_credit AND a.amount > a.reversed
+        ORDER BY p.payment_date DESC, a.created_at DESC, a.id`,
+      [vendor.id, own],
+    )
+    : await query(
+      `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at
+         FROM vendor_payments WHERE vendor_id=$1 ORDER BY payment_date DESC, created_at DESC`,
+      [vendor.id],
+    );
 
   ok(res, { vendor, receivings, payments });
 }));

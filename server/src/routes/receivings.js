@@ -247,7 +247,8 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
     return ok(res, {
       clearedReceivings: result.applied.map((a) => ({ receivingNumber: a.number, applied: a.applied, status: a.status })),
       creditAdded: result.creditAdded,
-      creditBalance: result.creditBalance,
+      // the vendor's credit is the office's, not one location's
+      creditBalance: own ? 0 : result.creditBalance,
     }, 'Vendor payment recorded');
   }
 
