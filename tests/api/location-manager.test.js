@@ -498,11 +498,14 @@ describe('other locations seen by someone tied to one', () => {
     assert.deepEqual([one.unitCount, one.productCount, one.stockValue], [null, null, null]);
     assert.equal(rows[wh1.id].name, 'Mgr WH1', 'the location itself is still listed');
 
-    const keeper = await fx.staff(admin, srv.url, { locations: { view: true } });
-    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, keeper.username]);
-    const kept = (await keeper.get('/locations', { limit: 100 })).data.locations;
-    assert.ok(kept.every((l) => !('stockValue' in l)), 'no stock value without prices');
-    assert.ok(kept.find((l) => l.id === shop.id).unitCount >= 2);
+    const keeper = await fx.locationManager(admin, srv.url, shop, { locations: { view: true } });
+    try {
+      const kept = (await keeper.get('/locations', { limit: 100 })).data.locations;
+      assert.ok(kept.every((l) => !('stockValue' in l)), 'a Location Manager gets no stock value');
+      assert.ok(kept.find((l) => l.id === shop.id).unitCount >= 2);
+    } finally {
+      await keeper.restore();
+    }
 
     const all = (await admin.get(`/locations/${wh1.id}`)).data;
     assert.ok(all.unitCount >= 7 && all.stockValue > 0, 'the admin sees every location');
@@ -521,8 +524,132 @@ describe('other locations seen by someone tied to one', () => {
     const counts = (await mgr.get('/dashboard')).data.products;
     assert.deepEqual([counts.total, counts.out_of_stock, counts.low_stock], [2, 1, 1]);
 
+    // a row holding only a per-location alert is not stock at the location
+    const alertOnly = await product([[wh1, 5]], { name: 'Mgr Count Alert Only' });
+    expectStatus(await admin.put(`/products/${alertOnly.id}/stock/${spot.id}`, { lowStockAlert: 2 }), 200);
+    assert.equal((await mgr.get('/dashboard')).data.products.total, 2);
+
     const all = (await admin.get('/dashboard')).data.products;
     const active = (await srv.db.query(`SELECT count(*)::int n FROM products WHERE status`)).rows[0].n;
     assert.equal(all.total, active, 'the admin: every active product, none turned off');
+  });
+});
+
+describe('staff tied to a location', () => {
+  const tied = async (loc, rights) => {
+    const a = await fx.staff(admin, srv.url, rights);
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [loc.id, a.username]);
+    return a;
+  };
+  const seeAll = async (on) => expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: on }), 200);
+
+  test('a receiving clerk keeps cost on search and low stock; only the Location Manager role loses prices', async () => {
+    const p = await product([[shop, 2]], { name: 'Mgr Clerk Cost' });
+    const clerk = await tied(shop, { products: { view: true }, receiving: { view: true, create: true } });
+    assert.equal((await clerk.get('/products/search', { q: 'Mgr Clerk Cost' })).data.find((x) => x.id === p.id).cost, 5);
+    assert.equal((await clerk.get('/products/low-stock', { show: 'all' })).data.products.find((x) => x.id === p.id).cost, 5);
+    assert.equal((await clerk.get('/auth/me')).data.seesPrices, true);
+    assert.equal((await (await manager(shop)).get('/auth/me')).data.seesPrices, false);
+  });
+
+  test("put a new product's opening stock at their own location even when they see every location", async () => {
+    const seller = await tied(shop2, { products: { view: true, create: true }, invoices: { create: true } });
+    await seeAll(true);
+    try {
+      const made = expectStatus(await seller.post('/products', { name: `Mgr Opening ${seq++}`, category_id: cat.id, quantity: 4, cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2 }), 201).data;
+      const rows = (await srv.db.query(`SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0`, [made.id])).rows;
+      assert.deepEqual(rows, [{ location_id: shop2.id, quantity: 4 }]);
+    } finally {
+      await seeAll(false);
+    }
+  });
+
+  test("can't change the product-wide alert, on its own or through the form; the same alert saves", async () => {
+    const p = await product([[shop, 6]], { name: 'Mgr Alert Owner' });
+    const seller = await tied(shop, { products: { view: true, edit: true }, invoices: { create: true } });
+    const refused = await seller.patch(`/products/${p.id}/alert`, { lowStockAlert: 3 });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.message, "Set your location's alert on the product's stock page");
+    const form = { name: p.name, category_id: cat.id, quantity: 6, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 };
+    assert.equal((await seller.put(`/products/${p.id}`, { ...form, low_stock_alert: 3 })).status, 403);
+    expectStatus(await seller.put(`/products/${p.id}`, { ...form, low_stock_alert: null }), 200, 'the stored alert, unchanged');
+    assert.equal((await admin.get(`/products/${p.id}`)).data.low_stock_alert, null);
+  });
+
+  test("the product list gives a manager their location's alert level", async () => {
+    const p = await product([[shop, 4]], { name: 'Mgr Own Alert Level' });
+    expectStatus(await admin.put(`/products/${p.id}/stock/${shop.id}`, { lowStockAlert: 7 }), 200);
+    const mgr = await manager(shop);
+    assert.equal((await mgr.get('/products', { search: 'Mgr Own Alert Level' })).data.products[0].alertLevel, 7);
+    assert.notEqual((await admin.get('/products', { search: 'Mgr Own Alert Level' })).data.products[0].alertLevel, 7);
+  });
+
+  test('a quotation checks stock against their own location and reports that count', async () => {
+    const p = await product([[wh1, 30], [shop, 2]], { name: 'Mgr Quote Short' });
+    const seller = await tied(shop, { quotations: { view: true, create: true }, customers: { view: true }, products: { view: true } });
+    const q = expectStatus(await seller.post('/quotations', {
+      quoteDate: today(), customerName: 'Quote Walk-in', customerId: null, priceLevel: 'selling',
+      items: [{ productId: p.id, quantity: 5, rate: 10, discount: 0 }],
+    }), 201).data;
+    assert.deepEqual(q.stockShort.map((s) => [s.quantity, s.inStock]), [[5, 2]]);
+  });
+
+  test('the product export gives their location count, and a manager gets no price columns', async () => {
+    const p = await product([[wh1, 30], [shop, 3]], { name: 'Mgr Export Count' });
+    const csv = async (api) => (await api.get('/products/export')).res.text();
+    const rowOf = (text) => {
+      const lines = text.replace(/^﻿/, '').trim().split(/\r?\n/);
+      const head = lines[0].split(',');
+      const row = lines.find((l) => l.startsWith(p.name + ','));
+      return { head, cells: Object.fromEntries(row.split(',').map((v, i) => [head[i], v])) };
+    };
+    const seller = await tied(shop, { import_export: { view: true }, products: { view: true }, invoices: { create: true } });
+    const own = rowOf(await csv(seller));
+    assert.equal(own.cells.Quantity, '3');
+    assert.ok(own.head.includes('Cost'));
+    assert.equal(rowOf(await csv(admin)).cells.Quantity, '33');
+    const mgr = await fx.locationManager(admin, srv.url, shop, { import_export: { view: true } });
+    try {
+      const m = rowOf(await csv(mgr));
+      assert.equal(m.cells.Quantity, '3');
+      assert.deepEqual(m.head.filter((h) => /Cost|Price/.test(h)), []);
+    } finally {
+      await mgr.restore();
+    }
+  });
+
+  test('the stock movement By list follows the stock they see; the transfers By list stays on their location', async () => {
+    const rights = { reports: { view: true }, report_stock_movement: { view: true }, report_transfers: { view: true }, invoices: { create: true } };
+    const seller = await tied(shop2, rights);
+    const elsewhere = await fx.staff(admin, srv.url, { products: { view: true } });
+    const id = (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [elsewhere.username])).rows[0].id;
+    const ids = (list) => list.map((u) => u.id);
+    let t = (await seller.get('/reports/types')).data;
+    assert.ok(!ids(t.users).includes(id), 'sees their location: its users only');
+    await seeAll(true);
+    try {
+      t = (await seller.get('/reports/types')).data;
+      assert.ok(ids(t.users).includes(id), 'sees every location: every active user');
+      assert.ok(!ids(t.transferUsers).includes(id));
+    } finally {
+      await seeAll(false);
+    }
+  });
+
+  test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {
+    const spot = await location({ name: 'Mgr Off Spot', type: 'shop' });
+    const maker = await tied(spot, { products: { view: true, create: true }, invoices: { create: true } });
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      const r = await maker.post('/matrices', {
+        name: `Mgr Off Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Size', attr1_values: ['S'],
+        cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2,
+        variants: [{ option1: 'S', quantity: 3, cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2 }],
+      });
+      assert.equal(r.status, 422);
+      assert.ok(r.body.errors?.variants, 'shown on the variants');
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
   });
 });
