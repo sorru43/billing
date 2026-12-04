@@ -1753,6 +1753,18 @@ describe('staff tied to a location', () => {
     assert.equal(more.creditBalance, 0);
     assert.equal(await credit(), 85);
     assert.deepEqual(await listed(), [1, 2, 5, 5]);
+
+    // credit spent today on a receiving reads as spent today, not on the day of the payment it came from
+    await srv.db.query(`UPDATE vendor_payments SET payment_date = '2026-01-15' WHERE vendor_id = $1 AND amount = 100`, [v.id]);
+    const fourth = expectStatus(await clerk.post('/receivings', body(shop)), 201).data;
+    assert.equal(await credit(), 80);
+    const spentOn = (await srv.db.query(`SELECT created_at::date AS d FROM vendor_payment_allocations WHERE receiving_id = $1 AND from_credit`, [fourth.id])).rows[0].d;
+    const rows = expectStatus(await clerk.get(`/vendors/${v.id}/statement`), 200).data.payments;
+    const row = rows.find((x) => x.from_credit);
+    assert.equal(row.payment_date, spentOn);
+    assert.notEqual(row.payment_date, '2026-01-15');
+    assert.equal(rows[0].id, row.id, 'the newest first');
+    assert.deepEqual(await listed(), [1, 2, 5, 5, 5]);
   });
 
   test("the dashboard counts the staff at a tied user's own location", async () => {
