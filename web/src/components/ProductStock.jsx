@@ -71,8 +71,9 @@ function AlertCell({ productId, row, canEdit, onSaved }) {
   );
 }
 
-function AdjustModal({ productId, locations, onClose, onDone }) {
-  const open = locations.filter((l) => l.status);
+// own: the location of a user tied to one, the only place they may adjust (server routes/stock.js).
+function AdjustModal({ productId, locations, own, onClose, onDone }) {
+  const open = locations.filter((l) => l.status && (!own || l.locationId === own));
   const [form, setForm] = useState({ locationId: open[0]?.locationId || '', change: '', reason: '' });
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -103,9 +104,13 @@ function AdjustModal({ productId, locations, onClose, onDone }) {
     <Modal isOpen onClose={onClose} title="Adjust Stock" size="md">
       <form onSubmit={submit} className="space-y-3" data-testid="adjust-form">
         <Field label="Location" required htmlFor="adj-location" error={errors.locationId}>
-          <select id="adj-location" required value={form.locationId} onChange={set('locationId')} className={`${inputCls} bg-white`}>
-            {open.map((l) => <option key={l.locationId} value={l.locationId}>{l.name} ({l.quantity})</option>)}
-          </select>
+          {own && !open.length ? (
+            <p className="text-sm text-red-700" data-testid="adjust-own-off">Your location is turned off</p>
+          ) : (
+            <select id="adj-location" required value={form.locationId} onChange={set('locationId')} className={`${inputCls} bg-white`}>
+              {open.map((l) => <option key={l.locationId} value={l.locationId}>{l.name} ({l.quantity})</option>)}
+            </select>
+          )}
         </Field>
         <Field label="Change (+ add, − take off)" required htmlFor="adj-change" error={errors.change}>
           <input id="adj-change" type="number" step="1" required value={form.change} onChange={set('change')} className={inputCls} placeholder="e.g. -3" />
@@ -119,7 +124,7 @@ function AdjustModal({ productId, locations, onClose, onDone }) {
         </Field>
         <div className="flex justify-end gap-2">
           <CancelButton onClick={onClose} />
-          <SubmitButton isLoading={saving}>Save Adjustment</SubmitButton>
+          {open.length > 0 && <SubmitButton isLoading={saving}>Save Adjustment</SubmitButton>}
         </div>
       </form>
     </Modal>
@@ -129,7 +134,8 @@ function AdjustModal({ productId, locations, onClose, onDone }) {
 // adjustRequest: a number that opens the Adjust box each time it goes up (the product form's link).
 // onQuantity: told the quantity this user sees (the total, or their one location's count) after each load.
 export default function ProductStock({ productId, onQuantity, adjustRequest = 0 }) {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  const own = user?.user_type !== 1 ? user?.locationId || null : null;
   const [stock, setStock] = useState(null);
   const [stockError, setStockError] = useState('');
   const [moves, setMoves] = useState({ movements: [], pagination: {} });
@@ -252,6 +258,7 @@ export default function ProductStock({ productId, onQuantity, adjustRequest = 0 
         <AdjustModal
           productId={productId}
           locations={stock.locations}
+          own={own}
           onClose={() => setAdjusting(false)}
           onDone={reload}
         />

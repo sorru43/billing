@@ -167,3 +167,57 @@ test('the Adjust button shows only with Stock adjustments; phone width has no si
   noProblems(phone);
   await phone.context().close();
 });
+
+test('the Adjust box offers a tied user only their own location, and says so when it is turned off', async () => {
+  const shop = expectStatus(await api.post('/locations', { code: 'UIADJS', name: 'UI Adj Own Shop', type: 'shop' }), 201).data;
+  const keeper = await fx.staff(api, srv.url, { products: { view: true }, stock_adjustments: { create: true }, invoices: { create: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, keeper.username]);
+  expectStatus(await api.put('/settings/inventory', { staffSeeAllLocations: true }), 200);
+  const tied = await newPage(browser);
+  try {
+    await loginUI(tied, srv.url, keeper.username, keeper.password);
+    await go(`/admin/products/stock/${productId}`, tied);
+    await stockRow('UI Adj Warehouse', tied).waitFor();
+    await tied.getByRole('button', { name: 'Adjust' }).click();
+    const form = tied.getByTestId('adjust-form');
+    const options = await form.getByLabel('Location').locator('option').allInnerTexts();
+    assert.deepEqual(options, ['UI Adj Own Shop (0)'], 'their own location only, chosen');
+    await form.getByLabel(/Change/).fill('3');
+    await form.getByLabel('Reason').fill('Delivery counted');
+    await form.getByRole('button', { name: 'Save Adjustment' }).click();
+    await toast(tied, /UI Adj Widget at UI Adj Own Shop: 0 → 3/);
+    assert.equal(await at(shop.id), 3);
+
+    expectStatus(await api.post('/stock/adjust', { productId, locationId: shop.id, change: -3, reason: 'Moved out' }), 201);
+    const shopRow = (await api.get(`/locations/${shop.id}`)).data;
+    expectStatus(await api.put(`/locations/${shop.id}`, { code: shopRow.code, name: shopRow.name, type: 'shop', status: false }), 200, 'turn off');
+    await tied.reload();
+    await stockRow('UI Adj Warehouse', tied).waitFor();
+    await tied.getByRole('button', { name: 'Adjust' }).click();
+    await tied.getByTestId('adjust-own-off').getByText('Your location is turned off').waitFor();
+    assert.equal(await tied.getByTestId('adjust-form').locator('select').count(), 0, 'no empty picker');
+    assert.equal(await tied.getByRole('button', { name: 'Save Adjustment' }).count(), 0);
+    noProblems(tied);
+  } finally {
+    expectStatus(await api.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
+    await tied.context().close();
+  }
+});
+
+test('matrix form: an existing variant\'s quantity is read-only with a Stock link to its stock page', async () => {
+  const made = expectStatus(await api.post('/matrices', {
+    name: 'UI Adj Pod', category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint'],
+    cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10,
+    variants: [{ option1: 'Mint', quantity: 6, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 }],
+  }), 201).data;
+  const mint = (await api.get(`/matrices/${made.id}`)).data.variants[0];
+  await go(`/admin/matrix/edit/${made.id}`);
+  const qty = page.getByLabel('Quantity of Mint (read-only)');
+  await qty.waitFor();
+  assert.equal(await qty.isDisabled(), true);
+  assert.equal(await qty.inputValue(), '6');
+  await page.getByRole('link', { name: 'Stock of Mint' }).click();
+  await page.waitForURL(new RegExp(`/admin/products/stock/${mint.id}$`));
+  await page.getByTestId('product-stock-page').getByRole('heading', { name: /UI Adj Pod/ }).waitFor();
+  noProblems();
+});
