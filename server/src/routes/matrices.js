@@ -166,7 +166,7 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
        ${where} ORDER BY m.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     scope ? [...params, scope.id] : params,
   );
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   ok(res, {
     matrices: rows.map((m) => ({ ...(prices ? outMatrix(m) : withoutPrices(outMatrix(m))), variantCount: m.variant_count, totalQty: m.total_qty })),
     pagination: pagination(total, page, limit),
@@ -180,7 +180,7 @@ r.get('/:id/grid', h(async (req, res) => {
   const scope = await stockScope(req);
   const m = await loadMatrix(req.params.id, { locationId: scope?.id });
   if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
-  ok(res, (await seesPrices(req)) ? m : matrixWithoutPrices(m));
+  ok(res, seesPrices(req) ? m : matrixWithoutPrices(m));
 }));
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
@@ -188,7 +188,7 @@ r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
   const m = await loadMatrix(req.params.id, { locationId: scope?.id });
   if (!m) return fail(res, 404, 'Matrix item not found');
-  ok(res, (await seesPrices(req)) ? m : matrixWithoutPrices(m));
+  ok(res, seesPrices(req) ? m : matrixWithoutPrices(m));
 }));
 
 function pgError(e, res) {
@@ -313,7 +313,7 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
 
 async function handleSave(req, res, id) {
   const scope = await stockScope(req);
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
   if (!(await query(`SELECT 1 FROM categories WHERE id=$1`, [b.category_id])).rowCount)

@@ -685,7 +685,7 @@ async function build(b, sym, req = null) {
   const stockValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.cost, 0);
   const retailValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.selling_price, 0);
   // no cost, selling price or value for someone who doesn't see prices
-  const prices = !req || (await seesPrices(req));
+  const prices = !req || seesPrices(req);
   const money3 = new Set(['cost', 'selling', 'value']);
   const report = {
     subtitle: {
@@ -722,7 +722,7 @@ async function build(b, sym, req = null) {
 }
 
 r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view', prices)));
   const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create', prices)]));
   // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
@@ -738,7 +738,7 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
 r.get('/view', requirePerm('reports', 'view'), h(async (req, res) => {
   const b = validate(viewSchema, req.query, res);
   if (!b) return;
-  if (!mayReport(req, b.type, 'view', await seesPrices(req))) return fail(res, 403, `Your role can't open the ${REPORT_TYPES[b.type]}`);
+  if (!mayReport(req, b.type, 'view', seesPrices(req))) return fail(res, 403, `Your role can't open the ${REPORT_TYPES[b.type]}`);
   const report = await build(b, '$', req);
   ok(res, { title: REPORT_TYPES[b.type], ...report });
 }));
@@ -880,7 +880,7 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
 r.post('/send', requirePerm('reports', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
-  if (!mayReport(req, b.type, 'create', await seesPrices(req))) return fail(res, 403, `Your role can't email the ${REPORT_TYPES[b.type]}`);
+  if (!mayReport(req, b.type, 'create', seesPrices(req))) return fail(res, 403, `Your role can't email the ${REPORT_TYPES[b.type]}`);
   const company = await getSetting('company');
   const report = await build(b, '$', req);
   const title = REPORT_TYPES[b.type];

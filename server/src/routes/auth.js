@@ -72,7 +72,7 @@ r.get('/me', requireAuth, h(async (req, res) => {
   // ownLocation: where the server holds this user (locationScope.js), the nil id for a Location
   // Manager with none, so the screens agree with it
   ok(res, {
-    user: publicUser(req.user), permissions: req.permissions, company, logos: await logoVersions(), seesPrices: await seesPrices(req),
+    user: publicUser(req.user), permissions: req.permissions, company, logos: await logoVersions(), seesPrices: seesPrices(req),
     ownLocation: ownLocation(req),
   });
 }));

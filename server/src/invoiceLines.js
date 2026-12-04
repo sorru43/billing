@@ -106,7 +106,7 @@ export async function editProducts(req, ids) {
     scope ? [ids, scope.id] : [ids],
   );
   // a Location Manager given invoice or quotation rights still gets no price levels
-  return (await seesPrices(req)) ? rows.map(editProductOut) : rows.map((p) => withoutPrices(editProductOut(p)));
+  return seesPrices(req) ? rows.map(editProductOut) : rows.map((p) => withoutPrices(editProductOut(p)));
 }
 
 // A product row for an edit screen (with its matrix, from a query that joins product_matrices as m).

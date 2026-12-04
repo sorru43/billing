@@ -248,7 +248,7 @@ r.get('/:id/prices', h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`${PRICES_SQL} ORDER BY lower(coalesce(p.name, m.name))`, [req.params.id]);
   // a Location Manager given these rights gets which products have a price, not the prices or costs
-  const shown = (await seesPrices(req)) ? priceOut : (x) => withoutCustomerPrices(priceOut(x));
+  const shown = seesPrices(req) ? priceOut : (x) => withoutCustomerPrices(priceOut(x));
   ok(res, rows.map(shown));
 }));
 

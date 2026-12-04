@@ -73,7 +73,7 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT * FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
-  const shown = (await seesPrices(req)) ? listOut : (x) => withoutCosts(listOut(x));
+  const shown = seesPrices(req) ? listOut : (x) => withoutCosts(listOut(x));
   ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
@@ -82,7 +82,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM receivings WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
   const x = fullOut(rows[0]);
-  ok(res, (await seesPrices(req)) ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }));
+  ok(res, seesPrices(req) ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {

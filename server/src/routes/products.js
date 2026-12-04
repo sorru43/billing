@@ -82,7 +82,7 @@ const out = (p) => ({
   updatedAt: p.updated_at,
 });
 // `out`, without cost and the price levels for those who don't see prices (locationScope.js seesPrices).
-const outFor = async (req) => ((await seesPrices(req)) ? out : (p) => withoutPrices(out(p)));
+const outFor = (req) => (seesPrices(req) ? out : (p) => withoutPrices(out(p)));
 
 r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -107,7 +107,7 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
     `${selectFor(scope, `$${params.length + 1}`)} ${where} ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     scope ? [...params, scope.id] : params,
   );
-  const shape = await outFor(req);
+  const shape = outFor(req);
   // stockLocation: the one location the quantities are for (null = product totals)
   ok(res, { products: rows.map(shape), pagination: pagination(total, page, limit), stockLocation: scope });
 }));
@@ -138,7 +138,7 @@ r.get('/search', h(async (req, res) => {
     isMatrix: true, id: m.id, name: m.name, attributes: [m.attr1_name, m.attr2_name].filter(Boolean),
     variantCount: m.variant_count, quantity: m.total_qty,
   }));
-  ok(res, [...matrices, ...rows.map(await outFor(req))]);
+  ok(res, [...matrices, ...rows.map(outFor(req))]);
 }));
 
 // Barcode scan on the invoice screen: the one active product with exactly this barcode.
@@ -162,7 +162,7 @@ r.get('/scan', h(async (req, res) => {
     return ok(res, { product: null, inactive: false, listed: l && { barcode: l.barcode, name: l.name, brand: l.brand, size: l.size, image: l.image } });
   }
   const active = p.status && (!p.matrix_id || p.matrix_status);
-  ok(res, active ? { product: (await outFor(req))(p), inactive: false } : { product: null, inactive: true, name: p.name });
+  ok(res, active ? { product: outFor(req)(p), inactive: false } : { product: null, inactive: true, name: p.name });
 }));
 
 // Lookup product details for a barcode: free sources first, paid ones only if needed (see barcodeLookup.js).
@@ -282,7 +282,7 @@ const EXPORT_COLUMNS = [
 // Someone who sees one location gets its count in the quantity column, and no price columns without prices.
 r.get('/export', requirePerm('import_export', 'view'), requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   const { rows } = await query(
     `SELECT p.*, c.name AS category_name, b.name AS brand_name${scope ? `, ${ownQtySql('$1')} AS own_qty` : ''}
      FROM products p
@@ -458,7 +458,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
   // start at 0, as on the product form.
   const own = ownLocation(req);
   const scope = await stockScope(req);
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   if (!prices) {
     for (const item of valid) {
       Object.assign(item, { cost: 0, sellingPrice: 0, topCustomerPrice: 0, jobberPrice: 0 });
@@ -800,7 +800,7 @@ r.get('/low-stock', h(async (req, res) => {
       ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${alert}), p.name`} LIMIT 2000`,
     params,
   );
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   ok(res, { products: rows.map((p) => ({
     id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(prices ? { cost: Number(p.cost) } : {}),
     alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',
@@ -812,7 +812,7 @@ r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
   const { rows } = await query(`${selectFor(scope, '$2')} WHERE p.id = $1`, scope ? [req.params.id, scope.id] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Product not found');
-  ok(res, { ...(await outFor(req))(rows[0]), stockLocation: scope });
+  ok(res, { ...outFor(req)(rows[0]), stockLocation: scope });
 }));
 
 async function categoryExists(id) {
@@ -831,7 +831,7 @@ function dupError(e, res) {
 }
 
 r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   const b = validate(prices ? createSchema : createWithoutPrices, req.body, res);
   if (!b) return;
   if (!prices) Object.assign(b, storedPrices(null));
@@ -863,7 +863,7 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
 
 r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const prices = await seesPrices(req);
+  const prices = seesPrices(req);
   const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });

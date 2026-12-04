@@ -41,7 +41,7 @@ export const OWN_ALERT = "Set your location's alert on the product's stock page"
 // Cost and the price levels are hidden from the Location Manager role only (the role kept in settings):
 // a manager runs a location's stock, not its prices. Everyone else keeps them, tied to a location or
 // not, so a receiving clerk still enters purchase lines at cost.
-// requireAuth reads the role setting once per request (is_location_manager); callers may still await it.
+// requireAuth reads the role setting once per request (is_location_manager).
 export function seesPrices(req) {
   return req.user.user_type === 1 || req.user.is_location_manager !== true;
 }

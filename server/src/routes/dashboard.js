@@ -30,7 +30,7 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
       FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
     // stock value is at cost, so not for those who don't see prices; like the Inventory report it takes
     // turned-off products too, since their stock is still on the shelf
-    if (await seesPrices(req)) {
+    if (seesPrices(req)) {
       counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(${qty},0) * p.cost),0) v FROM ${from}`, scopeParams)).rows[0].v;
     }
     data.products = counts;
