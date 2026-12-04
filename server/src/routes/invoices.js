@@ -914,23 +914,20 @@ async function restockDeleted(client, inv, userId) {
 // Sale record is permanently retained in customer_sales_records so total sale value is never lost.
 r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
-  const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
-  if (!rows.length) return fail(res, 404, 'Invoice not found');
-  const inv = rows[0];
-  if (!canOnInvoice(req, inv.status, 'delete')) return fail(res, 403, noAccessMessage(inv.status, 'delete'));
-  if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
-  const elsewhere = await madeElsewhere({ query }, req, inv);
-  if (elsewhere) return fail(res, 403, elsewhere);
-  const pend = await pendingOnInvoice({ query }, inv.id);
-  if (pend > 0) {
-    return fail(res, 409, `${pend.toFixed(2)} is still pending clearance on ${inv.invoice_number}. Mark the payment cleared, bounced or cancelled first.`);
-  }
-
-  const gone = await tx(async (client) => {
+  const result = await tx(async (client) => {
     // its customer, the invoice, then products by id (moveStock): the order every stock change locks in.
-    // A second delete waits here and finds no invoice, so the stock goes back once.
-    const locked = await lockInvoice(client, inv.id);
-    if (!locked) return false;
+    // The checks read the locked row, as an edit does; a second delete waits here and finds no invoice,
+    // so the stock goes back once.
+    const locked = await lockInvoice(client, req.params.id);
+    if (!locked) return { status: 404, message: 'Invoice not found' };
+    if (!canOnInvoice(req, locked.status, 'delete')) return { status: 403, message: noAccessMessage(locked.status, 'delete') };
+    if (!(await lockState(req, locked.id)).open) return { status: 403, message: LOCKED_MESSAGE };
+    const elsewhere = await madeElsewhere(client, req, locked);
+    if (elsewhere) return { status: 403, message: elsewhere };
+    const pend = await pendingOnInvoice(client, locked.id);
+    if (pend > 0) {
+      return { status: 409, message: `${pend.toFixed(2)} is still pending clearance on ${locked.invoice_number}. Mark the payment cleared, bounced or cancelled first.` };
+    }
     await restockDeleted(client, locked, req.user.id);
     // Mark sales ledger record as deleted invoice, keeping the sale value permanently recorded
     await client.query(
@@ -938,9 +935,9 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
       [locked.id, locked.invoice_number],
     );
     await client.query(`DELETE FROM invoices WHERE id=$1`, [locked.id]);
-    return true;
+    return {};
   });
-  if (!gone) return fail(res, 404, 'Invoice not found');
+  if (result.status) return fail(res, result.status, result.message);
   ok(res, null, 'Invoice deleted. Sale value is recorded and preserved in Sales Reports.');
 }));
 
