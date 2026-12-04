@@ -72,7 +72,40 @@ test('Warehouses & Shops: Create manager login makes a login tied to the shop, s
   await page.getByRole('button', { name: /^Edit$/ }).first().click();
   const picker = page.getByTestId('location-form').getByLabel('Manager');
   await page.waitForFunction(() => document.querySelector('#loc-manager')?.selectedOptions[0]?.textContent.includes('Maya Ortiz'));
-  assert.match(await picker.locator('option:checked').innerText(), /Maya Ortiz \(shopmgr\) · Location Manager/);
+  assert.match(await picker.locator('option:checked').innerText(), /Maya Ortiz · Location Manager/);
+  assert.equal(await page.getByTestId('manager-warning').count(), 0, 'a manager tied here needs no warning');
+  await page.getByRole('button', { name: 'Close modal' }).click();
+  noProblems();
+});
+
+test('Warehouses & Shops: the picker warns about someone who still sees every location; a second manager login is confirmed first', async () => {
+  const role = expectStatus(await api.post('/roles', { roleName: 'UI Mgr Clerk', status: true }), 201, 'role').data;
+  expectStatus(await api.post('/users', {
+    firstName: 'Ravi', lastName: 'Untied', username: 'raviuntied', password: 'Ravi-Untied-123', roleId: role.id, status: true,
+  }), 201, 'user');
+  await go('/admin/locations');
+  await row('UI Mgr Shop').getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('button', { name: /^Edit$/ }).first().click();
+  const form = page.getByTestId('location-form');
+  await page.waitForFunction(() => [...(document.querySelector('#loc-manager')?.options || [])].some((o) => o.textContent.includes('Ravi Untied')));
+  await form.getByLabel('Manager').selectOption({ label: 'Ravi Untied' });
+  assert.equal(
+    (await page.getByTestId('manager-warning').innerText()).trim(),
+    'Ravi Untied still sees every location. Tie them to this location on the Users screen.',
+  );
+  await shot(page, 'mgr-01b-picker-warning');
+  await page.getByRole('button', { name: 'Close modal' }).click();
+
+  await row('UI Mgr Shop').getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('button', { name: 'Create manager login' }).click();
+  const ask = page.getByRole('dialog').filter({ hasText: 'UI Mgr Shop already has a manager' });
+  await ask.getByText(/Maya Ortiz manages UI Mgr Shop now/).waitFor();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await page.getByTestId('manager-login-form').count(), 0, 'cancelled: no login form');
+  await row('UI Mgr Shop').getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('button', { name: 'Create manager login' }).click();
+  await ask.getByRole('button', { name: 'Create another login' }).click();
+  await page.getByTestId('manager-login-form').waitFor();
   await page.getByRole('button', { name: 'Close modal' }).click();
   noProblems();
 });
@@ -102,6 +135,7 @@ test('a Location Manager sees only their nav and their own stock, never the tota
   await transfers.getByText(/UI Mgr Warehouse → UI Mgr Shop/).waitFor();
   assert.doesNotMatch(await transfers.innerText(), new RegExp(main.name), 'a transfer elsewhere is not shown');
   assert.equal(await mgr.getByText(/Sales \(live invoices\)/).count(), 0);
+  assert.equal((await mgr.getByTestId('dash-welcome').innerText()).trim(), 'Welcome back! Stay on top of your stock today.', 'no invoices in the greeting');
   await shot(mgr, 'mgr-02-dashboard');
 
   await go('/admin/products', mgr);
@@ -117,6 +151,42 @@ test('a Location Manager sees only their nav and their own stock, never the tota
     await go(path, mgr);
     await mgr.getByText(/Unauthorized/).waitFor();
   }
+  noProblems(mgr);
+  await mgr.context().close();
+});
+
+test('a Location Manager opens a product\'s stock page read-only: their location only, no prices, no Adjust; the grid on a phone has no Total', async () => {
+  const id = await product('UI Mgr Stock Page Item', [[wh1, 12], [shop, 5]]);
+  const mgr = await newPage(browser);
+  await loginUI(mgr, srv.url, MANAGER.username, MANAGER.password);
+  await go('/admin/products?search=UI%20Mgr%20Stock%20Page', mgr);
+  await row('UI Mgr Stock Page Item', mgr).getByRole('link', { name: /UI Mgr Stock Page Item/ }).click();
+  await mgr.waitForURL(new RegExp(`/admin/products/stock/${id}$`));
+  const head = mgr.getByTestId('product-stock-page');
+  await head.getByRole('heading', { name: 'UI Mgr Stock Page Item' }).waitFor();
+  const catName = (await api.get('/categories/options')).data.find((c) => c.id === cat.id).name;
+  assert.match(await head.innerText(), new RegExp(catName), 'the category');
+  assert.equal(await head.getByRole('link', { name: 'Edit' }).count(), 0, 'no edit right, no Edit link');
+  const stock = mgr.getByTestId('product-stock');
+  await stock.getByTestId('stock-row').first().waitFor();
+  assert.equal(await stock.getByTestId('stock-row').count(), 1, 'their location only');
+  assert.match(await stock.getByTestId('stock-row').innerText(), /UI Mgr Shop[\s\S]*5/);
+  assert.equal(await stock.getByTestId('stock-total').count(), 0, 'no business total');
+  assert.equal(await mgr.getByRole('button', { name: 'Adjust' }).count(), 0, 'no Adjust without the right');
+  assert.equal(await mgr.getByText(/\$/).count(), 0, 'no prices anywhere on the page');
+  await shot(mgr, 'mgr-03b-stock-page');
+
+  await mgr.setViewportSize({ width: 390, height: 844 });
+  await go('/admin/stock?search=UI%20Mgr%20Stock%20Page', mgr);
+  const r = mgr.getByTestId('stock-row').filter({ hasText: 'UI Mgr Stock Page Item' });
+  await r.waitFor();
+  assert.deepEqual(await r.getByTestId('stock-cell').allInnerTexts(), ['5']);
+  assert.equal(await mgr.getByTestId('stock-total').count(), 0, 'no Total column');
+  assert.equal(await mgr.getByRole('columnheader', { name: 'Total' }).count(), 0);
+  assert.equal(await mgr.getByLabel('Location').count(), 0, 'no location picker');
+  const w = await mgr.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(w <= 0, 'no sideways page scroll');
+  await shot(mgr, 'mgr-03c-grid-phone');
   noProblems(mgr);
   await mgr.context().close();
 });

@@ -110,7 +110,7 @@ describe('moving stock', () => {
 });
 
 describe('history', () => {
-  test('filters by location, From, To, status, dates and product; detail shows who and when', async () => {
+  test('filters by location, From, To, status, dates, product and who made it; detail shows who and when', async () => {
     const p = await product(10, shop, { name: 'Trf Findable Widget' });
     const t = expectStatus(await move(admin, shop, main, [[p, 3]]), 201).data;
     const numbers = async (q) => (await admin.get('/transfers', { limit: 100, ...q })).data.transfers.map((x) => x.transferNumber);

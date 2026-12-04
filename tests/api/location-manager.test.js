@@ -449,7 +449,7 @@ describe('users tied to a location', () => {
 });
 
 describe('matrix grid on New Transfer', () => {
-  test("lists active matrix items, gives each variant's count at From, and the picked cells move", async () => {
+  test("lists active matrix items with stock at From, gives each variant's count there, and the picked cells move", async () => {
     const m = expectStatus(await admin.post('/matrices', {
       name: `Mgr Grid Vape ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Mango'], attr2_name: 'Size', attr2_values: ['S', 'L'],
       cost: 5, selling_price: 10, top_customer_price: 9, jobber_price: 8,
