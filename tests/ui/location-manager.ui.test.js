@@ -450,6 +450,30 @@ test('New Purchase Order: office staff choose where it delivers, or any location
   noProblems();
 });
 
+test("New Purchase Order tells a tied clerk whose location is turned off why it isn't saved", async () => {
+  const spot = await location({ code: 'UIOFF', name: 'UI Mgr Off Shop', type: 'shop' });
+  await product('UI Mgr Off Widget', [[spot, 1]]);
+  const vendor = expectStatus(await api.post('/vendors', { name: 'UI Mgr Off Vendor' }), 201).data;
+  const clerk = await fx.staff(api, srv.url, { receiving: { view: true, create: true }, products: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [spot.id, clerk.username]);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, clerk.username, clerk.password);
+    await go(`/admin/purchase-orders/new?vendorId=${vendor.id}`, pg);
+    await pg.getByRole('button', { name: 'Low Inventory' }).click();
+    await pg.getByRole('button', { name: 'All quantities' }).click();
+    await pg.getByLabel('Order quantity for UI Mgr Off Widget').fill('2');
+    await pg.getByRole('button', { name: 'Add to Order' }).click();
+    expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    await pg.getByRole('button', { name: 'Create', exact: true }).click();
+    await pg.locator('main').getByText('Your location is turned off: ask office staff to order').waitFor();
+    assert.equal((await srv.db.query(`SELECT count(*)::int n FROM purchase_orders WHERE vendor_id = $1`, [vendor.id])).rows[0].n, 0);
+  } finally {
+    await pg.close();
+    expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

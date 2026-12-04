@@ -441,7 +441,10 @@ export default function PurchaseOrderCreate() {
         toast.success(message);
         setCreated(data);
       } catch (err) {
-        setErrors(err.errors?.items ? { items: err.errors.items } : {});
+        setErrors({
+          ...(err.errors?.items ? { items: err.errors.items } : {}),
+          ...(err.errors?.locationId ? { locationId: err.errors.locationId } : {}),
+        });
         toast.error(err.message);
       } finally {
         setSaving(false);
@@ -575,6 +578,7 @@ export default function PurchaseOrderCreate() {
           )}
         </div>
         <OwnLocationNote label="Deliver to" />
+        {ownLocation && errors.locationId && <p className="text-sm text-red-600">{errors.locationId}</p>}
       </div>
 
       {!split ? (
