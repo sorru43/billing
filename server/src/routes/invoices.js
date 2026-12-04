@@ -387,6 +387,8 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   // for the printed copy: the saved customer's company / tax no. and each line's category / brand
   const extras = await invoicePrintExtras(rows[0]);
   const out = fullOut(rows[0]);
+  // an invoice saved before locations sold from the default one (as the edit check reads it)
+  out.locationId ||= await defaultLocationId({ query });
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
   out.quotationNumber = rows[0].quotation_number || null;
   ok(res, {
