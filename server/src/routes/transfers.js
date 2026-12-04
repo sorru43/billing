@@ -7,6 +7,7 @@ import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { moveStock } from '../stock.js';
 import { transferPdf } from '../pdf.js';
+import { loadMatrix } from './matrices.js';
 
 // Stock transfers between two locations (Module 8). The stock leaves one location and arrives at the
 // other in the same transaction, never taking the source below zero. Staff tied to a location
@@ -96,11 +97,31 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
   ok(res, { transfers: rows.map(out), pagination: pagination(total, page, limit) });
 }));
 
-// What a location holds, for the transfer screen: ?locationId and either ids=a,b (those products) or
-// categoryId / brandId (every product of it with stock there, to move a whole category at once).
+// Active matrix items, to add by grid on the transfer screen.
+r.get('/matrices', h(async (req, res) => {
+  if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
+  const { rows } = await query(
+    `SELECT m.id, m.name FROM product_matrices m WHERE m.status AND EXISTS (SELECT 1 FROM products p WHERE p.matrix_id = m.id AND p.status)
+      ORDER BY lower(m.name) LIMIT 1000`,
+  );
+  ok(res, rows);
+}));
+
+// What a location holds, for the transfer screen: ?locationId and either ids=a,b (those products),
+// categoryId / brandId (every product of it with stock there, to move a whole category at once), or
+// matrixId (the matrix grid with each variant's count there).
 r.get('/stock', h(async (req, res) => {
   if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
   if (!isUuid(req.query.locationId)) return fail(res, 422, 'Choose a location');
+  if (req.query.matrixId !== undefined) {
+    const m = isUuid(req.query.matrixId) ? await loadMatrix(req.query.matrixId, { locationId: req.query.locationId }) : null;
+    if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
+    // only what the grid needs: no prices
+    return ok(res, {
+      id: m.id, name: m.name, attr1_name: m.attr1_name, attr1_values: m.attr1_values, attr2_name: m.attr2_name, attr2_values: m.attr2_values,
+      variants: m.variants.map((v) => ({ id: v.id, name: v.name, barcode: v.barcode, option1: v.option1, option2: v.option2, status: v.status, quantity: v.quantity })),
+    });
+  }
   if (req.query.ids !== undefined) {
     const ids = String(req.query.ids).split(',').filter(isUuid).slice(0, 500);
     const { rows } = await query(
