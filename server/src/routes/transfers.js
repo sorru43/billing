@@ -102,10 +102,20 @@ r.get('/users', requirePerm('transfers', 'view'), h(async (req, res) => {
   ok(res, await activeUserOptions(ownLocation(req)));
 }));
 
+// A tied user may look up the other end of a transfer as well as their own (DECISIONS), but only a
+// location that is turned on: a turned-off one takes part in no transfer.
+async function lookupProblem(req) {
+  if (!isUuid(req.query.locationId)) return [422, 'Choose a location'];
+  if (!ownLocation(req)) return null;
+  const on = (await query(`SELECT status FROM locations WHERE id = $1`, [req.query.locationId])).rows[0]?.status;
+  return on ? null : [422, 'That location is turned off'];
+}
+
 // Active matrix items with stock at ?locationId (From), to add by grid on the transfer screen.
 r.get('/matrices', h(async (req, res) => {
   if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
-  if (!isUuid(req.query.locationId)) return fail(res, 422, 'Choose a location');
+  const problem = await lookupProblem(req);
+  if (problem) return fail(res, ...problem);
   const { rows } = await query(
     `SELECT m.id, m.name FROM product_matrices m
       WHERE m.status AND EXISTS (SELECT 1 FROM products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1
@@ -121,7 +131,8 @@ r.get('/matrices', h(async (req, res) => {
 // matrixId (the matrix grid with each variant's count there).
 r.get('/stock', h(async (req, res) => {
   if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
-  if (!isUuid(req.query.locationId)) return fail(res, 422, 'Choose a location');
+  const problem = await lookupProblem(req);
+  if (problem) return fail(res, ...problem);
   if (req.query.matrixId !== undefined) {
     const m = isUuid(req.query.matrixId) ? await loadMatrix(req.query.matrixId, { locationId: req.query.locationId }) : null;
     if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
