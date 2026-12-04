@@ -1020,7 +1020,8 @@ async function backfillVendorAllocations() {
       }
     }
     for (const vendorId of vendors) {
-      let keep = round2((await client.query(`SELECT credit_balance FROM vendors WHERE id = $1`, [vendorId])).rows[0]?.credit_balance || 0);
+      // locked, so a payment saved meanwhile can't change the credit between this read and the trim
+      let keep = round2((await client.query(`SELECT credit_balance FROM vendors WHERE id = $1 FOR UPDATE`, [vendorId])).rows[0]?.credit_balance || 0);
       const { rows } = await client.query(
         `SELECT a.id, round(a.amount - a.reversed - a.spent, 2) AS free FROM vendor_payment_allocations a JOIN vendor_payments p ON p.id = a.payment_id
           WHERE p.vendor_id = $1 AND a.to_credit AND a.amount - a.reversed - a.spent > 0
