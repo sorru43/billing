@@ -1710,6 +1710,17 @@ describe('staff tied to a location', () => {
     assert.equal(expectStatus(await there.get(`/purchase-orders/${po.id}`), 200).data.receivingNumber, rcv.receivingNumber, 'the location that received it sees it');
   });
 
+  test('the Location Manager role is not deleted', async () => {
+    const id = (await srv.db.query(`SELECT value FROM settings WHERE key = 'location_manager_role'`)).rows[0].value;
+    const roleId = typeof id === 'string' ? id.replace(/"/g, '') : id;
+    const r = await admin.del(`/roles/${roleId}`);
+    assert.equal(r.status, 422);
+    assert.equal(r.message, 'This is the Location Manager role: rename it or turn it off instead of deleting it');
+    assert.ok((await srv.db.query(`SELECT 1 FROM roles WHERE id = $1`, [roleId])).rowCount, 'still there');
+    const listed = expectStatus(await admin.get('/roles', { limit: 100 }), 200).data.roles;
+    assert.equal(listed.find((x) => x.id === roleId).locationManager, true, 'the list says which, for the Roles page');
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;

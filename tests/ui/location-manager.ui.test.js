@@ -388,6 +388,11 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     const role = (await api.get('/roles', { limit: 100 })).data.roles.find((r) => r.roleName === 'Location Manager');
     await go(`/admin/roles/permissions/${role.id}`);
     await page.getByTestId('manager-billing-note').getByText("don't apply to it").waitFor();
+    await go('/admin/roles');
+    await row('Location Manager').first().getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('button', { name: 'Permissions' }).first().waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Delete' }).count(), 0, 'the Location Manager role has no Delete');
+    await page.keyboard.press('Escape');
   } finally {
     await pg.close();
     await mgr.restore();

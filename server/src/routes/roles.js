@@ -34,7 +34,7 @@ const schema = z.object({
   roleName: z.string().trim().min(1, 'Role name is required').max(100),
   status: z.boolean().default(true),
 });
-const out = (x) => ({ id: x.id, roleName: x.role_name, status: x.status, userCount: x.user_count ?? 0, createdAt: x.created_at });
+const out = (x, lm = null) => ({ id: x.id, roleName: x.role_name, status: x.status, userCount: x.user_count ?? 0, createdAt: x.created_at, locationManager: Boolean(lm && x.id === lm) });
 
 r.get('/', requirePerm('roles', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -46,7 +46,8 @@ r.get('/', requirePerm('roles', 'view'), h(async (req, res) => {
        FROM roles r ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { roles: rows.map(out), pagination: pagination(total, page, limit) });
+  const lm = await getSetting('location_manager_role');
+  ok(res, { roles: rows.map((x) => out(x, lm)), pagination: pagination(total, page, limit) });
 }));
 
 // For the "Role" dropdown on the Users screen.
@@ -132,6 +133,10 @@ r.put('/:id', requirePerm('roles', 'edit'), TIED_NO, h(async (req, res) => {
 
 r.delete('/:id', requirePerm('roles', 'delete'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Role not found');
+  // what makes a user a Location Manager (users.js isManagerRole): deleting it would quietly end the role
+  if (req.params.id === (await getSetting('location_manager_role'))) {
+    return fail(res, 422, 'This is the Location Manager role: rename it or turn it off instead of deleting it');
+  }
   const inUse = (await query(`SELECT count(*)::int n FROM users WHERE role_id=$1`, [req.params.id])).rows[0].n;
   if (inUse) return fail(res, 409, `This role is assigned to ${inUse} user(s). Reassign them first.`);
   const { rowCount } = await query(`DELETE FROM roles WHERE id=$1`, [req.params.id]);
