@@ -1,6 +1,6 @@
-// Why stock moved (server stock.js MOVE_REASONS), as the product page's history and the stock movement
-// report name them.
-export const MOVE_REASONS = {
+// The name of each reason stock moves for (server stock.js MOVE_REASONS), the same names the server's
+// reports use (reports.js REASON_NAMES): the product page's history and the Reports page.
+export const REASON_LABELS = {
   opening: 'Opening stock',
   invoice: 'Sale',
   invoice_edit: 'Invoice edit',

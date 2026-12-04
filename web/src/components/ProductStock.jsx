@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { SlidersHorizontal } from 'lucide-react';
 import { api } from '../api.js';
 import { formatDateTime, useAuth } from '../auth.jsx';
-import { MOVE_REASONS } from '../stockReasons.js';
+import { REASON_LABELS } from '../stockReasons.js';
 import { CancelButton, Field, Loader, Modal, Pagination, SubmitButton, Table, TableState, inputCls } from './ui.jsx';
 
 // The product page's stock per location (with each location's own low-stock alert), its movement history
@@ -227,7 +227,7 @@ export default function ProductStock({ productId, onQuantity, adjustRequest = 0 
             </select>
             <select aria-label="Reason" value={filters.reason} onChange={setFilter('reason')} className={selectCls}>
               <option value="">All reasons</option>
-              {Object.entries(MOVE_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {Object.entries(REASON_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </div>
         </div>
@@ -239,7 +239,7 @@ export default function ProductStock({ productId, onQuantity, adjustRequest = 0 
                 <td className="px-4 py-2">{m.locationName}</td>
                 <td className={`px-4 py-2 font-semibold ${m.delta < 0 ? 'text-red-700' : 'text-green-700'}`}>{signed(m.delta)}</td>
                 <td className="px-4 py-2 font-semibold text-gray-950">{m.balanceAfter}</td>
-                <td className="px-4 py-2">{MOVE_REASONS[m.reason] || m.reason}{m.note && <span className="text-gray-500"> · {m.note}</span>}</td>
+                <td className="px-4 py-2">{REASON_LABELS[m.reason] || m.reason}{m.note && <span className="text-gray-500"> · {m.note}</span>}</td>
                 <td className="px-4 py-2"><Reference m={m} /></td>
                 <td className="px-4 py-2">{m.userName || '—'}</td>
               </tr>

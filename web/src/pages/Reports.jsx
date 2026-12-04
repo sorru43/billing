@@ -27,7 +27,7 @@ import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { DateInput, Field, Loader, Modal, StatusBadge, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
 import { useLocationOptions } from '../components/Locations.jsx';
-import { MOVE_REASONS } from '../stockReasons.js';
+import { REASON_LABELS } from '../stockReasons.js';
 
 const ICONS = {
   sales: <ReceiptText size={20} />,
@@ -719,7 +719,7 @@ export default function Reports() {
                   <Field label="Product (name or barcode)" htmlFor="r-product">
                     <input id="r-product" maxLength={100} value={productText} onChange={(e) => setProductText(e.target.value)} className={inputCls} placeholder="Any product" />
                   </Field>
-                  {pick('reason', 'Reason', 'r-reason', 'Any reason', Object.entries(MOVE_REASONS).map(([id, name]) => ({ id, name })))}
+                  {pick('reason', 'Reason', 'r-reason', 'Any reason', Object.entries(REASON_LABELS).map(([id, name]) => ({ id, name })))}
                 </>
               )}
               {(reportType === 'stock-movement' || reportType === 'transfers') && pick('userId', 'By', 'r-user', 'Anyone', users)}
