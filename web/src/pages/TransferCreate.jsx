@@ -53,8 +53,17 @@ export default function TransferCreate() {
   useEffect(() => {
     api.get('/categories/options').then((r) => setCats(r.data)).catch(() => setCats([]));
     api.get('/brands/options').then((r) => setBrands(r.data)).catch(() => setBrands([]));
-    api.get('/transfers/matrices').then((r) => setMatrices(r.data)).catch(() => setMatrices([]));
   }, []);
+  // Matrix items with stock at From only: the grid could take nothing from the others.
+  useEffect(() => {
+    setMatrixId('');
+    if (!form.fromLocationId) return setMatrices([]);
+    let live = true;
+    api.get('/transfers/matrices', { locationId: form.fromLocationId })
+      .then((r) => live && setMatrices(r.data))
+      .catch(() => live && setMatrices([]));
+    return () => { live = false; };
+  }, [form.fromLocationId]);
   // Someone tied to a location starts with stock coming in to it; anyone else from the default.
   useEffect(() => {
     if (!locations.length) return;

@@ -25,7 +25,11 @@ export default function Transfers() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const locations = useLocationOptions();
-  const list = useList('/transfers', 'transfers', ['location', 'from', 'to', 'status', 'dateFrom', 'dateTo']);
+  const list = useList('/transfers', 'transfers', ['location', 'from', 'to', 'status', 'dateFrom', 'dateTo', 'userId']);
+  const [users, setUsers] = useState([]);
+  useEffect(() => {
+    api.get('/transfers/users').then((r) => setUsers(r.data)).catch(() => setUsers([]));
+  }, []);
   const headers = ['#', 'Transfer', 'Date', 'From → To', 'Lines', 'Units', 'By', 'Status', 'Actions'];
   const locSelect = (key, label, all) => (
     <select aria-label={label} value={list.filter(key)} onChange={(e) => list.setFilter(key, e.target.value)} className={selectCls}>
@@ -43,6 +47,10 @@ export default function Transfers() {
           <option value="">Completed and cancelled</option>
           <option value="completed">Completed</option>
           <option value="cancelled">Cancelled</option>
+        </select>
+        <select aria-label="By" value={list.filter('userId')} onChange={(e) => list.setFilter('userId', e.target.value)} className={selectCls}>
+          <option value="">By anyone</option>
+          {users.map((u) => <option key={u.id} value={u.id}>{u.name || 'Unnamed user'}</option>)}
         </select>
         <DateInput aria-label="From date" value={list.filter('dateFrom')} onChange={(v) => list.setFilter('dateFrom', v)} className={selectCls} />
         <DateInput aria-label="To date" value={list.filter('dateTo')} onChange={(v) => list.setFilter('dateTo', v)} className={selectCls} />
