@@ -12,11 +12,12 @@ export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
 export const LOCATION_ALERT_SQL = `COALESCE(s.low_stock_alert, p.low_stock_alert, ${DEFAULT_ALERT})`;
 
 // Why stock moved. Shown in the history and the stock movement report.
-export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
+export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'invoice_delete', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
 export const REASON_NAMES = {
   opening: 'Opening stock',
   invoice: 'Sale',
   invoice_edit: 'Invoice edit',
+  invoice_delete: 'Invoice deleted',
   return: 'Return',
   receiving: 'Receiving',
   transfer_out: 'Transfer out',

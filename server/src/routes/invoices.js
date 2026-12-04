@@ -884,6 +884,28 @@ r.post('/:id/access/:userId', requireSuperAdmin, h(async (req, res) => {
   ok(res, null, approve ? 'Access approved' : 'Request declined');
 }));
 
+// Deleting an invoice puts its stock back where it was sold (reason invoice_delete), less what its
+// returns already took back (restocked or not, a return settled those units). Each line is its own
+// product, a matrix variant included; a product deleted since has no stock to put back.
+async function restockDeleted(client, inv, userId) {
+  const back = new Map();
+  for (const it of inv.items || []) {
+    if (it.productId && Number(it.quantity) > 0) back.set(it.productId, (back.get(it.productId) || 0) + Number(it.quantity));
+  }
+  const { rows: returns } = await client.query(
+    `SELECT items FROM returns WHERE invoice_id = $1 OR (invoice_id IS NULL AND invoice_number = $2)`, [inv.id, inv.invoice_number],
+  );
+  for (const ret of returns) {
+    for (const it of ret.items || []) if (back.has(it.productId)) back.set(it.productId, back.get(it.productId) - Number(it.quantity));
+  }
+  const locationId = inv.location_id || (await defaultLocationId(client));
+  const ref = { type: 'invoice', id: inv.id, number: inv.invoice_number };
+  for (const productId of [...back.keys()].sort()) {
+    const n = back.get(productId);
+    if (n > 0) await moveStock(client, { productId, locationId, delta: n, reason: 'invoice_delete', ref, userId });
+  }
+}
+
 // Delete invoice from active invoices table (Admin only).
 // Sale record is permanently retained in customer_sales_records so total sale value is never lost.
 r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
@@ -900,14 +922,21 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
     return fail(res, 409, `${pend.toFixed(2)} is still pending clearance on ${inv.invoice_number}. Mark the payment cleared, bounced or cancelled first.`);
   }
 
-  // Mark sales ledger record as deleted invoice, keeping the sale value permanently recorded
-  await query(
-    `UPDATE customer_sales_records SET invoice_deleted = true WHERE invoice_id = $1 OR (invoice_id IS NULL AND invoice_number = $2)`,
-    [inv.id, inv.invoice_number],
-  );
-
-  // Delete from active invoices table
-  await query(`DELETE FROM invoices WHERE id=$1`, [inv.id]);
+  const gone = await tx(async (client) => {
+    // its customer, the invoice, then products by id (moveStock): the order every stock change locks in.
+    // A second delete waits here and finds no invoice, so the stock goes back once.
+    const locked = await lockInvoice(client, inv.id);
+    if (!locked) return false;
+    await restockDeleted(client, locked, req.user.id);
+    // Mark sales ledger record as deleted invoice, keeping the sale value permanently recorded
+    await client.query(
+      `UPDATE customer_sales_records SET invoice_deleted = true WHERE invoice_id = $1 OR (invoice_id IS NULL AND invoice_number = $2)`,
+      [locked.id, locked.invoice_number],
+    );
+    await client.query(`DELETE FROM invoices WHERE id=$1`, [locked.id]);
+    return true;
+  });
+  if (!gone) return fail(res, 404, 'Invoice not found');
   ok(res, null, 'Invoice deleted. Sale value is recorded and preserved in Sales Reports.');
 }));
 

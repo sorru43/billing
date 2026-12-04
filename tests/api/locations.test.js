@@ -270,6 +270,45 @@ describe('stock at a location', () => {
     assert.equal(late.locationId, main.id);
   });
 
+  test('deleting an invoice puts its stock back where it was sold, less what returns took back, and only once', async () => {
+    const wh = await location();
+    const p = await product(0);
+    await fx.countAt(admin, p.id, wh.id, 6);
+    const variant = (option1, quantity) => ({ option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
+    const made = expectStatus(await admin.post('/matrices', {
+      name: `Loc Del Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint'], cost: 5, selling_price: 10,
+      top_customer_price: 10, jobber_price: 10, variants: [variant('Mint', 0)],
+    }), 201).data;
+    const mint = { id: (await admin.get(`/matrices/${made.id}`)).data.variants[0].id };
+    await fx.countAt(admin, mint.id, wh.id, 3);
+    const inv = expectStatus(await admin.post('/invoices', {
+      ...sale(p, 4, { locationId: wh.id }), items: [{ productId: p.id, quantity: 4, rate: 10 }, { productId: mint.id, quantity: 2, rate: 10 }],
+    }), 201).data;
+    // one unit came back into Main: that one is settled, so the delete puts back 3 of the 4
+    expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: main.id, items: [{ productId: p.id, quantity: 1 }] }), 201);
+    assert.deepEqual([await stock(p.id), await stock(mint.id)], [{ [wh.id]: 2, [main.id]: 1 }, { [wh.id]: 1 }]);
+
+    expectStatus(await admin.del(`/invoices/${inv.id}`), 200, 'delete');
+    assert.deepEqual([await stock(p.id), await stock(mint.id)], [{ [wh.id]: 5, [main.id]: 1 }, { [wh.id]: 3 }]);
+    const back = (await srv.db.query(
+      `SELECT product_id, location_id, delta, ref_type, ref_number FROM stock_movements WHERE reason = 'invoice_delete' AND ref_id = $1 ORDER BY delta`, [inv.id],
+    )).rows;
+    assert.deepEqual(back, [
+      { product_id: mint.id, location_id: wh.id, delta: 2, ref_type: 'invoice', ref_number: inv.invoiceNumber },
+      { product_id: p.id, location_id: wh.id, delta: 3, ref_type: 'invoice', ref_number: inv.invoiceNumber },
+    ]);
+    assert.equal((await admin.del(`/invoices/${inv.id}`)).status, 404, 'a second delete');
+    assert.deepEqual(await stock(p.id), { [wh.id]: 5, [main.id]: 1 }, 'nothing more put back');
+
+    // two deletes at once: one wins, the stock goes back once
+    const twice = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: wh.id })), 201).data;
+    const both = await Promise.all([admin.del(`/invoices/${twice.id}`), admin.del(`/invoices/${twice.id}`)]);
+    assert.deepEqual(both.map((x) => x.status).sort(), [200, 404]);
+    assert.deepEqual(await stock(p.id), { [wh.id]: 5, [main.id]: 1 });
+    assert.equal((await srv.db.query(`SELECT count(*)::int n FROM stock_movements WHERE reason = 'invoice_delete' AND ref_id = $1`, [twice.id])).rows[0].n, 1);
+    assert.deepEqual(await mismatches(), []);
+  });
+
   test('receiving: into the location chosen, else the purchase order\'s deliver-to, else the default receive location', async () => {
     const v = expectStatus(await admin.post('/vendors', { name: `Loc Vendor ${seq++}` }), 201).data;
     const wh = await location({ canSell: false });
