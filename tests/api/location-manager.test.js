@@ -1246,7 +1246,9 @@ describe('staff tied to a location', () => {
 
   test("/auth/me sends the server's own location, an id matching none for a manager with no location", async () => {
     assert.equal((await admin.get('/auth/me')).data.ownLocation, null);
-    assert.equal((await (await tied(shop, { products: { view: true } })).get('/auth/me')).data.ownLocation, shop.id);
+    const me = (await (await tied(shop, { products: { view: true } })).get('/auth/me')).data;
+    assert.equal(me.ownLocation, shop.id);
+    assert.equal(me.user.locationName, shop.name, 'the name of the location they are tied to');
     const mgr = await manager(shop);
     await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
     assert.equal((await mgr.get('/auth/me')).data.ownLocation, '00000000-0000-0000-0000-000000000000');

@@ -78,9 +78,9 @@ export async function requireAuth(req, res, next) {
     if (!token) return res.status(401).json({ success: false, message: 'Not authenticated' });
     const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
     const { rows } = await query(
-      `SELECT u.*, r.role_name,
+      `SELECT u.*, r.role_name, l.name AS location_name,
               coalesce(u.role_id::text = (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role'), false) AS is_location_manager
-         FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = $1`,
+         FROM users u LEFT JOIN roles r ON r.id = u.role_id LEFT JOIN locations l ON l.id = u.location_id WHERE u.id = $1`,
       [payload.sub],
     );
     const user = rows[0];
