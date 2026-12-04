@@ -83,6 +83,8 @@ describe('the grid', () => {
     assert.deepEqual(names(p1), ['Grid Page A', 'Grid Page B']);
     assert.deepEqual(names(p2), ['Grid Page C']);
     assert.deepEqual(p1.pagination, { total: 3, page: 1, limit: 2, totalPages: 2 });
+    const past = await grid(admin, { category: cat.id, limit: 2, page: 5 });
+    assert.deepEqual([names(past), past.pagination.total], [[], 3], 'a page past the end still knows the count');
   });
 
   test('low: above zero and at or below the location\'s own alert level, else the product\'s', async () => {

@@ -62,14 +62,15 @@ function where(b, cols) {
   return { sql: `WHERE ${conds.join(' AND ')}`, params };
 }
 
-// One query for the products, one for their stock at the columns, one for the refill suggestion.
+// A fixed few queries: the count, the products, their stock at the columns, the refill suggestion.
 async function grid(req, b, { limit, offset } = {}) {
   const cols = await columns(req, b);
   const w = where(b, cols);
   const page = limit ? `LIMIT ${limit} OFFSET ${offset}` : '';
+  const total = cols.length && limit ? (await query(`SELECT count(*)::int n FROM products p ${w.sql}`, w.params)).rows[0].n : 0;
   const products = cols.length
     ? (await query(
-      `SELECT p.id, p.name, p.barcode, c.name AS category_name, br.name AS brand_name, count(*) OVER ()::int AS full_count
+      `SELECT p.id, p.name, p.barcode, c.name AS category_name, br.name AS brand_name
          FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands br ON br.id = p.brand_id
         ${w.sql} ORDER BY lower(p.name), p.id ${page}`,
       w.params,
@@ -120,7 +121,7 @@ async function grid(req, b, { limit, offset } = {}) {
       refill: suggest.get(p.id) || null,
     };
   });
-  return { cols, rows, total: products[0]?.full_count ?? 0 };
+  return { cols, rows, total };
 }
 
 const colOut = (c) => ({ id: c.id, code: c.code, name: c.name, type: c.type });
