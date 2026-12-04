@@ -9,7 +9,7 @@ export default function Returns() {
   const { can } = useAuth();
   const money = useMoney();
   const list = useList('/returns', 'returns');
-  const headers = ['#', 'Return ID', 'Invoice', 'Customer', 'Amount', 'Settled As', 'Date', 'Actions'];
+  const headers = ['#', 'Return ID', 'Invoice', 'Customer', 'Location', 'Amount', 'Settled As', 'Date', 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader title="Returns" actionLabel={can('returns', 'create') && 'New Return'} onAction={() => navigate('/admin/returns/new')} />
@@ -25,6 +25,7 @@ export default function Returns() {
                 <Link to={`/admin/returns/view/${x.id}`} className="text-purple-600 font-semibold">{x.returnNumber}</Link>,
                 x.invoiceNumber,
                 <Avatar name={x.customerName} />,
+                x.locationName || '—',
                 <span className="text-gray-950">{money(x.total)}</span>,
                 x.settlement === 'credit' ? 'Credit to account' : 'Refunded',
                 formatDate(x.createdAt),

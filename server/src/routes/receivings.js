@@ -44,10 +44,13 @@ const listOut = (x) => ({
   paidAmount: Number(x.paid_amount || 0),
   purchaseOrderId: x.purchase_order_id || null,
   locationId: x.location_id || null,
+  locationName: x.location_name || null,
   balance: Math.max(0, Math.round((Number(x.total) - Number(x.paid_amount || 0)) * 100) / 100),
   createdAt: x.created_at,
 });
 // Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
+// the location's name, for the list and the view (REQ-8.06)
+const WITH_LOCATION = `*, (SELECT name FROM locations WHERE id = receivings.location_id) AS location_name`;
 export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
 
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
@@ -85,7 +88,7 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
-  const { rows } = await query(`SELECT * FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
+  const { rows } = await query(`SELECT ${WITH_LOCATION} FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
   const shown = seesPrices(req) ? listOut : (x) => withoutMoney(listOut(x));
   ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
@@ -94,7 +97,7 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
   const own = ownLocation(req);
-  const { rows } = await query(`SELECT * FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
+  const { rows } = await query(`SELECT ${WITH_LOCATION} FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
   const x = fullOut(rows[0]);
   ok(res, seesPrices(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));

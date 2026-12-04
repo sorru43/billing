@@ -48,8 +48,10 @@ const out = (x) => ({
   total: x.total, reason: x.reason, createdAt: x.created_at,
   // cash handed back / taken off the invoice itself (null on returns saved before these were recorded)
   refundAmount: x.refund_amount, appliedAmount: x.applied_amount,
-  locationId: x.location_id || null,
+  locationId: x.location_id || null, locationName: x.location_name || null,
 });
+// the location's name, for the list and the view (REQ-8.06)
+const WITH_LOCATION = `*, (SELECT name FROM locations WHERE id = returns.location_id) AS location_name`;
 
 // Quantities already returned per product on one invoice. Matched by invoice id: numbers can be
 // reused once an old invoice is gone, and its returns must not count against a new one.
@@ -80,7 +82,7 @@ r.get('/', requirePerm('returns', 'view'), h(async (req, res) => {
   const where = search ? `WHERE return_number ILIKE $1 OR invoice_number ILIKE $1 OR customer_name ILIKE $1` : '';
   const params = search ? [likeEscape(search)] : [];
   const total = (await query(`SELECT count(*)::int n FROM returns ${where}`, params)).rows[0].n;
-  const { rows } = await query(`SELECT * FROM returns ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
+  const { rows } = await query(`SELECT ${WITH_LOCATION} FROM returns ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   ok(res, { returns: rows.map(out), pagination: pagination(total, page, limit) });
 }));
 
@@ -105,7 +107,7 @@ r.get('/lookup', requirePerm('returns', 'create'), h(async (req, res) => {
 
 r.get('/:id', requirePerm('returns', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Return not found');
-  const { rows } = await query(`SELECT * FROM returns WHERE id=$1`, [req.params.id]);
+  const { rows } = await query(`SELECT ${WITH_LOCATION} FROM returns WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Return not found');
   ok(res, out(rows[0]));
 }));

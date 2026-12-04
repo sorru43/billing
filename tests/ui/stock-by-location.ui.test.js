@@ -114,6 +114,28 @@ test('Reports: the Stock movement report filters by location and product, with u
   noProblems();
 });
 
+test('Returns and receivings name their location on the list and the view', async () => {
+  const id = await product('UI Named Item', [[main, 4]]);
+  const today = new Date().toISOString().slice(0, 10);
+  const inv = expectStatus(await api.post('/invoices', {
+    invoiceDate: today, customerName: 'Walk-in', customerId: null, priceLevel: 'selling', items: [{ productId: id, quantity: 2, rate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  const ret = expectStatus(await api.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: wh.id, items: [{ productId: id, quantity: 1 }] }), 201).data;
+  const v = expectStatus(await api.post('/vendors', { name: 'UI Named Vendor' }), 201).data;
+  const rcv = expectStatus(await api.post('/receivings', {
+    vendorId: v.id, vendorName: v.name, receivedDate: today, priceRule: 'none', locationId: wh.id, items: [{ productId: id, quantity: 1, cost: 5 }],
+  }), 201).data;
+  await page.goto(`${srv.url}/admin/returns`);
+  await page.locator('tbody tr', { hasText: ret.returnNumber }).getByText('Grid UI Warehouse').waitFor();
+  await page.goto(`${srv.url}/admin/returns/view/${ret.id}`);
+  await page.getByTestId('return-location').getByText('Grid UI Warehouse').waitFor();
+  await page.goto(`${srv.url}/admin/receiving`);
+  await page.locator('tbody tr', { hasText: rcv.receivingNumber }).getByText('Grid UI Warehouse').waitFor();
+  await page.goto(`${srv.url}/admin/receiving/view/${rcv.id}`);
+  await page.getByTestId('receiving-location').getByText('Grid UI Warehouse').waitFor();
+  noProblems();
+});
+
 test('New Invoice sells below zero only when the setting allows it, at the location it sells from', async () => {
   const id = await product('UI Oversell Item', [[main, 1]]);
   const quote = async () => {

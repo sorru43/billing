@@ -270,6 +270,21 @@ describe('stock at a location', () => {
     assert.equal(late.locationId, main.id);
   });
 
+  test('returns and receivings name their location in the list and the view', async () => {
+    const wh = await location({ name: `Loc Named ${seq++}` });
+    const p = await product(5);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 2)), 201).data;
+    const ret = expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: wh.id, items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    assert.equal((await admin.get(`/returns/${ret.id}`)).data.locationName, wh.name);
+    assert.equal((await admin.get('/returns', { search: ret.returnNumber })).data.returns[0].locationName, wh.name);
+    const v = expectStatus(await admin.post('/vendors', { name: `Loc Named Vendor ${seq++}` }), 201).data;
+    const rcv = expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: wh.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    assert.equal((await admin.get(`/receivings/${rcv.id}`)).data.locationName, wh.name);
+    assert.equal((await admin.get('/receivings', { search: rcv.receivingNumber })).data.receivings[0].locationName, wh.name);
+  });
+
   test('deleting an invoice puts its stock back where it was sold, less what returns took back, and only once', async () => {
     const wh = await location();
     const p = await product(0);

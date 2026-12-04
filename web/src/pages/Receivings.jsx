@@ -45,7 +45,7 @@ export default function Receivings() {
     ].filter(Boolean);
 
   const canPay = seesPrices && can('receiving', 'edit');
-  const headers = ['#', 'Receiving ID', 'Vendor', 'Received On', ...(seesPrices ? ['Total', 'Paid', 'Owed', 'Status'] : []), ...(canPay ? ['Pay'] : []), 'Actions'];
+  const headers = ['#', 'Receiving ID', 'Vendor', 'Received On', 'Location', ...(seesPrices ? ['Total', 'Paid', 'Owed', 'Status'] : []), ...(canPay ? ['Pay'] : []), 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader
@@ -79,6 +79,7 @@ export default function Receivings() {
                   {x.vendorInvoiceNo && <span className="block text-xs text-gray-400">Inv # {x.vendorInvoiceNo}</span>}
                 </span>,
                 formatDate(x.receivedDate),
+                x.locationName || '—',
                 ...(seesPrices ? [
                   <span className="text-gray-950 font-medium">{money(x.total)}</span>,
                   <span className="text-emerald-600 font-semibold">{money(x.paidAmount || 0)}</span>,
