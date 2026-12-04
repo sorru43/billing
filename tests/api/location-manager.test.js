@@ -163,17 +163,17 @@ describe('Create manager login', () => {
     assert.equal((await plain.get('/locations/managers')).status, 403);
   });
 
-  test('the manager picker sends only the id, name, tied location and whether they hold the Location Manager role', async () => {
+  test('the manager picker sends only the id, name, tied location and its name, and whether they hold the Location Manager role', async () => {
     const loc = await location({ name: 'Mgr Picker Shape', type: 'shop' });
     const body = loginBody({ firstName: 'Shape', lastName: 'Check', email: `shape${seq++}@test.local` });
     const made = expectStatus(await admin.post(`/locations/${loc.id}/manager-login`, body), 201).data;
     const other = await fx.staff(admin, srv.url, { products: { view: true } });
     const options = (await admin.get('/locations/managers')).data;
     const mgr = options.find((u) => u.id === made.managerUserId);
-    assert.deepEqual(mgr, { id: made.managerUserId, name: 'Shape Check', locationId: loc.id, isLocationManager: true });
+    assert.deepEqual(mgr, { id: made.managerUserId, name: 'Shape Check', locationId: loc.id, locationName: 'Mgr Picker Shape', isLocationManager: true });
     const plain = options.find((u) => u.name === 'Staff' && u.isLocationManager === false && u.locationId === null);
     assert.ok(plain, `a user without the role: ${other.username}`);
-    for (const u of options) assert.deepEqual(Object.keys(u).sort(), ['id', 'isLocationManager', 'locationId', 'name']);
+    for (const u of options) assert.deepEqual(Object.keys(u).sort(), ['id', 'isLocationManager', 'locationId', 'locationName', 'name']);
     assert.ok(!JSON.stringify(options).includes(body.username) && !JSON.stringify(options).includes(body.email), 'no logins or emails');
   });
 
@@ -950,6 +950,85 @@ describe('staff tied to a location', () => {
     } finally {
       expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
     }
+  });
+
+  test('a tied user with Users rights manages staff at their own location only, and never makes a manager', async () => {
+    const cashierRole = expectStatus(await admin.post('/roles', { roleName: `Mgr Cashier ${seq++}`, status: true }), 201).data;
+    const managerRoleId = (await managerRole()).id;
+    const elsewhere = expectStatus(await admin.post('/users', {
+      firstName: 'Far', username: `mgrfar${seq++}`, password: 'Far-Away-12345', roleId: cashierRole.id, status: true, locationId: shop2.id,
+    }), 201).data;
+    const mgr = await fx.locationManager(admin, srv.url, shop, { users: { view: true, create: true, edit: true }, locations: { view: true, edit: true } });
+    try {
+      const add = (extra) => mgr.post('/users', { firstName: 'Twin', username: `mgrtwin${seq++}`, password: 'Twin-Probe-12345', roleId: cashierRole.id, status: true, ...extra });
+      const twin = await add({ roleId: managerRoleId, locationId: shop2.id });
+      assert.equal(twin.status, 403);
+      assert.equal(twin.message, 'Only an admin can make a Location Manager');
+      assert.equal((await add({ roleId: managerRoleId, locationId: shop.id })).status, 403, 'not even at their own shop');
+      const away = await add({ locationId: shop2.id });
+      assert.equal(away.status, 403);
+      assert.equal(away.message, 'You can only add staff at your own location');
+      assert.equal((await add({})).status, 403, 'nor untied');
+      const cashier = expectStatus(await add({ locationId: shop.id }), 201, 'a cashier at their own shop').data;
+
+      const edit = (u, extra) => mgr.put(`/users/${u.id}`, { firstName: u.firstName, username: u.username, roleId: cashierRole.id, status: true, ...extra });
+      assert.equal((await edit(elsewhere, {})).status, 403, 'staff elsewhere');
+      assert.equal((await edit(cashier, { locationId: shop2.id })).status, 403, 'moved away');
+      assert.equal((await edit(cashier, { locationId: '' })).status, 403, 'untied');
+      assert.equal((await edit(cashier, { roleId: managerRoleId })).status, 403, 'made a manager');
+      expectStatus(await edit(cashier, { firstName: 'Renamed' }), 200);
+      assert.equal((await mgr.put(`/users/${elsewhere.id}/password`, { password: 'Taken-Over-12345' })).status, 403);
+      assert.equal((await mgr.del(`/users/${elsewhere.id}`)).status, 403);
+      const login = await mgr.post(`/locations/${shop2.id}/manager-login`, { firstName: 'Loc', lastName: 'Twin', username: `mgrlogin${seq++}`, password: 'Manager-Test-12345' });
+      assert.equal(login.status, 403);
+      assert.equal((await mgr.get('/locations/options')).status, 200);
+    } finally {
+      await mgr.restore();
+    }
+    const listed = (await admin.get('/users', { search: elsewhere.username })).data.users[0];
+    assert.equal(listed.locationName, 'Mgr Shop Two');
+  });
+
+  test('someone who may only manage users gets the location list', async () => {
+    const hr = await fx.staff(admin, srv.url, { users: { view: true, create: true } });
+    assert.equal((await hr.get('/locations/options')).status, 200);
+  });
+
+  test("Stock by Location suggests only refills to or from the user's own location", async () => {
+    const seller = await tied(shop, { stock_locations: { view: true }, products: { view: true }, invoices: { create: true } });
+    const name = `Mgr Refill ${seq++}`;
+    const notMine = await product([[wh1, 5], [shop, 2]], { name: `${name} A` });
+    const mine = await product([[wh1, 5]], { name: `${name} B` });
+    await seeAll(true);
+    try {
+      const rows = (await seller.get('/stock', { filter: 'refill', q: name, limit: 50 })).data.products;
+      const refill = (id) => rows.find((x) => x.id === id)?.refill ?? null;
+      assert.equal(refill(notMine.id), null, 'a pair between two other locations is left out');
+      assert.equal(refill(mine.id).toLocationId, shop.id);
+      assert.ok((await admin.get('/stock', { filter: 'refill', q: name, limit: 50 })).data.products.find((x) => x.id === notMine.id).refill, 'the admin still gets it');
+    } finally {
+      await seeAll(false);
+    }
+  });
+
+  test('a Location Manager with no location sells from none, even with Invoices create', async () => {
+    const p = await product([[main, 5]], { name: `Mgr Untied Sale ${seq++}` });
+    const mgr = await fx.locationManager(admin, srv.url, shop, { invoices: { create: true } });
+    try {
+      await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
+      const r = await mgr.post('/invoices', { ...sale(p, 1), locationId: main.id });
+      assert.equal(r.status, 422);
+      assert.equal(await at(p.id, main), 5);
+    } finally {
+      await mgr.restore();
+    }
+  });
+
+  test('an invoice saved without a location reads as sold from the default one', async () => {
+    const p = await product([[main, 5]], { name: `Mgr Old Invoice ${seq++}` });
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 1)), 201).data;
+    await srv.db.query(`UPDATE invoices SET location_id = NULL WHERE id = $1`, [inv.id]);
+    assert.equal((await admin.get(`/invoices/${inv.id}`)).data.locationId, main.id);
   });
 
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {

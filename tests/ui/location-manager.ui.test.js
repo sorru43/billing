@@ -87,7 +87,7 @@ test('Warehouses & Shops: the picker warns about someone who still sees every lo
   await form.getByLabel('Manager').selectOption({ label: 'Ravi Untied' });
   assert.equal(
     (await page.getByTestId('manager-warning').innerText()).trim(),
-    'Ravi Untied still sees every location. Tie them to this location on the Users screen.',
+    'Ravi Untied is not tied to a location and sees every location.',
   );
   await shot(page, 'mgr-01b-picker-warning');
   await page.getByRole('button', { name: 'Close modal' }).click();
