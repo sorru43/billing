@@ -5,6 +5,7 @@ import { query } from '../db.js';
 import { h, ok, fail, validate } from '../http.js';
 import express from 'express';
 import { getSetting, setSetting } from '../settings.js';
+import { untiedOnly } from '../locationScope.js';
 import {
   LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, PDF_LOGO_KINDS, PDF_IMAGE_MAX_SIDE, sniffImage, saveLogo, deleteLogo, getLogo, pdfImageProblem,
 } from '../logos.js';
@@ -59,7 +60,7 @@ r.get('/inventory', h(async (req, res) => {
 }));
 
 // Only the fields sent change; the rest stay as they are.
-r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
+r.put('/inventory', requirePerm('settings', 'edit'), untiedOnly('Only an admin or office staff can change inventory settings'), h(async (req, res) => {
   const b = validate(z.object({
     allowOutOfStockSales: z.boolean().optional(),
     defaultSaleLocation: locationField,

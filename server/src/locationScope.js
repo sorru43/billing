@@ -29,6 +29,11 @@ export const ownLocation = (req) => {
   if (!req || req.user.user_type === 1) return null;
   return req.user.location_id || (untiedManager(req) ? NO_LOCATION.id : null);
 };
+// What decides what a location's staff may see or do (inventory settings, roles, locations) is for an
+// admin or untied office staff: someone tied to a location never changes it, whatever their role holds.
+export const untiedOnly = (message) => (req, res, next) =>
+  ownLocation(req) ? res.status(403).json({ success: false, message }) : next();
+
 // Staff tied to a location set its alert on the product's stock (routes/productStock.js), never a
 // product's or matrix item's own level.
 export const OWN_ALERT = "Set your location's alert on the product's stock page";

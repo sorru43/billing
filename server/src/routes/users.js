@@ -6,6 +6,7 @@ import { requirePerm, publicUser } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
 import { ownLocation } from '../locationScope.js';
+import { assignableRoleIds } from './roles.js';
 
 const r = Router();
 
@@ -103,6 +104,10 @@ async function locationProblem(id, current = null) {
 // login at another location and see its stock.
 const OWN_STAFF_ONLY = 'You can only change staff at your own location';
 const ADMIN_MAKES_MANAGERS = 'Only an admin can make a Location Manager';
+// Nor do they give a role (or sign in as someone holding one) with a right their own role lacks
+// (routes/roles.js assignableRoleIds): that would hand them the right through a second login.
+const WITHIN_RIGHTS = 'You can only give a role with rights you have yourself';
+const STRONGER_STAFF = 'You can only change staff whose rights you have yourself';
 async function outsideOwn(req, userId) {
   const own = ownLocation(req);
   if (!own) return null;
@@ -133,6 +138,7 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   const own = ownLocation(req);
   if (own && (await isManagerRole(b.roleId))) return fail(res, 403, ADMIN_MAKES_MANAGERS);
   if (own && b.locationId !== own) return fail(res, 403, 'You can only add staff at your own location');
+  if (own && !(await assignableRoleIds(req)).has(b.roleId)) return fail(res, 403, WITHIN_RIGHTS);
   const badLocation = (!b.locationId && (await isManagerRole(b.roleId)) && NEEDS_LOCATION) || (await locationProblem(b.locationId));
   if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
   try {
@@ -164,7 +170,12 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   const locationAfter = b.locationId === undefined ? current : b.locationId;
   const own = ownLocation(req);
   if (own && (current !== own || locationAfter !== own)) return fail(res, 403, OWN_STAFF_ONLY);
-  if (own && b.roleId !== stored?.role_id && (await isManagerRole(b.roleId))) return fail(res, 403, ADMIN_MAKES_MANAGERS);
+  if (own && b.roleId !== stored.role_id) {
+    if (await isManagerRole(b.roleId)) return fail(res, 403, ADMIN_MAKES_MANAGERS);
+    if (await isManagerRole(stored.role_id)) return fail(res, 403, "Only an admin can change a Location Manager's role");
+    if (!(await assignableRoleIds(req)).has(b.roleId)) return fail(res, 403, WITHIN_RIGHTS);
+  }
+  if (own && b.password && req.params.id !== req.user.id && !(await assignableRoleIds(req)).has(stored.role_id)) return fail(res, 403, STRONGER_STAFF);
   if (!locationAfter && (await isManagerRole(b.roleId))) return fail(res, 422, NEEDS_LOCATION, { locationId: NEEDS_LOCATION });
   if (b.locationId !== undefined) {
     const badLocation = await locationProblem(b.locationId, current);
@@ -197,6 +208,10 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!b) return;
   const outside = await outsideOwn(req, req.params.id);
   if (outside) return fail(res, 403, outside);
+  if (ownLocation(req) && req.params.id !== req.user.id) {
+    const role = (await query(`SELECT role_id FROM users WHERE id = $1`, [req.params.id])).rows[0]?.role_id;
+    if (!(await assignableRoleIds(req)).has(role)) return fail(res, 403, STRONGER_STAFF);
+  }
   const { rows } = await query(
     `UPDATE users SET password_hash = $1, token_version = token_version + 1, updated_at = now()
       WHERE id = $2 AND user_type = 2 RETURNING *`,

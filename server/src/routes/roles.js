@@ -7,8 +7,30 @@ import { MODULE_GROUPS, MODULE_SLUGS } from '../modules.js';
 const CREATE_ONLY = new Set(MODULE_GROUPS.flatMap((g) => g.children).filter((m) => m.createOnly).map((m) => m.slug));
 const ACTIONS_OF = new Map(MODULE_GROUPS.flatMap((g) => g.children).map((m) => [m.slug, m.actions || ['view', 'create', 'edit', 'delete']]));
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
+import { getSetting } from '../settings.js';
+import { ownLocation, untiedOnly } from '../locationScope.js';
 
 const r = Router();
+const TIED_NO = untiedOnly('Only an admin or office staff can change roles');
+
+// The roles a user tied to a location may give (routes/users.js): those with no right their own role
+// lacks, compared per module and action, and never the Location Manager role. null = any role.
+export async function assignableRoleIds(req) {
+  if (!ownLocation(req)) return null;
+  const managerRole = await getSetting('location_manager_role');
+  const { rows } = await query(
+    `SELECT r.id FROM roles r
+      WHERE NOT EXISTS (
+        SELECT 1 FROM role_permissions t
+          LEFT JOIN role_permissions m ON m.role_id = $1 AND m.module_slug = t.module_slug
+               AND EXISTS (SELECT 1 FROM roles mr WHERE mr.id = $1 AND mr.status)
+         WHERE t.role_id = r.id
+           AND ((t.can_view AND NOT coalesce(m.can_view, false)) OR (t.can_create AND NOT coalesce(m.can_create, false))
+             OR (t.can_edit AND NOT coalesce(m.can_edit, false)) OR (t.can_delete AND NOT coalesce(m.can_delete, false))))`,
+    [req.user.role_id],
+  );
+  return new Set(rows.map((x) => x.id).filter((id) => id !== managerRole));
+}
 const schema = z.object({
   roleName: z.string().trim().min(1, 'Role name is required').max(100),
   status: z.boolean().default(true),
@@ -32,7 +54,9 @@ r.get('/', requirePerm('roles', 'view'), h(async (req, res) => {
 r.get('/options', h(async (req, res) => {
   if (!can(req, 'users', 'view') && !can(req, 'roles', 'view')) return fail(res, 403, 'You do not have permission to do this');
   const { rows } = await query(`SELECT id, role_name FROM roles WHERE status = true ORDER BY role_name`);
-  ok(res, rows.map((x) => ({ id: x.id, roleName: x.role_name })));
+  // assignable: whether this user may give the role on the Users screen
+  const mine = await assignableRoleIds(req);
+  ok(res, rows.map((x) => ({ id: x.id, roleName: x.role_name, assignable: !mine || mine.has(x.id) })));
 }));
 
 r.get('/modules', requirePerm('roles', 'view'), (req, res) => ok(res, MODULE_GROUPS));
@@ -52,7 +76,7 @@ const permSchema = z.record(
   z.object({ view: z.boolean(), create: z.boolean(), edit: z.boolean(), delete: z.boolean() }),
 );
 
-r.put('/:id/permissions', requirePerm('roles', 'edit'), h(async (req, res) => {
+r.put('/:id/permissions', requirePerm('roles', 'edit'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Role not found');
   const perms = validate(permSchema, req.body?.permissions, res);
   if (!perms) return;
@@ -78,7 +102,7 @@ r.put('/:id/permissions', requirePerm('roles', 'edit'), h(async (req, res) => {
   ok(res, null, 'Permissions saved successfully.');
 }));
 
-r.post('/', requirePerm('roles', 'create'), h(async (req, res) => {
+r.post('/', requirePerm('roles', 'create'), TIED_NO, h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   try {
@@ -90,7 +114,7 @@ r.post('/', requirePerm('roles', 'create'), h(async (req, res) => {
   }
 }));
 
-r.put('/:id', requirePerm('roles', 'edit'), h(async (req, res) => {
+r.put('/:id', requirePerm('roles', 'edit'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Role not found');
   const b = validate(schema, req.body, res);
   if (!b) return;
@@ -104,7 +128,7 @@ r.put('/:id', requirePerm('roles', 'edit'), h(async (req, res) => {
   }
 }));
 
-r.delete('/:id', requirePerm('roles', 'delete'), h(async (req, res) => {
+r.delete('/:id', requirePerm('roles', 'delete'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Role not found');
   const inUse = (await query(`SELECT count(*)::int n FROM users WHERE role_id=$1`, [req.params.id])).rows[0].n;
   if (inUse) return fail(res, 409, `This role is assigned to ${inUse} user(s). Reassign them first.`);
