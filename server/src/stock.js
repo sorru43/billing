@@ -122,13 +122,16 @@ export async function stockByProduct(client, productIds, locationId) {
 // Where received goods go: the one asked for, else `preferred` (the purchase order's deliver-to, the
 // invoice's location for a return) while it is still turned on, else Settings → Inventory "default
 // receive location", else the default location.
-export async function receiveLocation(client, requested, preferred = null) {
+// needOn: false when no stock moves there (a return restocking nothing), so a turned-off one is fine.
+// offMessage: what to say when it is turned off (staff tied to it can't choose another).
+export async function receiveLocation(client, requested, preferred = null, { needOn = true, offMessage = null } = {}) {
   const kept = !requested && preferred
     ? (await client.query(`SELECT id FROM locations WHERE id = $1 AND status`, [preferred])).rows[0]?.id
     : null;
   const id = requested || kept || (await settingLocation(client, 'defaultReceiveLocation')) || (await defaultLocationId(client));
   const loc = (await client.query(`SELECT id, status FROM locations WHERE id = $1`, [id])).rows[0];
-  if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };
+  if (!loc) return { error: 'Choose a location that is turned on' };
+  if (!loc.status && needOn) return { error: offMessage || 'Choose a location that is turned on' };
   return { id: loc.id };
 }
 

@@ -1737,6 +1737,26 @@ describe('staff tied to a location', () => {
     assert.deepEqual(await cols(), before, 'the rest as stored');
   });
 
+  test('a return at a turned-off location: restocking nothing is fine, restocking is refused with why', async () => {
+    const spot = await location({ name: `Mgr Ret Spot ${seq++}`, type: 'shop' });
+    const p = await product([[spot, 5]], { name: `Mgr Ret Off ${seq++}` });
+    const inv = expectStatus(await admin.post('/invoices', { ...sale(p, 2), locationId: spot.id }), 201).data;
+    const cashier = await tied(spot, { returns: { view: true, create: true }, invoices: { view: true } });
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      const back = (restock) => cashier.post('/returns', { invoiceId: inv.id, settlement: 'credit', reason: 'Damaged', items: [{ productId: p.id, quantity: 1, restock }] });
+      const refused = await back(true);
+      assert.equal(refused.status, 422);
+      assert.equal(refused.body.errors?.locationId, 'Your location is turned off: ask office staff');
+      assert.equal(await at(p.id, spot), 3, 'no stock moved');
+      const kept = expectStatus(await back(false), 201, 'nothing restocked').data;
+      assert.equal(kept.locationId, spot.id);
+      assert.equal(await at(p.id, spot), 3);
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;

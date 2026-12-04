@@ -169,7 +169,10 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
     }
 
     // Goods come back to the location picked, else where the invoice sold from.
-    const loc = await receiveLocation(client, own || b.locationId, inv.location_id);
+    const loc = await receiveLocation(client, own || b.locationId, inv.location_id, {
+      needOn: b.items.some((it) => it.restock),
+      offMessage: own ? 'Your location is turned off: ask office staff' : null,
+    });
     if (loc.error) return { errors: { locationId: loc.error } };
     const { rows: [{ id: returnId, n: returnSeq }] } = await client.query(`SELECT gen_random_uuid() AS id, nextval('return_number_seq') AS n`);
     const returnNumber = `RET_${String(returnSeq).padStart(6, '0')}`;

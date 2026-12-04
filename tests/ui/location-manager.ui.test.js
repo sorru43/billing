@@ -559,6 +559,32 @@ test("a shared order received at another location reads so, with no link, for ti
   }
 });
 
+test('New Return tells a cashier whose location is turned off why restocking is refused', async () => {
+  const spot = await location({ code: 'UIRET', name: 'UI Mgr Return Shop', type: 'shop' });
+  const id = await product('UI Mgr Return Widget', [[spot, 3]]);
+  const inv = expectStatus(await api.post('/invoices', {
+    invoiceDate: new Date().toISOString().slice(0, 10), customerName: 'Walk-in', customerId: null, priceLevel: 'selling', locationId: spot.id,
+    items: [{ productId: id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  const cashier = await fx.staff(api, srv.url, { returns: { view: true, create: true }, invoices: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [spot.id, cashier.username]);
+  expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, cashier.username, cashier.password);
+    await go('/admin/returns/new', pg);
+    await pg.getByPlaceholder(/Invoice number/).fill(inv.invoiceNumber);
+    await pg.getByRole('button', { name: 'Find' }).click();
+    await pg.getByPlaceholder('max 1').fill('1');
+    await pg.getByRole('button', { name: 'Save Return' }).click();
+    await pg.locator('main').getByText('Your location is turned off: ask office staff').first().waitFor();
+    assert.equal(await at(id, spot.id), 2, 'no stock moved: 3 less the 1 sold');
+  } finally {
+    await pg.close();
+    expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

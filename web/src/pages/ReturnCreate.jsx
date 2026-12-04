@@ -96,6 +96,7 @@ export default function ReturnCreate() {
       {inv && (
         <>
           <OwnLocationNote label="Restocking into" />
+          {errors.locationId && <p className="text-sm text-red-600">{errors.locationId}</p>}
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-md p-3">
             <span>Invoice <b className="text-gray-950">{inv.invoiceNumber}</b></span>
             <span>{formatDate(inv.invoiceDate)}</span>
