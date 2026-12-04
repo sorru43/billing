@@ -6,9 +6,6 @@ const AuthContext = createContext(null);
 
 // Modules that tied staff never open (see can below).
 const ADMIN_ONLY = new Set(['settings', 'roles']);
-// A Location Manager (the one role that doesn't see prices) never bills: they view these, nothing more
-// (server locationScope.js notManager).
-const BILLING = new Set(['invoices', 'invoices_unpaid', 'invoices_paid', 'quotations', 'returns']);
 
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {}, seesPrices: true });
@@ -51,10 +48,8 @@ export function AuthProvider({ children }) {
   // never for staff tied to a location (server locationScope.js untiedOnly), whatever their role holds.
   const can = useCallback(
     (slug, action = 'view') => state.user?.user_type === 1
-      || (!(state.ownLocation && ADMIN_ONLY.has(slug))
-        && !(!state.seesPrices && action !== 'view' && BILLING.has(slug))
-        && Boolean(state.permissions?.[slug]?.[action])),
-    [state.user, state.permissions, state.ownLocation, state.seesPrices],
+      || (!(state.ownLocation && ADMIN_ONLY.has(slug)) && Boolean(state.permissions?.[slug]?.[action])),
+    [state.user, state.permissions, state.ownLocation],
   );
 
   // The location a staff user is tied to, as the server holds it (locationScope.js ownLocation, sent by

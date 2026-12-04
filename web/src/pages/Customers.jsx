@@ -389,7 +389,8 @@ function CreditUsed({ percent }) {
 }
 
 export default function Customers() {
-  const { can } = useAuth();
+  // a Location Manager given Customers gets who they are: no totals, balances, credit or payments
+  const { can, seesPrices } = useAuth();
   const navigate = useNavigate();
   const money = useMoney();
   const list = useList('/customers', 'customers', ['credit']);
@@ -402,14 +403,14 @@ export default function Customers() {
   const [payingCustomer, setPayingCustomer] = useState(null);
 
   // Recording a payment needs more than view access (the server checks the same).
-  const canTakePayment = can('customers', 'edit') || can('invoices', 'edit') || can('invoices', 'create');
+  const canTakePayment = seesPrices && (can('customers', 'edit') || can('invoices', 'edit') || can('invoices', 'create'));
   const actions = [
     canTakePayment && { label: 'Update Balance', icon: <CreditCard size={14} />, onClick: (c) => setPayingCustomer(c) },
     can('invoices', 'view') && { label: 'View Invoices', icon: <Eye size={14} />, onClick: (c) => navigate(`/admin/customers/${c.id}`) },
     can('customers', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing({ ...EMPTY, ...c, licences: undefined })) },
     can('customers', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Customer', 'Contact', 'Price Level', 'Invoices Total', 'Paid', 'Owed', 'Credit Used', 'Update Balance', 'Status'];
+  const headers = ['#', 'Customer', 'Contact', 'Price Level', ...(seesPrices ? ['Invoices Total', 'Paid', 'Owed', 'Credit Used', 'Update Balance'] : []), 'Status'];
   if (actions.length) headers.push('Actions');
   const set = (k) => (e) => setEditing((c) => ({ ...c, [k]: e.target.value }));
 
@@ -529,43 +530,47 @@ export default function Customers() {
               index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
               row={c}
               columns={[
-                <Link to={`/admin/customers/${c.id}`} className="hover:underline">
-                  <Avatar name={c.name} sub={c.company} />
-                </Link>,
+                seesPrices ? (
+                  <Link to={`/admin/customers/${c.id}`} className="hover:underline">
+                    <Avatar name={c.name} sub={c.company} />
+                  </Link>
+                ) : <Avatar name={c.name} sub={c.company} />,
                 <span className="block">
                   {c.email && <span className="block">{c.email}</span>}
                   {c.phone && <span className="block text-xs">{c.phone}</span>}
                   {!c.email && !c.phone && '-'}
                 </span>,
                 levelLabel(c.priceLevel),
-                <span className="text-gray-950">
-                  {money(c.totals?.total || 0)}
-                  <span className="block text-xs text-gray-500">{c.totals?.invoiceCount || 0} invoices</span>
-                </span>,
-                <span className="text-emerald-700">{money(c.totals?.paid || 0)}</span>,
-                <span className={c.totals?.balance > 0 ? 'text-red-600 font-semibold' : 'text-gray-500'}>{money(c.totals?.balance || 0)}</span>,
-                <CreditUsed percent={c.creditUsedPercent} />,
-                <div>
-                  {!canTakePayment ? (
-                    <span className={`text-xs font-medium ${c.totals?.balance > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{c.totals?.balance > 0 ? 'Owes' : 'Settled'}</span>
-                  ) : c.totals?.balance > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setPayingCustomer(c)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-purple-600 hover:bg-gray-950 text-white shadow-sm cursor-pointer transition-colors whitespace-nowrap"
-                    >
-                      <CreditCard size={13} /> Update Balance
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setPayingCustomer(c)}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-gray-100 hover:bg-gray-200 text-gray-600 border border-gray-200 cursor-pointer transition-colors whitespace-nowrap"
-                    >
-                      <Check size={12} className="text-emerald-600" /> Settled
-                    </button>
-                  )}
-                </div>,
+                ...(seesPrices ? [
+                  <span className="text-gray-950">
+                    {money(c.totals?.total || 0)}
+                    <span className="block text-xs text-gray-500">{c.totals?.invoiceCount || 0} invoices</span>
+                  </span>,
+                  <span className="text-emerald-700">{money(c.totals?.paid || 0)}</span>,
+                  <span className={c.totals?.balance > 0 ? 'text-red-600 font-semibold' : 'text-gray-500'}>{money(c.totals?.balance || 0)}</span>,
+                  <CreditUsed percent={c.creditUsedPercent} />,
+                  <div>
+                    {!canTakePayment ? (
+                      <span className={`text-xs font-medium ${c.totals?.balance > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{c.totals?.balance > 0 ? 'Owes' : 'Settled'}</span>
+                    ) : c.totals?.balance > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setPayingCustomer(c)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-purple-600 hover:bg-gray-950 text-white shadow-sm cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        <CreditCard size={13} /> Update Balance
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPayingCustomer(c)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-gray-100 hover:bg-gray-200 text-gray-600 border border-gray-200 cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        <Check size={12} className="text-emerald-600" /> Settled
+                      </button>
+                    )}
+                  </div>,
+                ] : []),
                 <Toggle name={`cust-${c.id}`} checked={c.status} onChange={(v) => toggle(c, v)} disabled={!can('customers', 'edit')} />,
               ]}
               actions={actions}
@@ -605,7 +610,7 @@ export default function Customers() {
                 </Field>
               </div>
               {/* Credit limit (server rules.js): an invoice that crosses it is blocked, warned or needs an admin (Settings → Sales Rules) */}
-              <div className="md:col-span-2 rounded-md border border-gray-200 p-3" data-testid="credit-limit">
+              {seesPrices && <div className="md:col-span-2 rounded-md border border-gray-200 p-3" data-testid="credit-limit">
                 <p className="text-sm font-medium text-gray-700 mb-2">Credit limit</p>
                 {can('customer_credit_limit', 'edit') ? (
                   <div className="flex flex-wrap items-start gap-3">
@@ -633,7 +638,7 @@ export default function Customers() {
                     <span className="text-gray-400"> · set by an admin</span>
                   </p>
                 )}
-              </div>
+              </div>}
               {(can('customer_licences', 'view') || can('customer_licences', 'edit') || can('customers', 'view')) && (
                 <div className="md:col-span-2 rounded-md border border-gray-200 p-3" data-testid="licences-section">
                   <p className="text-sm font-medium text-gray-700 mb-2">Licences (tobacco, vape, …)</p>

@@ -321,7 +321,7 @@ test("Receive Stock names a tied clerk's own location; the stock page links only
   await pg.close();
 });
 
-test('a Location Manager given buying and billing rights sees no money, no Pay and no way to bill; Roles says why', async () => {
+test('a Location Manager given buying and billing rights sees no money, no Pay and no billing at all; Roles says why', async () => {
   const id = await product('UI Mgr Buy Widget', [[shop, 2]]);
   const vendor = expectStatus(await api.post('/vendors', { name: 'UI Mgr Buy Vendor' }), 201).data;
   const day = new Date().toISOString().slice(0, 10);
@@ -330,7 +330,8 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
   }), 201).data;
   const po = expectStatus(await api.post('/purchase-orders', { vendorId: vendor.id, orderDate: day, locationId: shop.id, items: [{ productId: id, quantity: 4 }] }), 201).data;
   const all = { view: true, create: true, edit: true, delete: true };
-  const mgr = await fx.locationManager(api, srv.url, shop, { receiving: all, invoices: all, invoices_unpaid: all, invoice_history: { view: true }, quotations: all, returns: all });
+  const mgr = await fx.locationManager(api, srv.url, shop, { receiving: all, invoices: all, invoices_unpaid: all, invoice_history: { view: true }, quotations: all, returns: all, customers: all });
+  const customer = await fx.customer(api, { name: 'UI Mgr Owing Customer' });
   const pg = await newPage(browser);
   try {
     await loginUI(pg, srv.url, mgr.username, 'Manager-Test-12345');
@@ -364,17 +365,26 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     assert.doesNotMatch(await pg.locator('body').innerText(), /\$\s?\d|NaN/, 'the reorder list: no cost and no NaN');
     await pg.getByRole('button', { name: 'Add to Order' }).click();
     await noMoney('new purchase order');
-    for (const [path, button] of [['/admin/invoices', 'New Invoice'], ['/admin/quotations', 'New Quotation'], ['/admin/returns', 'New Return']]) {
-      await go(path, pg);
-      await pg.locator('main h1, main h2').first().waitFor();
-      assert.equal(await pg.getByRole('button', { name: button }).count(), 0, `${path}: no ${button}`);
+    await go('/admin/customers', pg);
+    await row(customer.name, pg).first().waitFor();
+    await noMoney('customers');
+    assert.equal(await pg.getByRole('link', { name: /UI Mgr Owing Customer/ }).count(), 0, 'no link to the statement');
+    // the role's billing rights don't reach a Location Manager: no nav, no pages, no invoice figures
+    await go('/admin/dashboard', pg);
+    await pg.locator('main h1').first().waitFor();
+    assert.equal(await pg.getByText('Recent Invoices').count(), 0, 'no recent invoices');
+    assert.equal(await pg.getByText('Sales (live invoices)').count(), 0, 'no sales tile');
+    for (const href of ['/admin/invoices', '/admin/quotations', '/admin/returns']) {
+      assert.equal(await pg.locator(`a[href="${href}"]`).count(), 0, `no ${href} in the nav`);
     }
-    await go('/admin/invoices/create-invoice', pg);
-    await pg.getByText('You don’t have access to this page').waitFor();
+    for (const path of ['/admin/invoices', '/admin/quotations', '/admin/returns', '/admin/invoices/create-invoice']) {
+      await go(path, pg);
+      await pg.getByText('You don’t have access to this page').waitFor();
+    }
     noProblems(pg);
     const role = (await api.get('/roles', { limit: 100 })).data.roles.find((r) => r.roleName === 'Location Manager');
     await go(`/admin/roles/permissions/${role.id}`);
-    await page.getByTestId('manager-billing-note').getByText("can't create, edit or delete them").waitFor();
+    await page.getByTestId('manager-billing-note').getByText("don't apply to it").waitFor();
   } finally {
     await pg.close();
     await mgr.restore();
