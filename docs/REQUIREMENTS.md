@@ -161,7 +161,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-8.07 | Transfers between any two locations: add by search, barcode, category, brand or matrix grid; never below zero; slip print / PDF. | M |
 | REQ-8.08 | The admin can cancel a transfer while the stock is still at the destination. | M |
 | REQ-8.09 | Transfer history with filters; detail view; who and when. | M |
-| REQ-8.10 | Location Manager role: sees and transfers only their own location's stock; no billing. | M |
+| REQ-8.10 | Location Manager role: sees and transfers only their own location's stock; no billing. One exception: New Transfer shows what the other end of the transfer holds. | M |
 | REQ-8.11 | Stock by Location grid with low-stock and refill filters, Transfer from a row, Excel export. | M |
 | REQ-8.12 | Product page: stock per location and movement history. | S |
 | REQ-8.13 | Stock adjustments by the admin, with a reason. | M |
@@ -203,3 +203,4 @@ From the plan, still to confirm with the client:
 | 2026-12-03 | First version from the 29 November plan. |
 | 2026-12-04 | REQ-7.11 added at the client's request: the totals at the bottom of the page, not under the last line. |
 | 2026-12-04 | REQ-6.13 added at the client's request: approved and rejected quotations no longer stay on the Quotations page. REQ-6.04 changed to match. |
+| 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
