@@ -6,6 +6,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate 
 import { purchaseOrderPdf } from '../pdf.js';
 import { sendMail, escapeHtml } from '../mailer.js';
 import { getSetting } from '../settings.js';
+import { stockScope, ownQtySql } from '../locationScope.js';
 
 // Purchase orders: what we plan to order from a vendor, priced at cost, so the total
 // is known before ordering. A PO never touches stock or vendor balances. Receiving it
@@ -46,7 +47,8 @@ const batchSchema = z.object({
 });
 
 // Insert one PO inside a transaction. Returns { po } or { errors }.
-async function insertPo(client, { vendorId, orderDate, notes, locationId, items: rawItems }, userId, errPrefix = 'items') {
+// shownAt: the one location whose stock the user sees (stockScope); onHand is its count, else the total.
+async function insertPo(client, { vendorId, orderDate, notes, locationId, items: rawItems }, userId, errPrefix = 'items', shownAt = null) {
   const vendor = (await client.query(`SELECT id, name FROM vendors WHERE id=$1`, [vendorId])).rows[0];
   if (!vendor) return { errors: { vendorId: 'Vendor not found' } };
   if (locationId && !(await client.query(`SELECT 1 FROM locations WHERE id=$1 AND status`, [locationId])).rows.length) {
@@ -60,7 +62,8 @@ async function insertPo(client, { vendorId, orderDate, notes, locationId, items:
   }
   const ids = [...merged.keys()];
   const { rows: prods } = await client.query(
-    `SELECT id, name, barcode, cost, quantity FROM products WHERE id = ANY($1::uuid[])`, [ids],
+    `SELECT p.id, p.name, p.barcode, p.cost, ${shownAt ? ownQtySql('$2') : 'p.quantity'} AS quantity FROM products p WHERE p.id = ANY($1::uuid[])`,
+    shownAt ? [ids, shownAt] : [ids],
   );
   const byId = Object.fromEntries(prods.map((p) => [p.id, p]));
   const items = [];
@@ -147,7 +150,8 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
-  const result = await tx(async (client) => insertPo(client, b, req.user.id));
+  const shownAt = (await stockScope(req))?.id ?? null;
+  const result = await tx(async (client) => insertPo(client, b, req.user.id, 'items', shownAt));
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   ok(res, listOut(result.po), 'Purchase order created', 201);
 }));
@@ -193,12 +197,13 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
   if (!b) return;
   const vendorIds = b.orders.map((o) => o.vendorId);
   if (new Set(vendorIds).size !== vendorIds.length) return fail(res, 422, 'Each vendor can only have one order in a batch');
+  const shownAt = (await stockScope(req))?.id ?? null;
   let created;
   try {
     created = await tx(async (client) => {
       const list = [];
       for (const [i, o] of b.orders.entries()) {
-        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, locationId: b.locationId }, req.user.id, `orders.${i}.items`);
+        const r2 = await insertPo(client, { ...o, orderDate: b.orderDate, notes: b.notes, locationId: b.locationId }, req.user.id, `orders.${i}.items`, shownAt);
         if (r2.errors) throw Object.assign(new Error('abort'), { errors: r2.errors });
         list.push(r2.po);
       }
