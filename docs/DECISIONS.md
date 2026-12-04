@@ -205,7 +205,11 @@ A tied user's transfer stock lookups refuse a turned-off location ("That locatio
 - Return: back to the invoice's location unless another is chosen.
 - Receiving: the location chosen, else the purchase order's deliver-to, else the default receive location.
 
-**Deleting an invoice still leaves stock as it is.** It never put stock back before Module 8 (the goods left the shop). Unchanged.
+**Deleting an invoice puts its stock back** (changed at Module 8 close-out; it used to leave stock as it was). The delete is taken as the sale not happening, so each line's units go back to the invoice's location (the default location for one saved before locations) through moveStock, reason `invoice_delete` ("Invoice deleted"), with the invoice as the reference. Units its returns already settled are left out, restocked or not, so nothing comes back twice. Each line is its own product, a matrix variant included; a product deleted since is skipped. The delete locks the invoice (its customer first, then products by id, the usual order) and removes it in the same transaction, so a second or racing delete finds nothing and puts nothing back. The sale value stays in Sales Reports as before.
+
+Not included: the automatic archive of paid invoices after the retention window. That emails a paid sale and removes it from the app, but the goods did leave, so it moves no stock. There is no restore of an archived invoice.
+
+**Oversell is for sales only.** Allow selling below zero (Settings → Inventory) is passed to moveStock by new invoices and invoice edits alone. Transfers, transfer cancels and adjustments check what the location holds and stop at zero whatever the setting; returns, receivings and a deleted invoice only add.
 
 **Default location.** Exactly one. It cannot be turned off, stop selling or be deleted; another location has to be made the default first. A location with any history is turned off, never deleted, so old documents keep pointing at it.
 

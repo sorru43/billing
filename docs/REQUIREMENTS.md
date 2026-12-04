@@ -156,7 +156,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-8.02 | Stock kept per location; the product total is the sum. | M |
 | REQ-8.03 | Existing stock moves to "Main Location" once; totals are unchanged. | M |
 | REQ-8.04 | Every stock change is recorded (product, location, +/−, balance, reason, reference, user, time). | M |
-| REQ-8.05 | Invoices take stock from their location; staff tied to a location sell from it; oversell setting applies to sales only. | M |
+| REQ-8.05 | Invoices take stock from their location; staff tied to a location sell from it; oversell setting applies to sales only; deleting an invoice puts its stock back there. | M |
 | REQ-8.06 | Returns, receivings and purchase orders name their location. | M |
 | REQ-8.07 | Transfers between any two locations: add by search, barcode, category, brand or matrix grid; never below zero; slip print / PDF. | M |
 | REQ-8.08 | The admin can cancel a transfer while the stock is still at the destination. | M |
@@ -204,3 +204,4 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-7.11 added at the client's request: the totals at the bottom of the page, not under the last line. |
 | 2026-12-04 | REQ-6.13 added at the client's request: approved and rejected quotations no longer stay on the Quotations page. REQ-6.04 changed to match. |
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
+| 2026-12-05 | REQ-8.05: deleting an invoice now puts its stock back at the invoice's location (movement "Invoice deleted"), replacing the earlier decision to leave it. |
