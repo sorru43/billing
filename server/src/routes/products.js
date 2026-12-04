@@ -493,7 +493,12 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
           ownLoc ||= await receiveLocation(client, own);
           return ownLoc.error || null;
         }
-        if (scope) return null;
+        if (scope) {
+          // a new count is taken at their location, which must be turned on
+          if (quantity === (await stockAt(client, productId, own))) return null;
+          ownLoc ||= await receiveLocation(client, own);
+          return ownLoc.error || null;
+        }
         const total = (await client.query(`SELECT quantity FROM products WHERE id = $1`, [productId])).rows[0]?.quantity;
         return quantity === total ? null : IMPORT_TOTAL_REFUSED;
       },
