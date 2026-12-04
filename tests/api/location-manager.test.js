@@ -1813,6 +1813,23 @@ describe('staff tied to a location', () => {
     }
   });
 
+  test('a new user at a turned-off location tells tied staff to ask office staff', async () => {
+    const spot = await location({ name: `Mgr New User Off ${seq++}`, type: 'shop' });
+    const clerk = await tied(spot, { users: { view: true, create: true }, products: { view: true } });
+    const roleId = (await srv.db.query(`SELECT role_id FROM users WHERE username = $1`, [clerk.username])).rows[0].role_id;
+    const body = () => ({ firstName: 'Late', username: `mgrlate${seq++}`, password: 'Late-Hire-12345', roleId, status: true, locationId: spot.id });
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      const refused = await clerk.post('/users', body());
+      assert.equal(refused.status, 422);
+      assert.equal(refused.body.errors?.locationId, 'Your location is turned off: ask office staff');
+      const office = await admin.post('/users', body());
+      assert.equal(office.body.errors?.locationId, 'Choose a location that is turned on', 'office staff may choose another');
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;

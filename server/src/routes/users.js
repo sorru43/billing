@@ -149,7 +149,9 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   if (own && (await isManagerRole(b.roleId))) return fail(res, 403, ADMIN_MAKES_MANAGERS);
   if (own && b.locationId !== own) return fail(res, 403, 'You can only add staff at your own location');
   if (own && !(await assignableRoleIds(req)).has(b.roleId)) return fail(res, 403, WITHIN_RIGHTS);
-  const badLocation = (!b.locationId && (await isManagerRole(b.roleId)) && NEEDS_LOCATION) || (await locationProblem(b.locationId));
+  const off = await locationProblem(b.locationId);
+  // staff tied to it can't choose another, so they are told whom to ask
+  const badLocation = (!b.locationId && (await isManagerRole(b.roleId)) && NEEDS_LOCATION) || (off && own ? 'Your location is turned off: ask office staff' : off);
   if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
   try {
     ok(res, publicUser(await insertUser({ query }, b)), 'User created', 201);

@@ -624,6 +624,27 @@ test('stock history links a receiving or transfer only where a tied clerk may op
   }
 });
 
+test('New User shows a tied clerk their own location fixed, even when it is turned off', async () => {
+  const spot = await location({ code: 'UIUSR', name: 'UI Mgr Users Off Shop', type: 'shop' });
+  const clerk = await fx.staff(api, srv.url, { users: { view: true, create: true }, products: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [spot.id, clerk.username]);
+  expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, clerk.username, clerk.password);
+    await go('/admin/users', pg);
+    await pg.getByRole('button', { name: 'New User' }).click();
+    const picker = pg.locator('#u-location');
+    assert.equal(await picker.inputValue(), spot.id, 'their location, not "Not tied to one"');
+    assert.equal(await picker.locator('option:checked').innerText(), 'UI Mgr Users Off Shop (turned off)');
+    assert.ok(await picker.isDisabled());
+    noProblems(pg);
+  } finally {
+    await pg.close();
+    expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

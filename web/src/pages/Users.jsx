@@ -170,7 +170,7 @@ export default function Users() {
               </Field>
               {(locations.length > 0 || editing.locationId || errors.locationId) && (
                 <Field label="Location" htmlFor="u-location" error={errors.locationId}>
-                  <LocationSelect id="u-location" disabled={Boolean(ownLocation)} value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} current={editing.savedLocationId ? { id: editing.savedLocationId, name: editing.locationName || 'Their location' } : null} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
+                  <LocationSelect id="u-location" disabled={Boolean(ownLocation)} value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} current={editing.savedLocationId ? { id: editing.savedLocationId, name: editing.locationName || 'Their location' } : ownLocation ? { id: ownLocation, name: me?.locationName || 'Your location' } : null} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
                   <p className="text-xs text-gray-500 mt-1">Sees and moves only this location's stock. Billing staff see every location when Settings → Inventory allows it; a Location Manager never does.</p>
                 </Field>
               )}
