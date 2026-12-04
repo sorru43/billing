@@ -567,7 +567,9 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     // then it starts here (if the money fits) and the notes run on to the next page.
     if (blockH <= end - freshTop || y + 6 + rightH > bottom) y = newPage();
   }
-  y += 6;
+  // The block sits at the foot of the last page, however few lines are above it. Notes too long to
+  // finish on this page start right under the lines instead.
+  y = y + 6 + blockH <= end ? end - blockH : y + 6;
 
   let sy = y;
   const sx = R - TW;

@@ -148,6 +148,7 @@ Last checked: 2026-12-03.
 | REQ-7.08 | Done | `routes/settings.js` /print | api/compact-print "settings: category / brand next to the name…" |
 | REQ-7.09 | Done | | api/tester-quotations "classic invoice layout: the quotation stays compact…" |
 | REQ-7.10 | Done | `invoicePrint.js` soldFrom, `CompactInvoicePrint.jsx`, `pdf.js` | api/locations "a printed invoice says where it was sold from…" (screen and PDF) |
+| REQ-7.11 | Done | `pdf.js` compactInvoicePdf, `CompactInvoicePrint.jsx` roomOnLastPage | ui/compact-print "notes and totals sit at the foot of the last page, with 1 line or many, printed and as the PDF" |
 
 ## 8. Multi-location inventory
 

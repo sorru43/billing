@@ -146,6 +146,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-7.08 | Settings: compact or classic layout, wrap names, category / brand under the name. | M |
 | REQ-7.09 | Quotations use the compact layout. | M |
 | REQ-7.10 | Ship To / Location block. *Needs module 8.* | S |
+| REQ-7.11 | Total items, notes, terms and the money block sit at the foot of the last page, even with one line. | M |
 
 ## 8. Multi-location inventory
 
@@ -200,4 +201,5 @@ From the plan, still to confirm with the client:
 | Date | Change |
 |---|---|
 | 2026-12-03 | First version from the 29 November plan. |
+| 2026-12-04 | REQ-7.11 added at the client's request: the totals at the bottom of the page, not under the last line. |
 | 2026-12-04 | REQ-6.13 added at the client's request: approved and rejected quotations no longer stay on the Quotations page. REQ-6.04 changed to match. |

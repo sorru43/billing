@@ -2,6 +2,14 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-04 · Totals at the foot of the page (REQ-7.11)
+
+**Asked for:** the counts / notes / terms and the money block at the bottom of the invoice every time, even with one line, instead of right under the last line.
+
+**PDF:** the block is drawn at the foot of the last page. Notes too long to finish on that page still start right under the lines and run on, as before.
+
+**Browser print:** CSS cannot place something at the bottom of the last page only (a fixed footer repeats on every page). The compact copy is laid out unseen at the printed width, its rows are measured, and the pages are planned the way the browser breaks them (A4, the column header repeated, the last 3 lines kept with the totals). A spacer above the totals takes the room left on the last page, less 5 mm, so a name that wraps on to one more line in print than on screen can't push the block on to a new page. The plan assumes A4 at 100% scale with the default margins, which is what the print button sets up; a user who picks Letter or shrinks the scale in the print dialog gets the block a little above or below the foot, never a lost line. Rejected: printing the server PDF from the Print button, which would change how printing works for every user.
+
 ## 2026-12-04 · Decided quotations leave (REQ-6.13)
 
 **Asked for:** an approved or rejected quotation should not stay on the Quotations page; an approved one lives on as its invoice.
