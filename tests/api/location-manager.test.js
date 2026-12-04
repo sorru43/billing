@@ -764,16 +764,43 @@ describe('staff tied to a location', () => {
     assert.ok(!ids.includes(never.id));
   });
 
-  test('a purchase order notes the on-hand count at their location', async () => {
+  test("a purchase order keeps no on-hand figure, and an older order's is not sent", async () => {
     const p = await product([[main, 10], [shop, 3]], { name: `Mgr PO On Hand ${seq++}` });
     const vendor = expectStatus(await admin.post('/vendors', { name: `Mgr Vendor ${seq++}` }), 201).data;
     const buyer = await tied(shop, { receiving: { view: true, create: true }, products: { view: true } });
-    const onHand = async (api) => {
-      const po = expectStatus(await api.post('/purchase-orders', { vendorId: vendor.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
-      return (await srv.db.query(`SELECT items FROM purchase_orders WHERE id = $1`, [po.id])).rows[0].items[0].onHand;
-    };
-    assert.equal(await onHand(buyer), 3);
-    assert.equal(await onHand(admin), 13);
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: vendor.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    const stored = async () => (await srv.db.query(`SELECT items FROM purchase_orders WHERE id = $1`, [po.id])).rows[0].items[0];
+    assert.equal('onHand' in (await stored()), false);
+    await srv.db.query(`UPDATE purchase_orders SET items = jsonb_set(items, '{0,onHand}', '13') WHERE id = $1`, [po.id]);
+    const line = (await buyer.get(`/purchase-orders/${po.id}`)).data.items[0];
+    assert.equal('onHand' in line, false, 'not sent');
+    assert.equal(line.product.quantity, 3);
+  });
+
+  test('a Location Manager given Invoices create still sees only their location when the setting is on', async () => {
+    const p = await product([[wh1, 30], [shop, 6]], { name: `Mgr Billing Manager ${seq++}` });
+    const mgr = await fx.locationManager(admin, srv.url, shop, { invoices: { create: true } });
+    await seeAll(true);
+    try {
+      assert.equal((await mgr.get(`/products/${p.id}`)).data.quantity, 6);
+    } finally {
+      await seeAll(false);
+      await mgr.restore();
+    }
+  });
+
+  test('staff who may edit users cannot change their own location or role', async () => {
+    const self = await tied(shop, { users: { view: true, edit: true } });
+    const me = (await srv.db.query(`SELECT id, first_name, last_name, username, email, phone, role_id FROM users WHERE username = $1`, [self.username])).rows[0];
+    const body = (extra) => ({ firstName: me.first_name, lastName: me.last_name || '', username: me.username, email: me.email || '', phone: me.phone || '', roleId: me.role_id, status: true, ...extra });
+    const moved = await self.put(`/users/${me.id}`, body({ locationId: wh1.id }));
+    assert.equal(moved.status, 403);
+    assert.equal(moved.message, 'Ask an admin to change your own location or role');
+    assert.equal((await self.put(`/users/${me.id}`, body({ locationId: '' }))).status, 403, 'nor untie');
+    const other = (await admin.get('/roles', { limit: 100 })).data.roles.find((r) => r.id !== me.role_id && r.roleName === 'Location Manager');
+    assert.equal((await self.put(`/users/${me.id}`, body({ roleId: other.id }))).status, 403);
+    expectStatus(await self.put(`/users/${me.id}`, body({ firstName: 'Renamed', locationId: shop.id })), 200, 'the same location and role pass');
+    assert.equal((await srv.db.query(`SELECT location_id FROM users WHERE id = $1`, [me.id])).rows[0].location_id, shop.id);
   });
 
   const sale = (prod, quantity) => ({
@@ -821,14 +848,18 @@ describe('staff tied to a location', () => {
     assert.equal((await at(p.id, main)), 9, 'nothing moved');
 
     const qty = (r) => expectStatus(r, 200).data.products.find((x) => x.id === p.id).quantity;
-    assert.equal(qty(await seller.get(`/invoices/${inv.id}/edit`)), 3);
+    const screen = await seller.get(`/invoices/${inv.id}/edit`);
+    assert.equal(screen.status, 403, 'the edit screen refuses up front');
+    assert.equal(screen.message, refused.message);
+    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
+    assert.equal(qty(await seller.get(`/invoices/${here.id}/edit`)), 2);
     const q = expectStatus(await seller.post('/quotations', {
       quoteDate: today(), customerName: 'Quote Walk-in', customerId: null, priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10, discount: 0 }],
     }), 201).data;
-    assert.equal(qty(await seller.get(`/quotations/${q.id}/edit`)), 3);
-    assert.equal(qty(await admin.get(`/quotations/${q.id}/edit`)), 12, 'the admin gets the total');
+    assert.equal(qty(await seller.get(`/quotations/${q.id}/edit`)), 2);
+    assert.equal(qty(await admin.get(`/quotations/${q.id}/edit`)), 11, 'the admin gets the total');
     expectStatus(await admin.post(`/quotations/${q.id}/status`, { status: 'approved', note: '' }), 200);
-    assert.equal(qty(await seller.get(`/quotations/${q.id}/convert-draft`)), 3);
+    assert.equal(qty(await seller.get(`/quotations/${q.id}/convert-draft`)), 2);
   });
 
   test("a purchase order's products give their own location's count", async () => {
