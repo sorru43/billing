@@ -841,17 +841,19 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   if (own) b.location_id = own;
   try {
     const out = await tx(async (client) => {
-      const loc = await receiveLocation(client, b.location_id);
+      // where the opening stock goes, checked only when there is some
+      const loc = b.quantity ? await receiveLocation(client, b.location_id) : {};
       if (loc.error) return { error: loc.error };
       const { rows } = await client.query(
         `INSERT INTO products (name,cost,selling_price,top_customer_price,jobber_price,quantity,barcode,description,category_id,status,low_stock_alert,brand_id)
          VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id],
       );
-      await setStockAt(client, { productId: rows[0].id, locationId: loc.id, quantity: b.quantity ?? 0, reason: 'opening', userId: req.user.id });
+      if (b.quantity) await setStockAt(client, { productId: rows[0].id, locationId: loc.id, quantity: b.quantity, reason: 'opening', userId: req.user.id });
       return { id: rows[0].id };
     });
-    if (out.error) return fail(res, 422, out.error, { location_id: out.error });
+    // a tied user has no location field: the quantity is what can't be placed
+    if (out.error) return fail(res, 422, out.error, { [own ? 'quantity' : 'location_id']: out.error });
     ok(res, { id: out.id }, 'Product created', 201);
   } catch (e) {
     if (!dupError(e, res)) throw e;
