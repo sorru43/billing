@@ -97,11 +97,12 @@ async function settingLocation(client, key) {
   return (await client.query(sql, [id])).rows[0]?.id || null;
 }
 
-// Where an invoice sells from. Staff tied to a location (users.location_id) always sell from it; anyone
-// else picks one, or gets Settings → Inventory "default sale location", else the default location.
+// Where an invoice sells from. `own` (locationScope.js ownLocation): staff tied to a location always sell
+// from it, and an untied Location Manager's matches no location; anyone else picks one, or gets
+// Settings → Inventory "default sale location", else the default location.
 // Returns { id } or { error } (unknown, turned off, or a location that does not sell).
-export async function saleLocation(client, user, requested) {
-  let id = user.user_type !== 1 && user.location_id ? user.location_id : requested;
+export async function saleLocation(client, own, requested) {
+  let id = own || requested;
   if (!id) id = (await settingLocation(client, 'defaultSaleLocation')) || (await defaultLocationId(client));
   const loc = (await client.query(`SELECT id, name, status, can_sell FROM locations WHERE id = $1`, [id])).rows[0];
   if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };

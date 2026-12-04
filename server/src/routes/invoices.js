@@ -441,7 +441,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     const needed = new Map();
     for (const it of b.items) needed.set(it.productId, (needed.get(it.productId) || 0) + it.quantity);
     // Stock comes out of one location: the stock that counts is what that location holds, not the total.
-    const loc = await saleLocation(client, req.user, b.locationId);
+    const loc = await saleLocation(client, ownLocation(req), b.locationId);
     if (loc.error) return { errors: { locationId: loc.error } };
     const here = await stockByProduct(client, ids, loc.id);
 
