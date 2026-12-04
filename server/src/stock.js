@@ -25,6 +25,17 @@ export const REASON_NAMES = {
   adjustment: 'Adjustment',
 };
 
+// Units of these products held at locations other than `own` (a count below zero counts too). Staff tied
+// to a location may not delete stock they can't see.
+export async function unitsElsewhere(db, productIds, own) {
+  const { rows } = await db.query(
+    `SELECT coalesce(sum(abs(quantity)), 0)::int AS n FROM product_stock WHERE product_id = ANY($1::uuid[]) AND location_id <> $2`,
+    [productIds, own],
+  );
+  return rows[0].n;
+}
+export const elsewhereMessage = (n) => `${n === 1 ? '1 unit is' : `${n} units are`} at other locations`;
+
 // What is at one location (0 when it never had any).
 export async function stockAt(client, productId, locationId) {
   const { rows } = await client.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [productId, locationId]);

@@ -5,7 +5,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import {
-  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId,
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage,
 } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
@@ -924,8 +924,15 @@ r.patch('/:id/alert', requirePerm('products', 'edit'), h(async (req, res) => {
 
 r.delete('/:id', requirePerm('products', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const { rowCount } = await query(`DELETE FROM products WHERE id=$1`, [req.params.id]);
-  if (!rowCount) return fail(res, 404, 'Product not found');
+  const own = ownLocation(req);
+  const out = await tx(async (client) => {
+    if (!(await client.query(`SELECT id FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows.length) return { status: 404, message: 'Product not found' };
+    const n = own ? await unitsElsewhere(client, [req.params.id], own) : 0;
+    if (n) return { status: 422, message: elsewhereMessage(n) };
+    await client.query(`DELETE FROM products WHERE id = $1`, [req.params.id]);
+    return {};
+  });
+  if (out.status) return fail(res, out.status, out.message);
   ok(res, null, 'Product deleted');
 }));
 
