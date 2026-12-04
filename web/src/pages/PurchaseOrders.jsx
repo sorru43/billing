@@ -6,7 +6,7 @@ import { useList } from '../components/useList.js';
 
 export default function PurchaseOrders() {
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const money = useMoney();
   const list = useList('/purchase-orders', 'purchaseOrders');
   const headers = ['#', 'PO #', 'Vendor', 'Order Date', 'Items', 'Total (cost)', 'Status', 'Actions'];
@@ -28,7 +28,7 @@ export default function PurchaseOrders() {
               row={x}
               columns={[
                 <Link to={`/admin/purchase-orders/view/${x.id}`} className="text-purple-600 font-semibold">{x.poNumber}</Link>,
-                x.vendorId ? <Link to={`/admin/vendors/${x.vendorId}`} className="text-gray-700 hover:underline">{x.vendorName}</Link> : x.vendorName,
+                x.vendorId && seesPrices ? <Link to={`/admin/vendors/${x.vendorId}`} className="text-gray-700 hover:underline">{x.vendorName}</Link> : x.vendorName,
                 formatDate(x.orderDate),
                 x.itemCount,
                 <span className="text-gray-950 font-semibold">{money(x.total)}</span>,

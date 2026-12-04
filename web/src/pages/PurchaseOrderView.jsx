@@ -13,7 +13,7 @@ const btn = 'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md cu
 export default function PurchaseOrderView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const money = useMoney();
   const [po, setPo] = useState(null);
   const [error, setError] = useState('');
@@ -95,7 +95,7 @@ export default function PurchaseOrderView() {
           <div>
             <p className="text-xs font-semibold uppercase text-gray-500">Vendor</p>
             <p className="font-semibold text-gray-950">
-              {po.vendorId ? <Link to={`/admin/vendors/${po.vendorId}`} className="hover:underline">{po.vendorName}</Link> : po.vendorName}
+              {po.vendorId && seesPrices ? <Link to={`/admin/vendors/${po.vendorId}`} className="hover:underline">{po.vendorName}</Link> : po.vendorName}
             </p>
             {po.vendor.company && <p className="text-gray-600">{po.vendor.company}</p>}
             {po.vendor.address && <p className="text-gray-600 whitespace-pre-line">{po.vendor.address}</p>}

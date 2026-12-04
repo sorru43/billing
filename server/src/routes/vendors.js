@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { payVendor, localDay } from '../balance.js';
 import { requirePerm, can } from '../auth.js';
+import { seesPrices } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isIsoDate, BAD_DATE } from '../http.js';
 
 // Vendors (suppliers) for inventory receiving. Uses the `receiving` permission.
@@ -34,13 +35,17 @@ const out = (v) => ({
   } } : {}),
 });
 
+// What we bought from a vendor, paid and owe is money: a Location Manager given Receiving rights gets the
+// vendor without it (locationScope.js seesPrices).
+const outFor = (req) => (seesPrices(req) ? out : (v) => { const { totals, ...rest } = out(v); return rest; });
+
 r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
   const where = search ? `WHERE v.name ILIKE $1 OR v.company ILIKE $1 OR v.email ILIKE $1 OR v.phone ILIKE $1` : '';
   const params = search ? [likeEscape(search)] : [];
   const total = (await query(`SELECT count(*)::int n FROM vendors v ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT v.*, ${TOTALS} FROM vendors v ${where} ORDER BY v.name LIMIT ${limit} OFFSET ${offset}`, params);
-  ok(res, { vendors: rows.map(out), pagination: pagination(total, page, limit) });
+  ok(res, { vendors: rows.map(outFor(req)), pagination: pagination(total, page, limit) });
 }));
 
 // Picker on the receiving screen.
@@ -59,7 +64,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   const { rows } = await query(`SELECT v.*, ${TOTALS} FROM vendors v WHERE v.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Vendor not found');
-  ok(res, out(rows[0]));
+  ok(res, outFor(req)(rows[0]));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
@@ -137,6 +142,7 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
 
 // Vendor statement: returns vendor summary, receivings, and payment history
 r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => {
+  if (!seesPrices(req)) return fail(res, 403, 'Only staff who see prices can read a vendor statement');
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   const { rows: vRows } = await query(`SELECT v.*, ${TOTALS} FROM vendors v WHERE v.id=$1`, [req.params.id]);
   if (!vRows.length) return fail(res, 404, 'Vendor not found');

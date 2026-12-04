@@ -11,7 +11,7 @@ import PayVendorModal from '../components/PayVendorModal.jsx';
 
 export default function Receivings() {
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const money = useMoney();
   const [params, setParams] = useSearchParams();
   const vendorId = params.get('vendorId') || '';
@@ -55,7 +55,7 @@ export default function Receivings() {
       {vendorId && (
         <div className="flex items-center gap-2 text-sm">
           <span className="bg-purple-100 text-purple-600 px-2 py-1 rounded-md">
-            Vendor: <Link to={`/admin/vendors/${vendorId}`} className="font-bold underline">{vendor?.name || '…'}</Link>
+            Vendor: {seesPrices ? <Link to={`/admin/vendors/${vendorId}`} className="font-bold underline">{vendor?.name || '…'}</Link> : <b>{vendor?.name || '…'}</b>}
             {vendor && <> · owed {money(vendor.totals?.owed || 0)} · paid {money(vendor.totals?.paid || 0)}</>}
           </span>
           <button onClick={() => setParams({})} className="flex items-center gap-1 text-gray-500 hover:text-gray-900 cursor-pointer">
