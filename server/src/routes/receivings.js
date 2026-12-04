@@ -135,7 +135,9 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       if (own && po.location_id && po.location_id !== own) return { errors: { purchaseOrderId: 'Purchase order not found' } };
       if (po.status !== 'open') return { errors: { purchaseOrderId: `Purchase order ${po.po_number} is already ${po.status}` } };
     }
-    const loc = await receiveLocation(client, own || b.locationId, po?.location_id);
+    const loc = await receiveLocation(client, own || b.locationId, po?.location_id, {
+      offMessage: own ? 'Your location is turned off: ask office staff' : null,
+    });
     if (loc.error) return { errors: { locationId: loc.error } };
 
     let total = 0;

@@ -1794,6 +1794,25 @@ describe('staff tied to a location', () => {
     }
   });
 
+  test('a receiving at a turned-off location tells tied staff to ask office staff', async () => {
+    const spot = await location({ name: `Mgr Rcv Off ${seq++}`, type: 'shop' });
+    const p = await product([[spot, 1]], { name: `Mgr Rcv Off Widget ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Rcv Off Vendor ${seq++}` }), 201).data;
+    const clerk = await tied(spot, { receiving: { view: true, create: true }, products: { view: true } });
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      const body = { vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: p.id, quantity: 2, cost: 5 }] };
+      const refused = await clerk.post('/receivings', body);
+      assert.equal(refused.status, 422);
+      assert.equal(refused.body.errors?.locationId, 'Your location is turned off: ask office staff');
+      assert.equal(await at(p.id, spot), 1, 'no stock moved');
+      const office = await admin.post('/receivings', { ...body, locationId: spot.id });
+      assert.equal(office.body.errors?.locationId, 'Choose a location that is turned on', 'office staff may choose another');
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;
