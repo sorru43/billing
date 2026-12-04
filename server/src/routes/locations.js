@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
-import { stockScope, seesPrices } from '../locationScope.js';
+import { stockScope, seesPrices, ownLocation } from '../locationScope.js';
 import { loginSchema, insertUser, taken } from './users.js';
 
 // Warehouses and shops (Module 8). One location is the default: it takes stock when nothing else is
@@ -93,7 +93,7 @@ r.get('/', requirePerm('locations', 'view'), h(async (req, res) => {
 r.get('/options', h(async (req, res) => {
   const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid', 'expenses', 'staff', 'transfers', 'stock_locations',
     'report_inventory', 'report_low_stock', 'report_out_of_stock', 'report_stock_movement', 'report_transfers'].some((s) => can(req, s, 'view'))
-    || can(req, 'invoices', 'create') || can(req, 'expenses', 'create');
+    || can(req, 'invoices', 'create') || can(req, 'expenses', 'create') || can(req, 'users', 'create') || can(req, 'users', 'edit');
   if (!allowed) return fail(res, 403, 'You do not have permission to do this');
   const { rows } = await query(
     `SELECT id, code, name, type, can_sell, is_default FROM locations WHERE status ORDER BY is_default DESC, lower(name)`,
@@ -190,6 +190,8 @@ r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
 // manager, in one go. The sign-in details follow the same rules as the Users screen.
 r.post('/:id/manager-login', requirePerm('locations', 'edit'), requirePerm('users', 'create'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
+  // assigning managers is an admin's (or office staff's): never someone tied to a location
+  if (ownLocation(req)) return fail(res, 403, 'Only an admin can make a Location Manager');
   const b = validate(loginSchema, req.body, res);
   if (!b) return;
   const roleId = await getSetting('location_manager_role');

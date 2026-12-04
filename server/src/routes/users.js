@@ -5,6 +5,7 @@ import { query } from '../db.js';
 import { requirePerm, publicUser } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
+import { ownLocation } from '../locationScope.js';
 
 const r = Router();
 
@@ -57,7 +58,8 @@ const updateSchema = z
   })
   .refine(...needLogin);
 
-const SELECT = `SELECT u.*, r.role_name FROM users u LEFT JOIN roles r ON r.id = u.role_id`;
+const SELECT = `SELECT u.*, r.role_name, l.name AS location_name FROM users u LEFT JOIN roles r ON r.id = u.role_id
+  LEFT JOIN locations l ON l.id = u.location_id`;
 
 // A username or email someone else already has.
 // A unique login already used, or (23503) the location being tied to was deleted after it was checked.
@@ -97,6 +99,18 @@ async function locationProblem(id, current = null) {
   return loc?.status ? null : 'Choose a location that is turned on';
 }
 
+// Staff tied to a location manage only staff tied to the same location, and never make a Location
+// Manager: assigning managers is for an admin or office staff (plan §10.7), or a tied user could make a
+// login at another location and see its stock.
+const OWN_STAFF_ONLY = 'You can only change staff at your own location';
+const ADMIN_MAKES_MANAGERS = 'Only an admin can make a Location Manager';
+async function outsideOwn(req, userId) {
+  const own = ownLocation(req);
+  if (!own) return null;
+  const at = (await query(`SELECT location_id FROM users WHERE id = $1`, [userId])).rows[0]?.location_id ?? null;
+  return at === own ? null : OWN_STAFF_ONLY;
+}
+
 // A Location Manager not tied to a location would see every location's stock.
 const NEEDS_LOCATION = 'A Location Manager must be tied to a location';
 async function isManagerRole(roleId) {
@@ -117,6 +131,9 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   const b = validate(createSchema, req.body, res);
   if (!b) return;
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
+  const own = ownLocation(req);
+  if (own && (await isManagerRole(b.roleId))) return fail(res, 403, ADMIN_MAKES_MANAGERS);
+  if (own && b.locationId !== own) return fail(res, 403, 'You can only add staff at your own location');
   const badLocation = (!b.locationId && (await isManagerRole(b.roleId)) && NEEDS_LOCATION) || (await locationProblem(b.locationId));
   if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
   try {
@@ -145,6 +162,9 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
     return fail(res, 403, 'Ask an admin to change your own location or role');
   }
   const locationAfter = b.locationId === undefined ? current : b.locationId;
+  const own = ownLocation(req);
+  if (own && (current !== own || locationAfter !== own)) return fail(res, 403, OWN_STAFF_ONLY);
+  if (own && b.roleId !== stored?.role_id && (await isManagerRole(b.roleId))) return fail(res, 403, ADMIN_MAKES_MANAGERS);
   if (!locationAfter && (await isManagerRole(b.roleId))) return fail(res, 422, NEEDS_LOCATION, { locationId: NEEDS_LOCATION });
   if (b.locationId !== undefined) {
     const badLocation = await locationProblem(b.locationId, current);
@@ -175,6 +195,8 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
   const b = validate(z.object({ password }), req.body, res);
   if (!b) return;
+  const outside = await outsideOwn(req, req.params.id);
+  if (outside) return fail(res, 403, outside);
   const { rows } = await query(
     `UPDATE users SET password_hash = $1, token_version = token_version + 1, updated_at = now()
       WHERE id = $2 AND user_type = 2 RETURNING *`,
@@ -188,6 +210,8 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
 r.delete('/:id', requirePerm('users', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
   if (req.params.id === req.user.id) return fail(res, 422, 'You cannot delete your own account');
+  const outside = await outsideOwn(req, req.params.id);
+  if (outside) return fail(res, 403, outside);
   const { rowCount } = await query(`DELETE FROM users WHERE id=$1 AND user_type = 2`, [req.params.id]);
   if (!rowCount) return fail(res, 404, 'User not found');
   ok(res, null, 'User deleted');
