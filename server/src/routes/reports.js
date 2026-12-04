@@ -241,9 +241,7 @@ async function build(b, sym, req = null) {
     const loc = atLocation ? bind(b.locationId) : null;
     const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${loc}` : '';
     // someone who sees one location gets the products stocked there, as on the dashboard: a count, or stock moved there
-    const stocked = seen
-      ? `AND ${stockedAtSql(loc)}`
-      : '';
+    const stocked = seen ? `AND ${stockedAtSql(loc)}` : '';
     const cat = b.categoryId ? `AND p.category_id = ${bind(b.categoryId)}` : '';
     return (await query(
       `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id

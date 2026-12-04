@@ -21,9 +21,7 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
   const from = scope ? 'products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
   const scopeParams = scope ? [scope.id] : [];
-  const stocked = scope
-    ? ` AND ${stockedAtSql('$1')}`
-    : '';
+  const stocked = scope ? ` AND ${stockedAtSql('$1')}` : '';
   if (can(req, 'products', 'view')) {
     data.stockLocation = scope;
     const counts = (await query(`SELECT count(*)::int total,
