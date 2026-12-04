@@ -414,9 +414,11 @@ test("a tied clerk pays a vendor per receiving at their location, never on accou
     assert.match(await line.innerText(), /\$5\.00/, 'the Shop figure');
     assert.doesNotMatch(await line.innerText(), /\$12\.00/, 'not every location');
     assert.equal(await line.getByRole('button', { name: 'Pay', exact: true }).count(), 0, 'no Pay on account in the list');
+    assert.equal(await pg.locator('thead th', { hasText: /^Pay$/ }).count(), 0, 'no Pay column');
     await go(`/admin/vendors/${vendor.id}`, pg);
     await pg.getByText('Owed to Vendor').waitFor();
     assert.equal(await pg.getByRole('button', { name: /Pay Vendor/ }).count(), 0, 'no Pay Vendor on account');
+    assert.equal(await pg.getByText('Credit with Vendor').count(), 0, 'no credit: it is the office\'s');
     const pay = pg.locator('tbody').getByRole('button', { name: 'Pay', exact: true });
     assert.equal(await pay.count(), 1, 'Pay on their one receiving');
     await pay.click();

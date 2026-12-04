@@ -36,7 +36,7 @@ export default function Vendors() {
     can('receiving', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (v) => (setErrors({}), setEditing({ ...EMPTY, ...v })) },
     can('receiving', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Vendor', 'Contact', ...(seesPrices ? ['Total Received', 'Total Paid', 'Owed to Vendor', 'Pay'] : []), 'Status', 'Actions'];
+  const headers = ['#', 'Vendor', 'Contact', ...(seesPrices ? ['Total Received', 'Total Paid', 'Owed to Vendor', ...(paysVendor ? ['Pay'] : [])] : []), 'Status', 'Actions'];
   const set = (k) => (e) => setEditing((v) => ({ ...v, [k]: e.target.value }));
 
   const save = async (e) => {
@@ -104,7 +104,7 @@ export default function Vendors() {
                 <span className="text-gray-950 font-medium">{money(v.totals?.bought || 0)}</span>,
                 <span className="text-emerald-600 font-semibold">{money(v.totals?.paid || 0)}</span>,
                 <span className={v.totals?.owed > 0 ? 'text-red-600 font-bold' : 'text-gray-500'}>{money(v.totals?.owed || 0)}</span>,
-                paysVendor ? (
+                ...(paysVendor ? [(
                   <button
                     type="button"
                     onClick={() => setPayingVendor(v)}
@@ -117,7 +117,7 @@ export default function Vendors() {
                   >
                     <DollarSign size={13} /> Pay
                   </button>
-                ) : '-',
+                )] : []),
                 ] : []),
                 <Toggle name={`vend-${v.id}`} checked={v.status} onChange={(s) => toggle(v, s)} disabled={!can('receiving', 'edit')} />,
               ]}

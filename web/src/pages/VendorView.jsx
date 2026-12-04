@@ -112,7 +112,8 @@ export default function VendorView() {
         <Stat label="Total Received" value={money(t.bought || 0)} sub={`${rcv.length} receivings`} />
         <Stat label="Paid" value={money(t.paid || 0)} tone="text-emerald-700" />
         <Stat label="Owed to Vendor" value={money(t.owed || 0)} tone={t.owed > 0 ? 'text-red-600' : 'text-gray-950'} sub={`${open.length} open`} />
-        <Stat label="Credit with Vendor" value={money(t.creditBalance || 0)} tone="text-purple-700" sub="paid in advance" />
+        {/* credit is the office's, on account: not one location's */}
+        {!ownLocation && <Stat label="Credit with Vendor" value={money(t.creditBalance || 0)} tone="text-purple-700" sub="paid in advance" />}
       </div>
 
       <div className="flex gap-1 border-b border-gray-200 overflow-x-auto">
