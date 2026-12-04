@@ -91,7 +91,16 @@ r.get('/', requirePerm('users', 'view'), h(async (req, res) => {
   }
   const total = (await query(`SELECT count(*)::int n FROM users u ${where}`, params)).rows[0].n;
   const { rows } = await query(`${SELECT} ${where} ORDER BY u.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  ok(res, { users: rows.map(publicUser), pagination: pagination(total, page, limit) });
+  // mayChange: whether this user may edit, reset or delete the row (tiedRefusal, worked out once for the page)
+  const mine = own ? await assignableRoleIds(req) : null;
+  const manager = own ? await getSetting('location_manager_role') : null;
+  const mayChange = (u) => {
+    if (managerOnOthers(req, u.id)) return false;
+    if (!own) return true;
+    if ((u.location_id ?? null) !== own) return false;
+    return u.id === req.user.id || (u.role_id !== manager && mine.has(u.role_id));
+  };
+  ok(res, { users: rows.map((u) => ({ ...publicUser(u), mayChange: mayChange(u) })), pagination: pagination(total, page, limit) });
 }));
 
 async function roleExists(id) {

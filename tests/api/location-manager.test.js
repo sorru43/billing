@@ -1757,6 +1757,26 @@ describe('staff tied to a location', () => {
     }
   });
 
+  test('the users list says which rows a tied editor may change, a turned-off role included', async () => {
+    const spot = await location({ name: `Mgr Users Spot ${seq++}`, type: 'shop' });
+    const clerk = await tied(spot, { users: { view: true, create: true, edit: true, delete: true }, products: { view: true } });
+    const plain = await tied(spot, { products: { view: true } });
+    const strong = await tied(spot, { products: { view: true }, settings: { view: true } });
+    await srv.db.query(`UPDATE roles SET status = false WHERE id = (SELECT role_id FROM users WHERE username = $1)`, [plain.username]);
+    const mgr = await fx.locationManager(admin, srv.url, spot);
+    try {
+      const rows = expectStatus(await clerk.get('/users', { limit: 100 }), 200).data.users;
+      const may = (u) => rows.find((x) => x.username === u.username)?.mayChange;
+      assert.equal(may(plain), true, 'a role they may give, though turned off');
+      assert.equal(may(strong), false, 'stronger staff');
+      assert.equal(may(mgr), false, 'the Location Manager');
+      assert.equal(may(clerk), true, 'themselves');
+      assert.ok(expectStatus(await admin.get('/users', { limit: 100 }), 200).data.users.every((x) => x.mayChange === true), 'the admin may change anyone');
+    } finally {
+      await mgr.restore();
+    }
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;

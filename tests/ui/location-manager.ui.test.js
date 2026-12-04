@@ -521,6 +521,8 @@ test('a tied clerk managing users gets no row actions on a Location Manager or o
   const plain = await fx.staff(api, srv.url, { products: { view: true } });
   const strong = await fx.staff(api, srv.url, { products: { view: true, edit: true }, settings: { view: true } });
   await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = ANY($2)`, [shop.id, [plain.username, strong.username]]);
+  // a role turned off since is still theirs to manage (the server says so per row)
+  await srv.db.query(`UPDATE roles SET status = false WHERE id = (SELECT role_id FROM users WHERE username = $1)`, [plain.username]);
   const mgr = await fx.locationManager(api, srv.url, shop);
   const pg = await newPage(browser);
   try {
