@@ -278,24 +278,26 @@ const EXPORT_COLUMNS = [
   { key: 'statusText', label: 'Status' },
 ];
 
+// Someone who sees one location gets its count in the quantity column, and no price columns without prices.
 r.get('/export', requirePerm('import_export', 'view'), requirePerm('products', 'view'), h(async (req, res) => {
+  const scope = await stockScope(req);
+  const prices = await seesPrices(req);
   const { rows } = await query(
-    `SELECT p.*, c.name AS category_name, b.name AS brand_name
+    `SELECT p.*, c.name AS category_name, b.name AS brand_name${scope ? `, ${ownQtySql('$1')} AS own_qty` : ''}
      FROM products p
      LEFT JOIN categories c ON c.id = p.category_id
      LEFT JOIN brands b ON b.id = p.brand_id
-     ORDER BY p.name ASC`
+     ORDER BY p.name ASC`,
+    scope ? [scope.id] : [],
   );
+  const money = (n) => Number(n || 0).toFixed(2);
   const csv = toCsv(
-    EXPORT_COLUMNS,
+    prices ? EXPORT_COLUMNS : EXPORT_COLUMNS.filter((c) => !OMIT_PRICES[c.key]),
     rows.map((p) => ({
-      ...p,
+      ...withoutPrices(p),
+      ...(prices ? { cost: money(p.cost), selling_price: money(p.selling_price), top_customer_price: money(p.top_customer_price), jobber_price: money(p.jobber_price) } : {}),
       barcode: p.barcode || '',
-      cost: Number(p.cost || 0).toFixed(2),
-      selling_price: Number(p.selling_price || 0).toFixed(2),
-      top_customer_price: Number(p.top_customer_price || 0).toFixed(2),
-      jobber_price: Number(p.jobber_price || 0).toFixed(2),
-      quantity: p.quantity,
+      quantity: scope ? p.own_qty : p.quantity,
       category_name: p.category_name || '',
       brand_name: p.brand_name || '',
       statusText: p.status ? 'Active' : 'Inactive',
