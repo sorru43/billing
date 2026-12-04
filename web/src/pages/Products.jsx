@@ -77,7 +77,9 @@ export default function Products() {
     can('products', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (p) => navigate(p.matrix ? `/admin/matrix/edit/${p.matrix.id}` : `/admin/products/edit/${p.id}`) },
     can('products', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Product', 'Category', 'Brand', 'Cost', 'Selling', 'Top Customer', 'Jobber', 'Qty', 'Alert at', 'Status'];
+  // Someone who sees one location's stock gets its count, never the total (server locationScope.js).
+  const own = list.meta.stockLocation;
+  const headers = ['#', 'Product', 'Category', 'Brand', 'Cost', 'Selling', 'Top Customer', 'Jobber', own ? `Qty at ${own.name}` : 'Qty', 'Alert at', 'Status'];
   if (actions.length) headers.push('Actions');
 
   const toggleStatus = async (p, status) => {

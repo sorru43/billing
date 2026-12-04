@@ -108,13 +108,27 @@ export function CompanySettings() {
   );
 }
 
-// Admin switch: allow invoices to sell more than is in stock (stock goes below zero until it is received).
+// Admin switches: allow invoices to sell more than is in stock (stock goes below zero until it is received),
+// and whether billing staff tied to a location see every location's stock.
 function InventorySettings({ editable }) {
   const [allow, setAllow] = useState(null);
+  const [seeAll, setSeeAll] = useState(false);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    api.get('/settings/inventory').then((r) => setAllow(r.data.allowOutOfStockSales)).catch((e) => toast.error(e.message));
+    api.get('/settings/inventory').then((r) => (setAllow(r.data.allowOutOfStockSales), setSeeAll(r.data.staffSeeAllLocations))).catch((e) => toast.error(e.message));
   }, []);
+  const changeSeeAll = async (v) => {
+    setSaving(true);
+    try {
+      const r = await api.put('/settings/inventory', { staffSeeAllLocations: v });
+      setSeeAll(r.data.staffSeeAllLocations);
+      toast.success(r.message);
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
   const change = async (v) => {
     setSaving(true);
     try {
@@ -142,6 +156,17 @@ function InventorySettings({ editable }) {
             </p>
           </div>
           <Toggle name="allow-oversell" checked={allow} disabled={!editable || saving} onChange={change} />
+        </div>
+      )}
+      {allow !== null && (
+        <div className="flex items-start justify-between gap-6 mt-5 pt-5 border-t border-gray-100">
+          <div>
+            <p className="font-semibold text-gray-950">Staff tied to a location see every location's stock</p>
+            <p className="text-sm text-gray-500 mt-1">
+              When off, staff who make invoices and are tied to a shop or warehouse see only the stock there. Location Managers always see only their own location.
+            </p>
+          </div>
+          <Toggle name="staff-see-all-locations" checked={seeAll} disabled={!editable || saving} onChange={changeSeeAll} />
         </div>
       )}
     </div>
