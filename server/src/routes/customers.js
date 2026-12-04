@@ -2,7 +2,7 @@ import { creditStatus, CREDIT_LIMIT_TYPES, CREDIT_USED_SQL, NEAR_LIMIT_PERCENT, 
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { requirePerm, can, writesQuotes } from '../auth.js';
+import { requirePerm, can, writesQuotes, noMoney } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
 import { toCsv } from '../pdf.js';
 import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
@@ -99,6 +99,8 @@ const canSeeBalance = (req) =>
   can(req, 'customers', 'edit') || can(req, 'customers', 'view') || can(req, 'invoices', 'edit') || can(req, 'invoices', 'create');
 const canUpdateBalance = (req) => can(req, 'customers', 'edit') || can(req, 'invoices', 'edit') || can(req, 'invoices', 'create');
 
+const withoutCredit = ({ creditLimitType, creditLimitValue, ...rest }) => rest;
+
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
 // credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
@@ -119,8 +121,12 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
       ORDER BY ${near ? 'credit_used DESC, ' : ''}c.created_at DESC, c.name LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
+  // a Location Manager given Customers gets who they are, not what they owe or may owe
+  const shown = seesPrices(req)
+    ? (c) => ({ ...out(c), totals: totalsOut(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })
+    : (c) => withoutCredit(out(c));
   ok(res, {
-    customers: rows.map((c) => ({ ...out(c), totals: totalsOut(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })),
+    customers: rows.map(shown),
     pagination: pagination(total, page, limit),
   });
 }));
@@ -196,7 +202,7 @@ r.get('/:id', requirePerm('customers', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`SELECT * FROM customers WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Customer not found');
-  ok(res, out(rows[0]));
+  ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])));
 }));
 
 // The customer's own prices (per product, or per matrix item for all its flavors).
@@ -253,7 +259,7 @@ r.get('/:id/prices', h(async (req, res) => {
 }));
 
 // Add or change one price (same product / matrix item again = update).
-r.put('/:id/prices', requirePerm('customers', 'edit'), h(async (req, res) => {
+r.put('/:id/prices', requirePerm('customers', 'edit'), noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const b = validate(priceSchema, req.body, res);
   if (!b) return;
@@ -271,10 +277,10 @@ r.put('/:id/prices', requirePerm('customers', 'edit'), h(async (req, res) => {
     [req.params.id, b.productId, b.matrixId, b.price],
   );
   const saved = (await query(`${PRICES_SQL} AND cp.id = $2`, [req.params.id, rows[0].id])).rows[0];
-  ok(res, priceOut(saved), 'Customer price saved');
+  ok(res, seesPrices(req) ? priceOut(saved) : withoutCustomerPrices(priceOut(saved)), 'Customer price saved');
 }));
 
-r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), h(async (req, res) => {
+r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id) || !isUuid(req.params.priceId)) return fail(res, 404, 'Price not found');
   const { rowCount } = await query(`DELETE FROM customer_prices WHERE id=$1 AND customer_id=$2`, [req.params.priceId, req.params.id]);
   if (!rowCount) return fail(res, 404, 'Price not found');
@@ -284,7 +290,7 @@ r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), h(async (req,
 // Customer statement: combined totals plus their unpaid and paid invoices and returns.
 // The invoice lists follow the role's Unpaid / Paid invoices rights and the payments follow Payment
 // History (modules.js), like everywhere else; the totals stay, since taking a payment needs the balance.
-r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => {
+r.get('/:id/statement', requirePerm('customers', 'view'), noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Customer not found');
@@ -338,7 +344,7 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
 
 // The customer's credit limit and what counts against it (rules.js): shown on the invoice screen as
 // soon as the customer is picked, and on the customer page. The server checks again on save.
-r.get('/:id/credit-status', h(async (req, res) => {
+r.get('/:id/credit-status', noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   if (!(can(req, 'invoices', 'create') || can(req, 'invoices', 'edit') || can(req, 'customers', 'view') || writesQuotes(req))) {
     return fail(res, 403, 'You do not have permission to do this');
@@ -412,7 +418,7 @@ r.put('/:id/licences', requirePerm('customer_licences', 'edit'), h(async (req, r
 }));
 
 // Small balance lookup for payment screens (also allowed for cashiers who take payments on invoices).
-r.get('/:id/balance', h(async (req, res) => {
+r.get('/:id/balance', noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   if (!canSeeBalance(req)) return fail(res, 403, 'You do not have permission to view this balance');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
@@ -422,7 +428,7 @@ r.get('/:id/balance', h(async (req, res) => {
 
 // Receive a payment: applied to the chosen invoice first (if any), then oldest unpaid
 // invoices first; anything left over is kept as credit for the next invoice.
-r.post('/:id/payments', h(async (req, res) => {
+r.post('/:id/payments', noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   if (!canUpdateBalance(req)) return fail(res, 403, 'You do not have permission to update customer balance');
   const b = validate(paymentSchema, req.body, res);

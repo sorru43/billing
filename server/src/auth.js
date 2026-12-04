@@ -1,7 +1,9 @@
 import jwt from 'jsonwebtoken';
 import { config } from './config.js';
 import { query } from './db.js';
-import { MODULE_SLUGS, INVOICE_STATUS_SLUGS, REPORT_SLUGS } from './modules.js';
+import { MODULE_SLUGS, INVOICE_STATUS_SLUGS, REPORT_SLUGS, MONEY_MODULES, NO_MONEY } from './modules.js';
+
+const MONEY = new Set(MONEY_MODULES);
 
 export const COOKIE = 'billing_session';
 const SESSION_HOURS = 12;
@@ -56,6 +58,8 @@ export async function loadPermissions(user) {
     [user.role_id],
   );
   for (const r of rows) {
+    // a Location Manager never holds a money module, whatever the role was given (modules.js)
+    if (user.is_location_manager === true && MONEY.has(r.module_slug)) continue;
     perms[r.module_slug] = { view: r.can_view, create: r.can_create, edit: r.can_edit, delete: r.can_delete };
   }
   // Invoices are seen / edited / deleted per status (Unpaid, Paid rows), and reports per report. The
@@ -108,7 +112,11 @@ export const writesQuotes = (req) => can(req, 'quotations', 'create') || can(req
 export const requirePerm = (slug, action) => (req, res, next) =>
   can(req, slug, action)
     ? next()
-    : res.status(403).json({ success: false, message: 'You do not have permission to do this' });
+    : res.status(403).json({ success: false, message: isManager(req) && MONEY.has(slug) ? NO_MONEY : 'You do not have permission to do this' });
+
+const isManager = (req) => req.user?.user_type !== 1 && req.user?.is_location_manager === true;
+// Whole routers that are billing or money (index.js): refused to a Location Manager before any route.
+export const noMoney = (req, res, next) => (isManager(req) ? res.status(403).json({ success: false, message: NO_MONEY }) : next());
 
 export const requireSuperAdmin = (req, res, next) =>
   req.user?.user_type === 1 ? next() : res.status(403).json({ success: false, message: 'Admin only' });

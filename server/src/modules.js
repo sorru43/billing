@@ -110,6 +110,19 @@ export const MODULE_GROUPS = [
 export const MODULE_SLUGS = MODULE_GROUPS.flatMap((g) => g.children.map((c) => c.slug));
 export const ACTIONS = ['view', 'create', 'edit', 'delete'];
 
+// REQ-8.10: what a Location Manager never holds, whatever their role is given: billing, payments,
+// expenses and every report about money (prices are never shown to them, and the role has no billing).
+// auth.js loadPermissions drops these rows for them, so every check and the screens (/auth/me) agree.
+// The stock reports stay.
+export const MONEY_MODULES = [
+  'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_prices', 'payment_history', 'payment_clearance',
+  'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff',
+  'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',
+];
+// report types (REPORT_SLUGS keys) about money, refused to anyone who doesn't see prices
+export const MONEY_REPORTS = new Set(['sales', 'unpaid', 'paid', 'price-list', 'cheques', 'overrides', 'expenses', 'salaries', 'profit']);
+export const NO_MONEY = "A Location Manager doesn't see billing or money; ask office staff";
+
 // Invoice rights per status: an invoice with any balance owed (unpaid or part-paid) is "unpaid".
 export const INVOICE_STATUS_SLUGS = ['invoices_unpaid', 'invoices_paid'];
 export const invoiceSlug = (status) => (status === 'paid' ? 'invoices_paid' : 'invoices_unpaid');

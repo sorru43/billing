@@ -12,7 +12,7 @@ import * as fx from '../lib/fixtures.js';
 process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
 process.env.JWT_SECRET ||= 'test-secret-test-secret-test-secret-0123456789';
 process.env.SETTINGS_ENC_KEY ||= '0'.repeat(64);
-const { seesPrices, NO_BILLING } = await import('../../server/src/locationScope.js');
+const { seesPrices, NO_MONEY, MONEY_MODULES } = await import('../../server/src/locationScope.js');
 const { applyPriceRules } = await import('../../server/src/invoiceLines.js');
 const { pool } = await import('../../server/src/db.js');
 
@@ -1053,45 +1053,84 @@ describe('staff tied to a location', () => {
       await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
       const r = await mgr.post('/invoices', { ...sale(p, 1), locationId: main.id });
       assert.equal(r.status, 403);
-      assert.equal(r.message, NO_BILLING);
+      assert.equal(r.message, NO_MONEY);
       assert.equal(await at(p.id, main), 5);
     } finally {
       await mgr.restore();
     }
   });
 
-  test("a Location Manager can't bill whatever billing rights the role holds, and still views", async () => {
-    const p = await product([[shop, 5]], { name: `Mgr No Billing ${seq++}` });
+  test('a Location Manager holding every right reaches no billing or money route, and the screens are told so', async () => {
+    const p = await product([[shop, 5]], { name: `Mgr No Money ${seq++}` });
     const inv = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
     const q = expectStatus(await admin.post('/quotations', {
       quoteDate: today(), customerName: 'Quote Walk-in', customerId: null, priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10, discount: 0 }],
     }), 201).data;
+    const c = await fx.customer(admin);
+    const price = expectStatus(await admin.put(`/customers/${c.id}/prices`, { productId: p.id, price: 8 }), 200).data;
     const all = { view: true, create: true, edit: true, delete: true };
     const mgr = await fx.locationManager(admin, srv.url, shop, {
-      invoices: all, invoices_unpaid: all, invoices_paid: all, invoice_history: { view: true }, quotations: all, returns: all, customers: { view: true },
+      ...Object.fromEntries(MONEY_MODULES.map((slug) => [slug, all])), customers: all, reports: { view: true, create: true }, report_inventory: { view: true, create: true },
     });
+    const lines = [{ productId: p.id, quantity: 1, rate: 10 }];
     try {
       const calls = [
+        ['GET /invoices', () => mgr.get('/invoices')],
+        ['GET /invoices/:id', () => mgr.get(`/invoices/${inv.id}`)],
+        ['GET /invoices/:id/pdf', () => mgr.get(`/invoices/${inv.id}/pdf`)],
+        ['GET /invoices/:id/edit', () => mgr.get(`/invoices/${inv.id}/edit`)],
+        ['GET /invoices/next-number', () => mgr.get('/invoices/next-number')],
         ['POST /invoices', () => mgr.post('/invoices', { ...sale(p, 1), locationId: shop.id })],
         ['PUT /invoices/:id', () => mgr.put(`/invoices/${inv.id}`, { ...sale(p, 2), locationId: shop.id })],
         ['PATCH /invoices/:id/status', () => mgr.patch(`/invoices/${inv.id}/status`, { status: 'paid' })],
+        ['POST /invoices/:id/email', () => mgr.post(`/invoices/${inv.id}/email`, { to: 'x@test.local' })],
         ['DELETE /invoices/:id', () => mgr.del(`/invoices/${inv.id}`)],
-        ['POST /quotations', () => mgr.post('/quotations', { quoteDate: today(), customerName: 'Nope', priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10 }] })],
-        ['PUT /quotations/:id', () => mgr.put(`/quotations/${q.id}`, { quoteDate: today(), customerName: 'Nope', priceLevel: 'selling', items: [{ productId: p.id, quantity: 1, rate: 10 }] })],
+        ['GET /quotations', () => mgr.get('/quotations')],
+        ['GET /quotations/:id', () => mgr.get(`/quotations/${q.id}`)],
+        ['GET /quotations/:id/pdf', () => mgr.get(`/quotations/${q.id}/pdf`)],
+        ['POST /quotations', () => mgr.post('/quotations', { quoteDate: today(), customerName: 'Nope', priceLevel: 'selling', items: lines })],
+        ['PUT /quotations/:id', () => mgr.put(`/quotations/${q.id}`, { quoteDate: today(), customerName: 'Nope', priceLevel: 'selling', items: lines })],
         ['POST /quotations/:id/status', () => mgr.post(`/quotations/${q.id}/status`, { status: 'accepted' })],
+        ['POST /quotations/:id/email', () => mgr.post(`/quotations/${q.id}/email`, { to: 'x@test.local' })],
         ['POST /quotations/:id/duplicate', () => mgr.post(`/quotations/${q.id}/duplicate`, {})],
         ['DELETE /quotations/:id', () => mgr.del(`/quotations/${q.id}`)],
+        ['GET /returns', () => mgr.get('/returns')],
+        ['GET /returns/lookup', () => mgr.get('/returns/lookup', { q: inv.invoiceNumber })],
         ['POST /returns', () => mgr.post('/returns', { invoiceId: inv.id, settlement: 'refund', items: [{ productId: p.id, quantity: 1 }] })],
+        ['GET /payments', () => mgr.get('/payments')],
+        ['GET /payments/pending', () => mgr.get('/payments/pending')],
+        ['GET /expenses', () => mgr.get('/expenses')],
+        ['GET /expense-categories', () => mgr.get('/expense-categories')],
+        ['GET /staff', () => mgr.get('/staff')],
+        ['GET /recurring-expenses', () => mgr.get('/recurring-expenses')],
+        ['GET /customers/:id/statement', () => mgr.get(`/customers/${c.id}/statement`)],
+        ['GET /customers/:id/balance', () => mgr.get(`/customers/${c.id}/balance`)],
+        ['GET /customers/:id/credit-status', () => mgr.get(`/customers/${c.id}/credit-status`)],
+        ['POST /customers/:id/payments', () => mgr.post(`/customers/${c.id}/payments`, { amount: 5, paymentMethod: 'cash' })],
+        ['PUT /customers/:id/prices', () => mgr.put(`/customers/${c.id}/prices`, { productId: p.id, price: 1 })],
+        ['DELETE /customers/:id/prices/:priceId', () => mgr.del(`/customers/${c.id}/prices/${price.id}`)],
       ];
       for (const [what, call] of calls) {
         const r = await call();
         assert.equal(r.status, 403, what);
-        assert.equal(r.message, NO_BILLING, what);
+        assert.equal(r.message, NO_MONEY, what);
       }
       assert.equal(await at(p.id, shop), 4, 'no stock moved');
-      expectStatus(await mgr.get(`/invoices/${inv.id}`), 200, 'the invoice is still theirs to view');
       expectStatus(await admin.get(`/quotations/${q.id}`), 200, 'the quotation is still there');
       expectStatus(await admin.get(`/invoices/${inv.id}`), 200, 'the invoice is still there');
+      assert.equal(Number((await srv.db.query(`SELECT price FROM customer_prices WHERE id = $1`, [price.id])).rows[0].price), 8, 'the price is unchanged');
+
+      const me = expectStatus(await mgr.get('/auth/me'), 200).data;
+      for (const slug of [...MONEY_MODULES, 'invoices']) assert.ok(!me.permissions[slug]?.view && !me.permissions[slug]?.create, `/auth/me: no ${slug}`);
+      assert.equal(me.permissions.customers.view, true, 'the other rights stay');
+      const dash = expectStatus(await mgr.get('/dashboard'), 200).data;
+      assert.equal(dash.invoices, undefined, 'no sales figures on the dashboard');
+      assert.equal(dash.recentInvoices, undefined, 'no recent invoices');
+      const list = expectStatus(await mgr.get('/customers', { search: c.name }), 200).data.customers;
+      assert.equal(list[0].id, c.id);
+      assert.equal(list[0].totals, undefined, 'no balances on the customer list');
+      assert.equal(list[0].creditLimitType, undefined, 'no credit limit');
+      assert.equal(expectStatus(await mgr.get(`/customers/${c.id}`), 200).data.creditLimitValue, undefined);
     } finally {
       await mgr.restore();
     }
@@ -1233,8 +1272,7 @@ describe('staff tied to a location', () => {
       assert.equal(rcvView.items[0].quantity, 1);
       assert.doesNotMatch(JSON.stringify(rcvView), money, 'receiving');
       assert.doesNotMatch(JSON.stringify((await mgr.get('/receivings')).data.receivings), money, 'receiving list');
-      const screen = expectStatus(await mgr.get(`/invoices/${inv.id}/edit`), 200).data;
-      assert.doesNotMatch(JSON.stringify(screen.products), money, 'invoice edit screen products');
+      assert.equal((await mgr.get(`/invoices/${inv.id}/edit`)).status, 403, 'no invoice edit screen at all');
       const prices = expectStatus(await mgr.get(`/customers/${c.id}/prices`), 200).data;
       assert.equal(prices.length, 1);
       assert.doesNotMatch(JSON.stringify(prices), money, 'customer prices');

@@ -19,7 +19,7 @@ import {
   QUOTE_STATUSES, OPEN_STATUSES, quotationSettings, nextQuoteNumber, expireQuotations, quoteOut, addDays, isPastValidity, convertProblem,
   quoteAsPrintable,
 } from '../quotes.js';
-import { stockScope, ownQtySql, notManager } from '../locationScope.js';
+import { stockScope, ownQtySql } from '../locationScope.js';
 
 const r = Router();
 
@@ -167,7 +167,7 @@ r.get('/:id/edit', requirePerm('quotations', 'edit'), h(async (req, res) => {
 
 // ---- create / edit ----------------------------------------------------------------------------------
 
-r.post('/', requirePerm('quotations', 'create'), notManager, h(async (req, res) => {
+r.post('/', requirePerm('quotations', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   // settings first: never read them through the pool inside the transaction (rules.js)
@@ -196,7 +196,7 @@ r.post('/', requirePerm('quotations', 'create'), notManager, h(async (req, res) 
     `Quotation ${q.quote_number} created${savedNote(result.prep)}`, 201);
 }));
 
-r.put('/:id', requirePerm('quotations', 'edit'), notManager, h(async (req, res) => {
+r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return notFound(res);
   const b = validate(schema, req.body, res);
   if (!b) return;
@@ -237,7 +237,7 @@ r.put('/:id', requirePerm('quotations', 'edit'), notManager, h(async (req, res) 
 // sent (from draft), approved (from draft or sent, with an optional note: what the customer told the
 // shop), or rejected. Rejecting deletes the quotation, so it needs the Delete right too, and works from
 // any status: an approved one whose invoice never came, or an expired one, can be cleared the same way.
-r.post('/:id/status', requirePerm('quotations', 'edit'), notManager, h(async (req, res) => {
+r.post('/:id/status', requirePerm('quotations', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return notFound(res);
   const b = validate(z.object({
     status: z.enum(['sent', 'approved', 'rejected'], { message: 'Choose sent, approved or rejected' }),
@@ -301,7 +301,7 @@ r.post('/:id/extend', requireSuperAdmin, h(async (req, res) => {
 // A new draft with the same customer, lines, notes and terms (dated today). Staff who may not change
 // prices get today's prices (the customer's own, else their level) and no discounts. Lines whose
 // product is gone or turned off are left out.
-r.post('/:id/duplicate', requirePerm('quotations', 'create'), notManager, h(async (req, res) => {
+r.post('/:id/duplicate', requirePerm('quotations', 'create'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return notFound(res);
   const settings = await quotationSettings();
   const today = localDay();
@@ -347,7 +347,7 @@ r.post('/:id/duplicate', requirePerm('quotations', 'create'), notManager, h(asyn
   ok(res, quoteOut(q), `Quotation ${q.quote_number} made from ${result.from}${dropped}`, 201);
 }));
 
-r.delete('/:id', requirePerm('quotations', 'delete'), notManager, h(async (req, res) => {
+r.delete('/:id', requirePerm('quotations', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return notFound(res);
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
