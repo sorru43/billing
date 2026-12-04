@@ -72,6 +72,12 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
     params.push(req.query.vendorId);
     conds.push(`vendor_id = $${params.length}`);
   }
+  // staff tied to a location see the receivings into it only
+  const own = ownLocation(req);
+  if (own) {
+    params.push(own);
+    conds.push(`location_id = $${params.length}`);
+  }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT * FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
@@ -82,7 +88,8 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
 
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
-  const { rows } = await query(`SELECT * FROM receivings WHERE id=$1`, [req.params.id]);
+  const own = ownLocation(req);
+  const { rows } = await query(`SELECT * FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
   const x = fullOut(rows[0]);
   ok(res, seesPrices(req) ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }));

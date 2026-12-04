@@ -6,7 +6,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate 
 import { purchaseOrderPdf } from '../pdf.js';
 import { sendMail, escapeHtml } from '../mailer.js';
 import { getSetting } from '../settings.js';
-import { stockScope, ownQtySql, seesPrices, withoutPrices, withoutCosts } from '../locationScope.js';
+import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, withoutCosts } from '../locationScope.js';
 
 // Purchase orders: what we plan to order from a vendor, priced at cost, so the total
 // is known before ordering. A PO never touches stock or vendor balances. Receiving it
@@ -106,6 +106,13 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
     params.push(req.query.status);
     conds.push(`status = $${params.length}`);
   }
+  // staff tied to a location see the orders delivering there, and those with no deliver-to (received
+  // wherever the receiver is)
+  const own = ownLocation(req);
+  if (own) {
+    params.push(own);
+    conds.push(`(location_id = $${params.length} OR location_id IS NULL)`);
+  }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM purchase_orders ${where}`, params)).rows[0].n;
   const { rows } = await query(
@@ -118,14 +125,15 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
 
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Purchase order not found');
+  const own = ownLocation(req);
   const { rows } = await query(
     `SELECT po.*, v.company AS vendor_company, v.email AS vendor_email, v.phone AS vendor_phone, v.address AS vendor_address,
             rc.receiving_number
        FROM purchase_orders po
        LEFT JOIN vendors v ON v.id = po.vendor_id
        LEFT JOIN receivings rc ON rc.id = po.receiving_id
-      WHERE po.id = $1`,
-    [req.params.id],
+      WHERE po.id = $1 ${own ? 'AND (po.location_id = $2 OR po.location_id IS NULL)' : ''}`,
+    own ? [req.params.id, own] : [req.params.id],
   );
   if (!rows.length) return fail(res, 404, 'Purchase order not found');
   const po = rows[0];

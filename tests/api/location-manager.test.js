@@ -1471,6 +1471,28 @@ describe('staff tied to a location', () => {
     });
   });
 
+  test('tied staff list and open the receivings into their own location, and the orders delivering there or anywhere', async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Own Buying ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Own Vendor ${seq++}` }), 201).data;
+    const receive = async (loc) => expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: loc.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    const order = async (extra) => expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }], ...extra }), 201).data;
+    const [here, away] = [await receive(shop), await receive(main)];
+    const [poHere, poAnywhere, poAway] = [await order({ locationId: shop.id }), await order({}), await order({ locationId: wh1.id })];
+    const clerk = await tied(shop, { receiving: { view: true } });
+    const rcvIds = expectStatus(await clerk.get('/receivings', { vendorId: v.id, limit: 100 }), 200).data.receivings.map((x) => x.id);
+    assert.deepEqual(rcvIds, [here.id]);
+    expectStatus(await clerk.get(`/receivings/${here.id}`), 200);
+    assert.equal((await clerk.get(`/receivings/${away.id}`)).status, 404, 'a receiving into another location');
+    const poIds = expectStatus(await clerk.get('/purchase-orders', { limit: 100 }), 200).data.purchaseOrders.map((x) => x.id);
+    assert.ok(poIds.includes(poHere.id) && poIds.includes(poAnywhere.id), 'their own, and one with no deliver-to');
+    assert.ok(!poIds.includes(poAway.id), 'not one delivering elsewhere');
+    expectStatus(await clerk.get(`/purchase-orders/${poAnywhere.id}`), 200);
+    assert.equal((await clerk.get(`/purchase-orders/${poAway.id}`)).status, 404, 'an order delivering elsewhere');
+    assert.equal((await admin.get('/receivings', { vendorId: v.id, limit: 100 })).data.receivings.length, 2, 'the admin sees both');
+  });
+
   test("the dashboard counts the staff at a tied user's own location", async () => {
     const s = await tied(shop2, { dashboard: { view: true }, users: { view: true } });
     const there = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2 AND location_id = $1`, [shop2.id])).rows[0].n;
