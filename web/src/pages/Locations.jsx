@@ -21,12 +21,15 @@ function LocationFormModal({ location, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [managers, setManagers] = useState([]);
   const editing = Boolean(location?.id);
+  // staff tied to a location edit its details only: its type, status, selling and manager are an admin's
+  const { ownLocation } = useAuth();
+  const tied = Boolean(ownLocation);
   useEffect(() => {
     if (!location) return;
     setErrors({});
     setF(editing ? { ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, location[k] ?? EMPTY[k]])) } : EMPTY);
-    api.get('/locations/managers').then((r) => setManagers(r.data)).catch(() => setManagers([]));
-  }, [location, editing]);
+    if (!tied) api.get('/locations/managers').then((r) => setManagers(r.data)).catch(() => setManagers([]));
+  }, [location, editing, tied]);
   if (!location) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   // Naming a manager does not limit what they see: only a Location Manager tied to this location is.
@@ -43,7 +46,7 @@ function LocationFormModal({ location, onClose, onSaved }) {
     try {
       const body = { ...f, canSell: f.type === 'shop' ? true : f.canSell };
       // Left out when unchanged, so a manager who has since been disabled stays on the location.
-      if (editing && (f.managerUserId || '') === (location.managerUserId || '')) delete body.managerUserId;
+      if (tied || (editing && (f.managerUserId || '') === (location.managerUserId || ''))) delete body.managerUserId;
       const r = editing ? await api.put(`/locations/${location.id}`, body) : await api.post('/locations', body);
       toast.success(r.message);
       onSaved();
@@ -62,7 +65,7 @@ function LocationFormModal({ location, onClose, onSaved }) {
           {text('code', 'Code', { required: true, maxLength: 20, placeholder: 'e.g. WH1' })}
           {text('name', 'Name', { required: true, maxLength: 120 })}
           <Field label="Type" htmlFor="loc-type" error={errors.type}>
-            <select id="loc-type" value={f.type} onChange={(e) => setF((x) => ({ ...x, type: e.target.value, canSell: e.target.value === 'shop' }))} className={`${inputCls} bg-white`}>
+            <select id="loc-type" value={f.type} disabled={tied} onChange={(e) => setF((x) => ({ ...x, type: e.target.value, canSell: e.target.value === 'shop' }))} className={`${inputCls} bg-white`}>
               <option value="shop">Shop</option>
               <option value="warehouse">Warehouse</option>
             </select>
@@ -83,26 +86,30 @@ function LocationFormModal({ location, onClose, onSaved }) {
           {text('email', 'Email', { type: 'email', maxLength: 200 })}
           {text('contactPerson', 'Contact person', { maxLength: 120 })}
         </div>
-        <Field label="Manager" htmlFor="loc-manager" error={errors.managerUserId}>
-          <select id="loc-manager" value={f.managerUserId || ''} onChange={set('managerUserId')} className={`${inputCls} bg-white`}>
-            <option value="">No manager</option>
-            {managers.map((u) => (
-              <option key={u.id} value={u.id}>{u.name}{u.isLocationManager ? ' · Location Manager' : ''}</option>
-            ))}
-            {editing && location.managerUserId && !managers.some((u) => u.id === location.managerUserId) && (
-              <option value={location.managerUserId}>{location.managerName || 'Current manager'} (disabled)</option>
+        {tied ? (
+          <p className="text-sm text-gray-700" data-testid="manager-readonly">Manager: <b className="text-gray-950">{location.managerName || 'None'}</b> (an admin assigns managers)</p>
+        ) : (
+          <Field label="Manager" htmlFor="loc-manager" error={errors.managerUserId}>
+            <select id="loc-manager" value={f.managerUserId || ''} onChange={set('managerUserId')} className={`${inputCls} bg-white`}>
+              <option value="">No manager</option>
+              {managers.map((u) => (
+                <option key={u.id} value={u.id}>{u.name}{u.isLocationManager ? ' · Location Manager' : ''}</option>
+              ))}
+              {editing && location.managerUserId && !managers.some((u) => u.id === location.managerUserId) && (
+                <option value={location.managerUserId}>{location.managerName || 'Current manager'} (disabled)</option>
+              )}
+            </select>
+            {picked && picked.locationId !== location.id ? (
+              <p className="text-xs text-amber-700 mt-1" data-testid="manager-warning">
+                {picked.locationId
+                  ? `${picked.name} is tied to ${picked.locationName || 'another location'}, not here.`
+                  : `${picked.name} is not tied to a location and sees every location.`}
+              </p>
+            ) : (
+              <p className="text-xs text-gray-500 mt-1">Active users. Their login is tied to a location on the Users screen, or use "Create manager login" in the list.</p>
             )}
-          </select>
-          {picked && picked.locationId !== location.id ? (
-            <p className="text-xs text-amber-700 mt-1" data-testid="manager-warning">
-              {picked.locationId
-                ? `${picked.name} is tied to ${picked.locationName || 'another location'}, not here.`
-                : `${picked.name} is not tied to a location and sees every location.`}
-            </p>
-          ) : (
-            <p className="text-xs text-gray-500 mt-1">Active users. Their login is tied to a location on the Users screen, or use "Create manager login" in the list.</p>
-          )}
-        </Field>
+          </Field>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {text('mapUrl', 'Map link', { maxLength: 500, placeholder: 'https://…' })}
           {text('openingHours', 'Opening hours', { maxLength: 500, placeholder: 'Mon–Sat 9–6' })}
@@ -113,12 +120,12 @@ function LocationFormModal({ location, onClose, onSaved }) {
         <div className="flex flex-wrap gap-6 text-sm text-gray-700">
           {f.type === 'warehouse' && (
             <label className="flex items-center gap-2">
-              <Toggle name="loc-can-sell" checked={f.canSell} onChange={(v) => setF((x) => ({ ...x, canSell: v }))} disabled={location.isDefault} />
+              <Toggle name="loc-can-sell" checked={f.canSell} onChange={(v) => setF((x) => ({ ...x, canSell: v }))} disabled={location.isDefault || tied} />
               Sells (invoices can take stock from it)
             </label>
           )}
           <label className="flex items-center gap-2">
-            <Toggle name="loc-status" checked={f.status} onChange={(v) => setF((x) => ({ ...x, status: v }))} disabled={location.isDefault} />
+            <Toggle name="loc-status" checked={f.status} onChange={(v) => setF((x) => ({ ...x, status: v }))} disabled={location.isDefault || tied} />
             Turned on
           </label>
         </div>
@@ -190,7 +197,9 @@ function ManagerLoginModal({ location, onClose, onSaved }) {
 }
 
 export default function Locations() {
-  const { can, seesPrices } = useAuth();
+  const { can, seesPrices, ownLocation } = useAuth();
+  // staff tied to a location edit their own location's details and nothing else here (server routes/locations.js)
+  const admin = !ownLocation;
   const navigate = useNavigate();
   const money = useMoney();
   const list = useList('/locations', 'locations', ['type', 'status']);
@@ -218,14 +227,14 @@ export default function Locations() {
   };
 
   const actions = (l) => [
-    can('locations', 'edit') && { label: 'Edit', icon: <Pencil size={14} />, onClick: () => setEditing(l) },
-    can('locations', 'edit') && !l.isDefault && l.status && l.canSell && { label: 'Make default', icon: <Star size={14} />, onClick: () => act(() => api.post(`/locations/${l.id}/default`)) },
-    can('locations', 'edit') && !l.isDefault && {
+    can('locations', 'edit') && (admin || l.id === ownLocation) && { label: 'Edit', icon: <Pencil size={14} />, onClick: () => setEditing(l) },
+    admin && can('locations', 'edit') && !l.isDefault && l.status && l.canSell && { label: 'Make default', icon: <Star size={14} />, onClick: () => act(() => api.post(`/locations/${l.id}/default`)) },
+    admin && can('locations', 'edit') && !l.isDefault && {
       label: l.status ? 'Turn off' : 'Turn on', icon: <Power size={14} />, onClick: () => act(() => api.patch(`/locations/${l.id}/status`, { status: !l.status })),
     },
-    can('locations', 'edit') && can('users', 'create') && l.status && { label: 'Create manager login', icon: <UserPlus size={14} />, onClick: () => (l.managerUserId ? setReplacing(l) : setLoginFor(l)) },
+    admin && can('locations', 'edit') && can('users', 'create') && l.status && { label: 'Create manager login', icon: <UserPlus size={14} />, onClick: () => (l.managerUserId ? setReplacing(l) : setLoginFor(l)) },
     can('transfers', 'create') && l.status && { label: 'Transfer from here', icon: <ArrowRightLeft size={14} />, onClick: () => navigate(`/admin/transfers/new?from=${l.id}`) },
-    can('locations', 'delete') && !l.isDefault && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting(l) },
+    admin && can('locations', 'delete') && !l.isDefault && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting(l) },
   ].filter(Boolean);
 
   const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Manager', 'Products in stock', 'Units', ...(seesPrices ? ['Stock value'] : []), 'Status', 'Actions'];
@@ -233,7 +242,7 @@ export default function Locations() {
   const figure = (v, show = (x) => x) => (v === null || v === undefined ? '—' : show(v));
   return (
     <div className="space-y-4">
-      <PageHeader title="Warehouses & Shops" actionLabel={can('locations', 'create') && 'Add Location'} onAction={() => setEditing({})} />
+      <PageHeader title="Warehouses & Shops" actionLabel={admin && can('locations', 'create') && 'Add Location'} onAction={() => setEditing({})} />
       <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by name, code or city..." limit={list.limit} onLimit={list.setLimit}>
         <select aria-label="Type" value={list.filter('type')} onChange={(e) => list.setFilter('type', e.target.value)} className={selectCls}>
           <option value="">Shops and warehouses</option>
