@@ -2,6 +2,20 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-04 · Stock adjustments and the product page's stock (REQ-8.04, 8.12, 8.13)
+
+**A change, not a count.** An adjustment is a signed number at one location (−3 damaged, +2 found), applied to what is there when it is saved. Rejected: typing the counted quantity, which, typed against a screen opened before a sale, would silently undo that sale. The Adjust box shows "12 → 9" before saving.
+
+**Never below zero.** The product, then its row at the location, are locked before the check, the order every stock change locks in, so two adjustments of the last units cannot both pass. Out-of-stock selling never applies. Only turned-on locations can be adjusted.
+
+**The reason is required and kept.** It is free text (up to 500 characters), stored on the movement (`stock_movements.note`, new) with reason `adjustment` and the user. Adjustments have no document number; the history shows the reason instead of a reference.
+
+**Who.** A new "Stock adjustments" permission with Create only. No existing role gets it; the admin has it. Staff tied to a location adjust only there, as with transfers. The Adjust button shows only to those who hold it.
+
+**Product page.** The edit page shows every turned-on location (0 where it has none), plus a turned-off one still holding stock, each with its low-stock alert (the location's own level, else the product's, else 5), and the total. Below it, the stock history: 10 per page, newest first, filtered by location and reason, with links to the invoice, transfer, receiving or return. Staff tied to a location see only that location (and no total) when Settings → Inventory "staff see all locations" is off. The history screen of REQ-8.04 is this one; the business-wide report is REQ-8.14.
+
+**Routes.** `POST /api/stock/adjust` and `GET /api/products/:id/stock`, `/movements` live in `routes/productStock.js`, apart from `products.js`, so the per-location work on products and the Stock by Location grid can grow beside them.
+
 ## 2026-12-04 · Totals at the foot of the page (REQ-7.11)
 
 **Asked for:** the counts / notes / terms and the money block at the bottom of the invoice every time, even with one line, instead of right under the last line.
