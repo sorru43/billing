@@ -37,6 +37,9 @@ const schema = z.object({
   notes: text(5000),
   status: z.boolean().default(true),
 });
+// Staff tied to a location may leave out what only an admin changes, so a form opened before an admin
+// turned the location off (or changed its type) still saves its details.
+const tiedSchema = schema.extend({ type: schema.shape.type.optional(), status: z.boolean().optional() });
 
 const out = (x) => ({
   id: x.id, code: x.code, name: x.name, type: x.type,
@@ -165,14 +168,18 @@ r.post('/', requirePerm('locations', 'create'), TIED_NO, h(async (req, res) => {
 
 r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
-  const b = validate(schema, req.body, res);
-  if (!b) return;
   const own = ownLocation(req);
+  const b = validate(own ? tiedSchema : schema, req.body, res);
+  if (!b) return;
   if (own && req.params.id !== own) return fail(res, 403, 'You can only edit your own location');
   const bad = await managerProblem(b.managerUserId);
   if (bad) return fail(res, 422, bad, { managerUserId: bad });
   const current = (await query(`SELECT type, status, is_default, can_sell, manager_user_id FROM locations WHERE id = $1`, [req.params.id])).rows[0];
   if (!current) return fail(res, 404, 'Location not found');
+  if (own) {
+    b.type ??= current.type;
+    b.status ??= current.status;
+  }
   const v = values(b, current.can_sell, current.manager_user_id);
   if (own && v[12] !== current.manager_user_id) return fail(res, 403, "Only an admin or office staff can change a location's manager");
   if (own && (b.type !== current.type || b.status !== current.status || v[15] !== current.can_sell)) {

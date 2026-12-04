@@ -47,6 +47,8 @@ function LocationFormModal({ location, onClose, onSaved }) {
       const body = { ...f, canSell: f.type === 'shop' ? true : f.canSell };
       // Left out when unchanged, so a manager who has since been disabled stays on the location.
       if (tied || (editing && (f.managerUserId || '') === (location.managerUserId || ''))) delete body.managerUserId;
+      // the rest an admin may have changed since the form opened (server locations.js tiedSchema)
+      if (tied) for (const k of ['type', 'status', 'canSell']) delete body[k];
       const r = editing ? await api.put(`/locations/${location.id}`, body) : await api.post('/locations', body);
       toast.success(r.message);
       onSaved();

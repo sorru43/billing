@@ -1777,6 +1777,23 @@ describe('staff tied to a location', () => {
     }
   });
 
+  test('a tied save without status, type or selling keeps them, even after an admin turned the location off', async () => {
+    const spot = await location({ name: `Mgr Stale Spot ${seq++}`, type: 'shop' });
+    const s = await tied(spot, { locations: { view: true, edit: true } });
+    const form = (await s.get(`/locations/${spot.id}`)).data;
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      const { type, status, canSell, managerUserId, ...details } = form;
+      expectStatus(await s.put(`/locations/${spot.id}`, { ...details, phone: '555-0199' }), 200, 'the form opened before');
+      const row = (await srv.db.query(`SELECT phone, status, type, can_sell FROM locations WHERE id = $1`, [spot.id])).rows[0];
+      assert.deepEqual(row, { phone: '555-0199', status: false, type: 'shop', can_sell: true });
+      assert.equal((await s.put(`/locations/${spot.id}`, { ...details, status: true })).status, 403, 'sending a different status');
+      assert.equal((await s.put(`/locations/${spot.id}`, { ...details, type: 'warehouse' })).status, 403, 'or type');
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
     const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
     const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;
