@@ -637,6 +637,25 @@ describe('staff tied to a location', () => {
     assert.deepEqual(q.stockShort.map((s) => [s.quantity, s.inStock]), [[5, 2]]);
   });
 
+  test('the customer export a manager holding import_export gets has no money column or figure', async () => {
+    const p = await product([[shop, 5]], { name: `Mgr Export Owing ${seq++}` });
+    const c = await fx.customer(admin, { name: `Mgr Export Customer ${seq++}` });
+    await srv.db.query(`UPDATE customers SET credit_limit_type = 'amount', credit_limit_value = 4321.98 WHERE id = $1`, [c.id]);
+    expectStatus(await admin.post('/invoices', { ...sale(p, 3), customerId: c.id, customerName: c.name, locationId: shop.id }), 201);
+    const mgr = await fx.locationManager(admin, srv.url, shop, { import_export: { view: true, create: true }, customers: { view: true }, products: { view: true } });
+    try {
+      const res = await mgr.get('/customers/export');
+      assert.equal(res.status, 200);
+      const lines = (await res.res.text()).replace(/^\ufeff/, '').trim().split(/\r?\n/);
+      assert.doesNotMatch(lines[0], /balance|owed|credit|total|paid|amount/i, 'no money column');
+      const row = lines.find((l) => l.startsWith(c.name + ','));
+      assert.ok(row, 'the customer is there');
+      assert.doesNotMatch(row, /4321|30\.00/, 'no credit limit or owed figure');
+    } finally {
+      await mgr.restore();
+    }
+  });
+
   test('the product export gives their location count, and a manager gets no price columns', async () => {
     const p = await product([[wh1, 30], [shop, 3]], { name: 'Mgr Export Count' });
     const csv = async (api) => (await api.get('/products/export')).res.text();
