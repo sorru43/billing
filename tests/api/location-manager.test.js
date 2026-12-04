@@ -588,6 +588,11 @@ describe('staff tied to a location', () => {
     assert.equal((await clerk.get('/products/low-stock', { show: 'all' })).data.products.find((x) => x.id === p.id).cost, 5);
     assert.equal((await clerk.get('/auth/me')).data.seesPrices, true);
     assert.equal((await (await manager(shop)).get('/auth/me')).data.seesPrices, false);
+    // seesPrices answers from the signed-in user, with no await and no database read
+    const user = (extra) => ({ user: { id: 'u', user_type: 2, role_id: 'r', location_id: 'l', ...extra } });
+    assert.equal(seesPrices(user({ is_location_manager: true })), false, 'a Location Manager');
+    assert.equal(seesPrices(user({ is_location_manager: false })), true, 'other staff');
+    assert.equal(seesPrices({ user: { id: 'a', user_type: 1 } }), true, 'an admin');
   });
 
   test("put a new product's opening stock at their own location even when they see every location", async () => {
