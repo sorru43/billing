@@ -152,20 +152,20 @@ Last checked: 2026-12-03.
 
 ## 8. Multi-location inventory
 
-Phase A (stock per location) and phase B (the Warehouses & Shops screen and transfers) are in. The Location Manager role, the grids, adjustments and reports come next.
+Phase A (stock per location), phase B (the Warehouses & Shops screen and transfers) and the Location Manager role are in. The grids, adjustments and reports come next.
 
 | ID | Status | Where | Tests / gap |
 |---|---|---|---|
-| REQ-8.01 | Partial | `routes/locations.js`, `pages/Locations.jsx` | api/locations "create, codes unique without case…"; "the default location cannot be turned off…"; ui/transfers "Warehouses & Shops: add a warehouse…". No manager picker yet (with REQ-8.10). |
+| REQ-8.01 | Done | `routes/locations.js` (+ `/managers`, `/:id/manager-login`), `pages/Locations.jsx` | api/locations "create, codes unique without case…"; "the default location cannot be turned off…"; ui/transfers "Warehouses & Shops: add a warehouse…"; api/location-manager "creates a working login with the Location Manager role…"; "follows the user rules…"; "the manager picker lists active staff only…"; ui/location-manager "Warehouses & Shops: Create manager login makes a login tied to the shop…". |
 | REQ-8.02 | Done | `stock.js` moveStock | api/locations "no product total differs from the sum of its locations…" |
 | REQ-8.03 | Done | `migrate.js` locations_seeded | api/locations "every product total lands at one default location…" |
 | REQ-8.04 | Partial | `stock_movements`, `stock.js` | api/locations "an invoice is checked against its own location…" (movement row). No history screen yet. |
 | REQ-8.05 | Partial | `routes/invoices.js`, `stock.js` saleLocation | api/locations "an invoice is checked against its own location…"; "staff tied to a location…". Picker on New Invoice (ui/quotations "with two shops…"). |
 | REQ-8.06 | Partial | `routes/returns.js`, `receivings.js`, `purchaseOrders.js` | api/locations "a return goes back to the invoice's location…"; "receiving: into the location chosen…". API only. |
-| REQ-8.07 | Partial | `routes/transfers.js`, `pages/TransferCreate.jsx`, `pdf.js` transferPdf | api/transfers "stock leaves From and arrives at To…"; "never below zero…"; "the slip PDF…"; ui/transfers "New Transfer: search a product…"; "a whole category at once…". Adding by matrix grid is not there yet. |
+| REQ-8.07 | Done | `routes/transfers.js` (+ `/matrices`, `/stock?matrixId`), `pages/TransferCreate.jsx`, `components/MatrixGridModal.jsx`, `pdf.js` transferPdf | api/transfers "stock leaves From and arrives at To…"; "never below zero…"; "the slip PDF…"; ui/transfers "New Transfer: search a product…"; "a whole category at once…"; api/location-manager "lists active matrix items, gives each variant's count at From…"; ui/location-manager "New Transfer: add by matrix grid with what From holds…". |
 | REQ-8.08 | Done | `routes/transfers.js` cancel, `pages/Transfers.jsx` | api/transfers "admin only; puts the stock back…"; ui/transfers "cancel as the admin…" |
 | REQ-8.09 | Done | `routes/transfers.js`, `pages/Transfers.jsx` | api/transfers "filters by location, From, To, status, dates and product…"; ui/transfers "history: filter by status and From…" |
-| REQ-8.10 | Partial | `routes/transfers.js` ownLocation | api/transfers "staff tied to a location move stock only in or out of it…". The seeded Location Manager role and own-stock-only product views are not there yet. |
+| REQ-8.10 | Done | `migrate.js` location_manager_role, `locationScope.js` stockScope, `routes/products.js`, `matrices.js`, `dashboard.js`, `users.js` locationId, `routes/transfers.js` ownLocation, `pages/Products.jsx`, `Dashboard.jsx`, `Settings.jsx` | api/transfers "staff tied to a location move stock only in or out of it…"; api/location-manager "is seeded once with Dashboard, Products view…"; "a manager is refused by the invoice, quotation, payment and customer routes"; "the product list, product view, search and dashboard show the own location quantity, with no total"; "acceptance: a Shop manager sees only Shop qty…"; "transfer history, its detail and the dashboard show only transfers in or out of their location"; "a manager who may edit products counts at their own location…"; "off (the default): billing staff tied to a location see its stock…"; "the Users screen ties a user to a turned-on location…"; ui/location-manager "a Location Manager sees only their nav and their own stock…". |
 | REQ-8.11 – REQ-8.14 | Missing | | Next phases. |
 | REQ-8.15 | Done | `routes/transfers.js` (products then stock rows locked in id order) | api/transfers "two transfers of the last units at the same time…" |
 

@@ -2,6 +2,26 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-04 · Location Manager (REQ-8.10, REQ-8.01, REQ-8.07)
+
+**The role.** Seeded once as "Location Manager": Dashboard, Products (view), Stock by location (view), Transfers (view, create). No invoices, quotations, payments, customers, returns or receiving, so those routes refuse a manager like any other role without the right. The admin may change the role afterwards; the migration never puts rights back or makes a second one. A role of that name made by hand before is used as it is. Its id is kept in settings, so the shortcut still finds it after a rename.
+
+**Who is a manager.** Any user tied to a location (`users.location_id`, now set on the Users screen) with this role. Being picked as a location's manager on the location form does not tie the user to it: the picker only names who is in charge. "Create manager login" does both in one step.
+
+**Whose stock a user sees.** Admins and users not tied to a location see every location. Anyone tied to a location sees only its stock, with one exception: billing staff (who may make invoices) see every location when Settings → Inventory → "Staff tied to a location see every location's stock" is on. It is off by default. A manager never makes invoices, so the switch never widens what a manager sees. Rejected: deciding by role name, which a rename would break.
+
+**What "own stock" covers.** The product list, product view, product search and scan, low stock, matrix items and the dashboard give the location's count in the quantity field; the product total is not sent at all. A scoped user who may edit products types their location's count, not the total, so the other locations stay as they are. The Excel export still writes totals: it needs Import / Export, which a manager does not have.
+
+**Transfers.** Unchanged from phase B: anyone tied to a location moves stock only in or out of it and sees only those transfers (Shop ↔ WH1 yes, WH1 → another shop no). The New Transfer screen still shows what From holds for the lines on it, also when From is another location, because a manager pulling stock in needs to know what is there.
+
+**Dashboard.** The Inventory card and Low Stock use the user's location when they see one. Recent Transfers (last five) shows for anyone with Transfers view, scoped like the history.
+
+**Create manager login.** Needs Warehouses & shops edit and Users create (an admin has both). Same sign-in rules as the Users screen (username or email, at least 10 characters, unique). Refused on a turned-off location.
+
+**Matrix grid on New Transfer.** A matrix item is picked from a list beside the category / brand adder; its grid shows each variant's count at From, with no prices. A cell can't take more than From holds and empty cells are greyed out. A variant already on the list has the quantity added to its line.
+
+**Open questions 5 and 6, answered with the plan's defaults.** 5: stock adjustments stay admin only; a Location Manager cannot adjust stock. 6: cashiers tied to a shop sell from that shop's stock and cannot pick another location (as phase A built it).
+
 ## 2026-12-04 · Totals at the foot of the page (REQ-7.11)
 
 **Asked for:** the counts / notes / terms and the money block at the bottom of the invoice every time, even with one line, instead of right under the last line.
