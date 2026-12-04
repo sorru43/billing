@@ -769,6 +769,10 @@ r.get('/low-stock', h(async (req, res) => {
   const qty = scope ? 'coalesce(s.quantity, 0)' : 'p.quantity';
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
   if (show === 'alert') conds.push(`${qty} <= ${alert}`);
+  // at one location, only what is stocked there, as on the dashboard: a count, or stock moved there
+  if (show === 'alert' && scope) {
+    conds.push(`(coalesce(s.quantity, 0) <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = $1))`);
+  }
   if (show === 'below') {
     const n = Number(req.query.below);
     if (!Number.isInteger(n) || n < 0 || n > 1e9) return fail(res, 422, 'Type a whole number to show items with less than that quantity');
