@@ -55,7 +55,8 @@ function where(b, cols) {
 }
 
 // A fixed few queries: the count, the products, their stock at the columns, the refill suggestion.
-async function grid(scope, b, { limit, offset } = {}) {
+// own: a tied user's location; a refill suggestion then has it at one end, or there is none.
+async function grid(scope, b, { limit, offset, own = null } = {}) {
   const cols = await columns(scope, b);
   const w = where(b, cols);
   const page = limit ? `LIMIT ${limit} OFFSET ${offset}` : '';
@@ -86,9 +87,9 @@ async function grid(scope, b, { limit, offset } = {}) {
          JOIN locations sh ON sh.type = 'shop' AND sh.status
          LEFT JOIN product_stock ss ON ss.location_id = sh.id AND ss.product_id = ws.product_id
         WHERE ws.quantity > 0 AND coalesce(ss.quantity, 0) <= 0 AND (sh.id = ANY($1::uuid[]) OR w.id = ANY($1::uuid[]))
-          AND ws.product_id = ANY($2::uuid[])
+          AND ws.product_id = ANY($2::uuid[]) ${own ? 'AND (sh.id = $3 OR w.id = $3)' : ''}
         ORDER BY ws.product_id, sh.is_default DESC, lower(sh.name), ws.quantity DESC, lower(w.name)`,
-      [cols.map((c) => c.id), ids],
+      own ? [cols.map((c) => c.id), ids, own] : [cols.map((c) => c.id), ids],
     )).rows
     : [];
   const suggest = new Map(refill.map((x) => [x.product_id, { fromLocationId: x.from_id, fromName: x.from_name, toLocationId: x.to_id, toName: x.to_name }]));
@@ -123,7 +124,7 @@ r.get('/', requirePerm('stock_locations', 'view'), h(async (req, res) => {
   const b = validate(filters, { ...req.query, q: req.query.q ?? search }, res);
   if (!b) return;
   const scope = await stockScope(req);
-  const g = await grid(scope, b, { limit, offset });
+  const g = await grid(scope, b, { limit, offset, own: ownLocation(req) });
   // stockLocation: the one location this user sees (null = every location), as on /products
   ok(res, { locations: g.cols.map(colOut), products: g.rows, pagination: pagination(g.total, page, limit), stockLocation: scope });
 }));
@@ -132,7 +133,7 @@ r.get('/', requirePerm('stock_locations', 'view'), h(async (req, res) => {
 r.get('/export', requirePerm('stock_locations', 'view'), h(async (req, res) => {
   const b = validate(filters, { ...req.query, q: req.query.q ?? req.query.search ?? '' }, res);
   if (!b) return;
-  const g = await grid(await stockScope(req), b);
+  const g = await grid(await stockScope(req), b, { own: ownLocation(req) });
   const csvColumns = [
     { key: 'name', label: 'Product' },
     { key: 'barcode', label: 'Barcode' },
