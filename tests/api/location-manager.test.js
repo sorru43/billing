@@ -1289,6 +1289,99 @@ describe('staff tied to a location', () => {
     }
   });
 
+  describe('a Location Manager given Receiving and purchase order rights', () => {
+    const MONEY = /"(cost|oldCost|amount|total|paidAmount|paid_amount|balance|oldPrices|newPrices|totals|bought|paid|owed|creditBalance)":/;
+    const buyer = () => fx.locationManager(admin, srv.url, shop, { receiving: { view: true, create: true } });
+    const stored = async (id) => (await srv.db.query(`SELECT cost, selling_price, top_customer_price, jobber_price FROM products WHERE id = $1`, [id])).rows[0];
+    const vendor = async () => expectStatus(await admin.post('/vendors', { name: `Mgr Buy Vendor ${seq++}` }), 201).data;
+
+    test('the vendor history for a purchase order names vendors and dates, never a cost', async () => {
+      const p = await product([[shop, 1]], { name: `Mgr Hist ${seq++}` });
+      const v = await vendor();
+      expectStatus(await admin.post('/receivings', { vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: main.id, items: [{ productId: p.id, quantity: 1, cost: 4.5 }] }), 201);
+      const mgr = await buyer();
+      try {
+        const hist = expectStatus(await mgr.post('/purchase-orders/vendor-prices', { productIds: [p.id] }), 200).data[p.id];
+        assert.equal(hist[0].vendorName, v.name);
+        assert.ok(hist[0].lastDate);
+        assert.equal(hist[0].cost, undefined);
+        assert.equal((await admin.post('/purchase-orders/vendor-prices', { productIds: [p.id] })).data[p.id][0].cost, 4.5, 'the admin keeps it');
+      } finally {
+        await mgr.restore();
+      }
+    });
+
+    test('vendors come without what was bought, paid or owed, and the statement is refused', async () => {
+      const v = await vendor();
+      const mgr = await buyer();
+      try {
+        const list = expectStatus(await mgr.get('/vendors', { search: v.name }), 200).data.vendors;
+        assert.equal(list[0].name, v.name);
+        assert.doesNotMatch(JSON.stringify(list), MONEY);
+        assert.doesNotMatch(JSON.stringify(expectStatus(await mgr.get(`/vendors/${v.id}`), 200).data), MONEY);
+        const statement = await mgr.get(`/vendors/${v.id}/statement`);
+        assert.equal(statement.status, 403);
+        assert.equal(statement.message, 'Only staff who see prices can read a vendor statement');
+        assert.ok((await admin.get(`/vendors/${v.id}`)).data.totals, 'the admin keeps them');
+      } finally {
+        await mgr.restore();
+      }
+    });
+
+    test('a receiving keeps the stored cost and prices, and answers without them', async () => {
+      const p = await product([[shop, 1]], { name: `Mgr Rcv Cost ${seq++}` });
+      const before = await stored(p.id);
+      const v = await vendor();
+      const mgr = await buyer();
+      try {
+        const r = expectStatus(await mgr.post('/receivings', {
+          vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'percent', status: 'paid', items: [{ productId: p.id, quantity: 2, cost: 9 }],
+        }), 201).data;
+        assert.equal(r.items[0].quantity, 2);
+        assert.doesNotMatch(JSON.stringify(r), MONEY, 'the answer');
+        assert.deepEqual(await stored(p.id), before, 'cost and prices unchanged');
+        const row = (await srv.db.query(`SELECT price_rule, items FROM receivings WHERE id = $1`, [r.id])).rows[0];
+        assert.equal(row.price_rule, 'none');
+        assert.equal(row.items[0].cost, Number(before.cost), 'received at the stored cost');
+        assert.equal(await at(p.id, shop), 3);
+      } finally {
+        await mgr.restore();
+      }
+    });
+
+    test('purchase order lines take the stored cost whatever is sent, and the answers carry no cost', async () => {
+      const p = await product([[shop, 1]], { name: `Mgr PO Cost ${seq++}` });
+      const cost = Number((await stored(p.id)).cost);
+      const [v1, v2] = [await vendor(), await vendor()];
+      const mgr = await buyer();
+      try {
+        const one = expectStatus(await mgr.post('/purchase-orders', { vendorId: v1.id, orderDate: today(), items: [{ productId: p.id, quantity: 3, cost: 0 }] }), 201).data;
+        assert.doesNotMatch(JSON.stringify(one), MONEY, 'the answer');
+        const batch = expectStatus(await mgr.post('/purchase-orders/batch', {
+          orderDate: today(), orders: [{ vendorId: v1.id, items: [{ productId: p.id, quantity: 1, cost: 99 }] }, { vendorId: v2.id, items: [{ productId: p.id, quantity: 2 }] }],
+        }), 201).data;
+        assert.doesNotMatch(JSON.stringify(batch), MONEY, 'the batch answer');
+        const ids = [one.id, ...batch.map((x) => x.id)];
+        const rows = (await srv.db.query(`SELECT items, total FROM purchase_orders WHERE id = ANY($1::uuid[])`, [ids])).rows;
+        for (const row of rows) {
+          assert.equal(row.items[0].cost, cost, 'the stored cost');
+          assert.equal(Number(row.total), cost * row.items[0].quantity);
+        }
+      } finally {
+        await mgr.restore();
+      }
+    });
+  });
+
+  test("the dashboard counts the staff at a tied user's own location", async () => {
+    const s = await tied(shop2, { dashboard: { view: true }, users: { view: true } });
+    const there = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2 AND location_id = $1`, [shop2.id])).rows[0].n;
+    const all = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2`)).rows[0].n;
+    assert.ok(all > there);
+    assert.equal(expectStatus(await s.get('/dashboard'), 200).data.users, there);
+    assert.equal((await admin.get('/dashboard')).data.users, all);
+  });
+
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {
     const spot = await location({ name: 'Mgr Off Spot', type: 'shop' });
     const maker = await tied(spot, { products: { view: true, create: true }, invoices: { create: true } });
