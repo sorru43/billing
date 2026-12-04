@@ -163,9 +163,21 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   ok(res, prices ? body : withoutCosts(body));
 }));
 
+// Staff tied to a location order for it, or with no deliver-to (received wherever the receiver is),
+// as their list shows them.
+export const OWN_ORDER = 'You can only order for your own location';
+const otherLocation = (req, locationId) => Boolean(ownLocation(req) && locationId && locationId !== ownLocation(req));
+// whether a tied user may act on this order: it delivers to their location, or nowhere in particular
+async function poInScope(req, id) {
+  const own = ownLocation(req);
+  if (!own) return true;
+  return (await query(`SELECT 1 FROM purchase_orders WHERE id = $1 AND (location_id = $2 OR location_id IS NULL)`, [id, own])).rowCount > 0;
+}
+
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
+  if (otherLocation(req, b.locationId)) return fail(res, 422, OWN_ORDER, { locationId: OWN_ORDER });
   const prices = seesPrices(req);
   const result = await tx(async (client) => insertPo(client, b, req.user.id, 'items', !prices));
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
@@ -215,6 +227,7 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
   if (!b) return;
   const vendorIds = b.orders.map((o) => o.vendorId);
   if (new Set(vendorIds).size !== vendorIds.length) return fail(res, 422, 'Each vendor can only have one order in a batch');
+  if (otherLocation(req, b.locationId)) return fail(res, 422, OWN_ORDER, { locationId: OWN_ORDER });
   const prices = seesPrices(req);
   let created;
   try {
@@ -241,6 +254,7 @@ r.post('/:id/email', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Purchase order not found');
   const to = z.string().trim().email().max(200).safeParse(req.body?.to);
   if (!to.success) return fail(res, 422, 'Enter a valid email address', { to: 'Enter a valid email address' });
+  if (!(await poInScope(req, req.params.id))) return fail(res, 404, 'Purchase order not found');
   const { rows } = await query(
     `SELECT po.*, v.company AS v_company, v.email AS v_email, v.phone AS v_phone, v.address AS v_address
        FROM purchase_orders po LEFT JOIN vendors v ON v.id = po.vendor_id WHERE po.id=$1`,
@@ -275,6 +289,7 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Purchase order not found');
   const status = req.body?.status;
   if (!['open', 'cancelled'].includes(status)) return fail(res, 422, 'Invalid status');
+  if (!(await poInScope(req, req.params.id))) return fail(res, 404, 'Purchase order not found');
   const { rows } = await query(
     `UPDATE purchase_orders SET status=$1, updated_at=now() WHERE id=$2 AND status <> 'received' RETURNING id`,
     [status, req.params.id],
@@ -285,6 +300,7 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
 
 r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Purchase order not found');
+  if (!(await poInScope(req, req.params.id))) return fail(res, 404, 'Purchase order not found');
   const { rowCount } = await query(`DELETE FROM purchase_orders WHERE id=$1 AND status <> 'received'`, [req.params.id]);
   if (!rowCount) return fail(res, 409, 'Purchase order not found or already received');
   ok(res, null, 'Purchase order deleted');

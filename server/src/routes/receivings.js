@@ -195,6 +195,11 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
+  // staff tied to a location pay only for what came into it, as their list shows
+  const own = ownLocation(req);
+  if (own && !(await query(`SELECT 1 FROM receivings WHERE id = $1 AND location_id = $2`, [req.params.id, own])).rowCount) {
+    return fail(res, 404, 'Receiving not found');
+  }
   const status = req.body?.status;
   if (!['paid', 'unpaid', 'partial'].includes(status)) return fail(res, 422, 'Invalid status');
 

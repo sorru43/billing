@@ -1545,6 +1545,50 @@ describe('staff tied to a location', () => {
     assert.equal((await admin.get('/receivings', { vendorId: v.id, limit: 100 })).data.receivings.length, 2, 'the admin sees both');
   });
 
+  test("tied staff email, cancel or delete only their own location's orders, and order for nowhere else", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Own Orders ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Orders Vendor ${seq++}` }), 201).data;
+    const order = async (extra) => expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }], ...extra }), 201).data;
+    const away = await order({ locationId: wh1.id });
+    const here = await order({ locationId: shop.id });
+    const clerk = await tied(shop, { receiving: { view: true, create: true, edit: true, delete: true } });
+    for (const [what, call] of [
+      ['email', () => clerk.post(`/purchase-orders/${away.id}/email`, { to: 'vendor@test.local' })],
+      ['cancel', () => clerk.patch(`/purchase-orders/${away.id}/status`, { status: 'cancelled' })],
+      ['delete', () => clerk.del(`/purchase-orders/${away.id}`)],
+    ]) assert.equal((await call()).status, 404, `${what} a Warehouse order`);
+    const row = (await srv.db.query(`SELECT status, emailed_at FROM purchase_orders WHERE id = $1`, [away.id])).rows[0];
+    assert.deepEqual([row.status, row.emailed_at], ['open', null], 'the Warehouse order is untouched');
+    expectStatus(await clerk.patch(`/purchase-orders/${here.id}/status`, { status: 'cancelled' }), 200, 'their own');
+
+    const OWN = 'You can only order for your own location';
+    const one = await clerk.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: wh1.id, items: [{ productId: p.id, quantity: 1 }] });
+    assert.equal(one.status, 422);
+    assert.equal(one.message, OWN);
+    const batch = await clerk.post('/purchase-orders/batch', { orderDate: today(), locationId: wh1.id, orders: [{ vendorId: v.id, items: [{ productId: p.id, quantity: 1 }] }] });
+    assert.equal(batch.status, 422);
+    assert.equal(batch.message, OWN);
+    expectStatus(await clerk.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: shop.id, items: [{ productId: p.id, quantity: 1 }] }), 201, 'for their own');
+    expectStatus(await clerk.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201, 'with no deliver-to, as the list shows those');
+  });
+
+  test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {
+    const p = await product([[shop, 1]], { name: `Mgr Own Pay ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Pay Vendor ${seq++}` }), 201).data;
+    const receive = async (loc) => expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: loc.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    const away = await receive(wh1);
+    const here = await receive(shop);
+    const clerk = await tied(shop, { receiving: { view: true, edit: true } });
+    assert.equal((await clerk.patch(`/receivings/${away.id}/status`, { status: 'paid' })).status, 404, 'a Warehouse receiving');
+    assert.equal((await srv.db.query(`SELECT status FROM receivings WHERE id = $1`, [away.id])).rows[0].status, 'unpaid');
+    expectStatus(await clerk.patch(`/receivings/${here.id}/status`, { status: 'paid' }), 200, 'their own');
+    const statement = expectStatus(await clerk.get(`/vendors/${v.id}/statement`), 200).data;
+    assert.deepEqual(statement.receivings.map((x) => x.id), [here.id]);
+    assert.equal((await admin.get(`/vendors/${v.id}/statement`)).data.receivings.length, 2, 'the admin sees both');
+  });
+
   test("the dashboard counts the staff at a tied user's own location", async () => {
     const s = await tied(shop2, { dashboard: { view: true }, users: { view: true } });
     const there = (await srv.db.query(`SELECT count(*)::int n FROM users WHERE user_type = 2 AND location_id = $1`, [shop2.id])).rows[0].n;

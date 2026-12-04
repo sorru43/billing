@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { payVendor, localDay } from '../balance.js';
 import { requirePerm, can } from '../auth.js';
-import { seesPrices } from '../locationScope.js';
+import { seesPrices, ownLocation } from '../locationScope.js';
 import { NO_VENDOR_MONEY } from './receivings.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isIsoDate, BAD_DATE } from '../http.js';
 
@@ -152,10 +152,12 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
   if (!vRows.length) return fail(res, 404, 'Vendor not found');
   const vendor = out(vRows[0]);
 
+  // staff tied to a location get the receivings into it only, as on the Receivings list
+  const own = ownLocation(req);
   const { rows: receivings } = await query(
     `SELECT id, receiving_number, vendor_invoice_no, received_date, total, paid_amount, status
-     FROM receivings WHERE vendor_id=$1 ORDER BY received_date DESC, created_at DESC`,
-    [vendor.id],
+     FROM receivings WHERE vendor_id=$1 ${own ? 'AND location_id = $2' : ''} ORDER BY received_date DESC, created_at DESC`,
+    own ? [vendor.id, own] : [vendor.id],
   );
 
   const { rows: payments } = await query(
