@@ -886,6 +886,28 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_locations_2026_12_03', 'true');
   END IF;
 END $$;
+
+-- Once: the "Location Manager" role (REQ-8.10). A manager is a user tied to a location (users.location_id)
+-- with this role: their location's stock, and transfers in or out of it; no billing. A role of that name
+-- made by hand before is kept as it is. Its id is kept in settings, so the "Create manager login"
+-- shortcut still finds it after a rename. ON CONFLICT: another migration may have given the role a row.
+DO $$
+DECLARE mgr uuid;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'location_manager_role') THEN
+    SELECT id INTO mgr FROM roles WHERE role_name = 'Location Manager';
+    IF mgr IS NULL THEN
+      INSERT INTO roles (role_name) VALUES ('Location Manager') RETURNING id INTO mgr;
+      INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete) VALUES
+        (mgr, 'dashboard', true, false, false, false),
+        (mgr, 'products', true, false, false, false),
+        (mgr, 'stock_locations', true, false, false, false),
+        (mgr, 'transfers', true, true, false, false)
+      ON CONFLICT DO NOTHING;
+    END IF;
+    INSERT INTO settings (key, value) VALUES ('location_manager_role', to_jsonb(mgr::text));
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

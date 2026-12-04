@@ -49,8 +49,8 @@ const inventoryOut = (s) => ({
   // empty = the default location (stock.js saleLocation / receiveLocation)
   defaultSaleLocation: s.defaultSaleLocation || null,
   defaultReceiveLocation: s.defaultReceiveLocation || null,
-  // off: staff tied to a location see stock only there
-  staffSeeAllLocations: s.staffSeeAllLocations !== false,
+  // off (the default): billing staff tied to a location see stock only there (locationScope.js)
+  staffSeeAllLocations: s.staffSeeAllLocations === true,
 });
 const locationField = z.string().uuid('Choose a location').or(z.literal('')).or(z.null()).transform((v) => v || null).optional();
 

@@ -8,6 +8,7 @@ import { ALERT_SQL, DEFAULT_ALERT, setStockAt, setTotalStock, receiveLocation, d
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
+import { stockScope, ownQtySql } from '../locationScope.js';
 
 const r = Router();
 
@@ -41,9 +42,13 @@ const schema = z.object({
   low_stock_alert: alertLevel,
 });
 
-const SELECT = `SELECT p.*, c.name AS category_name, b.name AS brand_name, m.name AS matrix_name, m.status AS matrix_status
-  FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
+const COLS = `p.*, c.name AS category_name, b.name AS brand_name, m.name AS matrix_name, m.status AS matrix_status`;
+const FROM = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
   LEFT JOIN product_matrices m ON m.id = p.matrix_id`;
+const SELECT = `SELECT ${COLS} ${FROM}`;
+// For a user who sees one location (locationScope.js), `quantity` is what it holds, read from bind
+// parameter `param`, and the product total is never selected for the answer.
+const selectFor = (scope, param) => (scope ? `SELECT ${COLS}, ${ownQtySql(param)} AS own_qty ${FROM}` : SELECT);
 
 const out = (p) => ({
   id: p.id,
@@ -52,7 +57,7 @@ const out = (p) => ({
   selling_price: p.selling_price,
   top_customer_price: p.top_customer_price,
   jobber_price: p.jobber_price,
-  quantity: p.quantity,
+  quantity: p.own_qty ?? p.quantity,
   barcode: p.barcode || '',
   description: p.description,
   category_id: p.category_id,
@@ -85,8 +90,13 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN brands b ON b.id=p.brand_id ${where}`, params)).rows[0].n;
-  const { rows } = await query(`${SELECT} ${where} ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  ok(res, { products: rows.map(out), pagination: pagination(total, page, limit) });
+  const scope = await stockScope(req);
+  const { rows } = await query(
+    `${selectFor(scope, `$${params.length + 1}`)} ${where} ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+    scope ? [...params, scope.id] : params,
+  );
+  // stockLocation: the one location the quantities are for (null = product totals)
+  ok(res, { products: rows.map(out), pagination: pagination(total, page, limit), stockLocation: scope });
 }));
 
 // Product picker for the invoice editor: active products matching name or barcode.
@@ -95,21 +105,22 @@ r.get('/search', h(async (req, res) => {
     return fail(res, 403, 'You do not have permission to do this');
   }
   const q = String(req.query.q || '').trim().slice(0, 100);
+  const scope = await stockScope(req);
   const { rows } = await query(
-    `${SELECT} WHERE p.status = true AND (p.matrix_id IS NULL OR m.status) AND ($1 = '' OR p.name ILIKE $2 OR p.barcode = ANY($3::text[]))
+    `${selectFor(scope, '$4')} WHERE p.status = true AND (p.matrix_id IS NULL OR m.status) AND ($1 = '' OR p.name ILIKE $2 OR p.barcode = ANY($3::text[]))
       ORDER BY (p.barcode = ANY($3::text[])) DESC, p.name LIMIT 15`,
-    [q, likeEscape(q), barcodeVariants(q)],
+    scope ? [q, likeEscape(q), barcodeVariants(q), scope.id] : [q, likeEscape(q), barcodeVariants(q)],
   );
   // Matrix parents come first (unless a barcode matched exactly): picking one opens the variant grid.
   const forms = barcodeVariants(q);
   const exact = rows.some((p) => p.barcode && forms.includes(p.barcode));
   const matrices = exact ? [] : (await query(
     `SELECT m.id, m.name, m.attr1_name, m.attr2_name,
-            count(p.id)::int AS variant_count, coalesce(sum(p.quantity), 0)::int AS total_qty
+            count(p.id)::int AS variant_count, coalesce(sum(${scope ? ownQtySql('$3') : 'p.quantity'}), 0)::int AS total_qty
        FROM product_matrices m JOIN products p ON p.matrix_id = m.id AND p.status
       WHERE m.status AND ($1 = '' OR m.name ILIKE $2)
       GROUP BY m.id ORDER BY m.name LIMIT 5`,
-    [q, likeEscape(q)],
+    scope ? [q, likeEscape(q), scope.id] : [q, likeEscape(q)],
   )).rows.map((m) => ({
     isMatrix: true, id: m.id, name: m.name, attributes: [m.attr1_name, m.attr2_name].filter(Boolean),
     variantCount: m.variant_count, quantity: m.total_qty,
@@ -126,9 +137,10 @@ r.get('/scan', h(async (req, res) => {
   }
   const code = String(req.query.code || '').trim().slice(0, 64);
   if (!code) return fail(res, 422, 'Scan or enter a barcode');
+  const scope = await stockScope(req);
   const { rows } = await query(
-    `${SELECT} WHERE p.barcode = ANY($1::text[]) ORDER BY (p.status AND (p.matrix_id IS NULL OR m.status)) DESC, (p.barcode = $2) DESC LIMIT 1`,
-    [barcodeVariants(code), code],
+    `${selectFor(scope, '$3')} WHERE p.barcode = ANY($1::text[]) ORDER BY (p.status AND (p.matrix_id IS NULL OR m.status)) DESC, (p.barcode = $2) DESC LIMIT 1`,
+    scope ? [barcodeVariants(code), code, scope.id] : [barcodeVariants(code), code],
   );
   const p = rows[0];
   if (!p) {
@@ -688,12 +700,15 @@ r.get('/low-stock', h(async (req, res) => {
   const show = ['alert', 'all', 'below'].includes(req.query.show) ? req.query.show : 'alert';
   const conds = ['p.status = true', '(p.matrix_id IS NULL OR m.status)'];
   const params = [];
-  if (show === 'alert') conds.push(`p.quantity <= ${ALERT_SQL}`);
+  const scope = await stockScope(req);
+  if (scope) params.push(scope.id);
+  const qty = scope ? ownQtySql('$1') : 'p.quantity';
+  if (show === 'alert') conds.push(`${qty} <= ${ALERT_SQL}`);
   if (show === 'below') {
     const n = Number(req.query.below);
     if (!Number.isInteger(n) || n < 0 || n > 1e9) return fail(res, 422, 'Type a whole number to show items with less than that quantity');
     params.push(n);
-    conds.push(`p.quantity < $${params.length}`);
+    conds.push(`${qty} < $${params.length}`);
   }
   for (const [key, col] of [['category', 'p.category_id'], ['brand', 'p.brand_id']]) {
     if (isUuid(req.query[key])) {
@@ -702,11 +717,11 @@ r.get('/low-stock', h(async (req, res) => {
     }
   }
   const { rows } = await query(
-    `SELECT p.id, p.name, p.barcode, p.quantity, p.cost, ${ALERT_SQL} AS alert_level, c.name AS category_name, b.name AS brand_name
+    `SELECT p.id, p.name, p.barcode, ${qty} AS quantity, p.cost, ${ALERT_SQL} AS alert_level, c.name AS category_name, b.name AS brand_name
        FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
        LEFT JOIN product_matrices m ON m.id = p.matrix_id
       WHERE ${conds.join(' AND ')}
-      ORDER BY ${show === 'all' ? 'p.name' : `(p.quantity - ${ALERT_SQL}), p.name`} LIMIT 2000`,
+      ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${ALERT_SQL}), p.name`} LIMIT 2000`,
     params,
   );
   ok(res, { products: rows.map((p) => ({
@@ -717,9 +732,10 @@ r.get('/low-stock', h(async (req, res) => {
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const { rows } = await query(`${SELECT} WHERE p.id = $1`, [req.params.id]);
+  const scope = await stockScope(req);
+  const { rows } = await query(`${selectFor(scope, '$2')} WHERE p.id = $1`, scope ? [req.params.id, scope.id] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Product not found');
-  ok(res, out(rows[0]));
+  ok(res, { ...out(rows[0]), stockLocation: scope });
 }));
 
 async function categoryExists(id) {
@@ -742,6 +758,9 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   if (!b) return;
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
+  // Someone who sees one location's stock types that location's count.
+  const scope = await stockScope(req);
+  if (scope) b.location_id = scope.id;
   try {
     const out = await tx(async (client) => {
       const loc = await receiveLocation(client, b.location_id);
@@ -769,6 +788,8 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   const owner = (await query(`SELECT matrix_id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (owner?.matrix_id) return fail(res, 422, 'This is a matrix variant — edit it from its matrix item');
+  const scope = await stockScope(req);
+  if (scope) b.location_id = scope.id;
   try {
     const out = await tx(async (client) => {
       const { rowCount } = await client.query(

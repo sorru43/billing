@@ -6,19 +6,42 @@ import { h, ok } from '../http.js';
 import { ALERT_SQL } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
+import { stockScope, ownQtySql } from '../locationScope.js';
 
 const r = Router();
 
 r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   const one = async (sql) => (await query(sql)).rows[0];
   const data = {};
+  // A user who sees one location gets its stock only (locationScope.js).
+  const scope = await stockScope(req);
+  const qty = scope ? ownQtySql('$1') : 'p.quantity';
+  const scopeParams = scope ? [scope.id] : [];
   if (can(req, 'products', 'view')) {
-    data.products = await one(`SELECT count(*)::int total,
-        count(*) FILTER (WHERE quantity <= 0)::int out_of_stock,
-        count(*) FILTER (WHERE quantity > 0 AND quantity <= ${ALERT_SQL})::int low_stock,
-        COALESCE(sum(GREATEST(quantity,0) * cost),0) stock_value
-      FROM products p`);
-    data.lowStock = (await query(`SELECT p.id, p.name, p.quantity, ${ALERT_SQL} AS alert_level FROM products p WHERE p.quantity <= ${ALERT_SQL} ORDER BY p.quantity, p.name LIMIT 5`)).rows;
+    data.stockLocation = scope;
+    data.products = (await query(`SELECT count(*)::int total,
+        count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
+        count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${ALERT_SQL})::int low_stock,
+        COALESCE(sum(GREATEST(${qty},0) * cost),0) stock_value
+      FROM products p`, scopeParams)).rows[0];
+    data.lowStock = (await query(
+      `SELECT p.id, p.name, ${qty} AS quantity, ${ALERT_SQL} AS alert_level FROM products p WHERE ${qty} <= ${ALERT_SQL} ORDER BY ${qty}, p.name LIMIT 5`,
+      scopeParams,
+    )).rows;
+  }
+  // The latest transfers: someone tied to a location sees those in or out of it (as in routes/transfers.js).
+  if (can(req, 'transfers', 'view')) {
+    const own = req.user.user_type === 1 ? null : req.user.location_id || null;
+    data.recentTransfers = (await query(
+      `SELECT t.id, t.transfer_number, t.transfer_date, t.total_qty, t.status, f.name AS from_name, tl.name AS to_name
+         FROM stock_transfers t JOIN locations f ON f.id = t.from_location_id JOIN locations tl ON tl.id = t.to_location_id
+        ${own ? 'WHERE t.from_location_id = $1 OR t.to_location_id = $1' : ''}
+        ORDER BY t.transfer_date DESC, t.created_at DESC LIMIT 5`,
+      own ? [own] : [],
+    )).rows.map((t) => ({
+      id: t.id, transferNumber: t.transfer_number, transferDate: String(t.transfer_date).slice(0, 10), totalQty: t.total_qty,
+      status: t.status, fromName: t.from_name, toName: t.to_name,
+    }));
   }
   if (can(req, 'categories', 'view')) data.categories = (await one(`SELECT count(*)::int total FROM categories`)).total;
   // Sales figures and recent invoices are hidden from cashiers who can't open past invoices.
