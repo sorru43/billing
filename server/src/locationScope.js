@@ -19,16 +19,17 @@ export async function stockScope(req) {
 // whatever the Settings say; null (anywhere) for admins and staff not tied to one.
 export const ownLocation = (req) => (req && req.user.user_type !== 1 ? req.user.location_id || null : null);
 
-// Cost and the price levels are for people who sell or see the whole business. Someone who sees one
-// location's stock and cannot make invoices (a Location Manager) gets neither. `scope`: stockScope(req),
-// when the caller already has it.
-export async function seesPrices(req, scope) {
-  if (can(req, 'invoices', 'create')) return true;
-  return (scope === undefined ? await stockScope(req) : scope) === null;
+// Cost and the price levels are hidden from the Location Manager role only (the role kept in settings):
+// a manager runs a location's stock, not its prices. Everyone else keeps them, tied to a location or
+// not, so a receiving clerk still enters purchase lines at cost.
+export async function seesPrices(req) {
+  if (req.user.user_type === 1) return true;
+  const managerRole = await getSetting('location_manager_role');
+  return !managerRole || req.user.role_id !== managerRole;
 }
 
 // The price fields of a product, matrix item or variant, left out for those who don't see prices.
-export const PRICE_FIELDS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
+const PRICE_FIELDS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
 export const withoutPrices = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_FIELDS.includes(k)));
 // The price fields of a stored row, to keep them when its editor doesn't see prices; 0 without a row.
 export const storedPrices = (row) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, row ? row[k] : 0]));

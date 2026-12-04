@@ -78,7 +78,7 @@ const out = (p) => ({
   updatedAt: p.updated_at,
 });
 // `out`, without cost and the price levels for those who don't see prices (locationScope.js seesPrices).
-const outFor = async (req, scope) => ((await seesPrices(req, scope)) ? out : (p) => withoutPrices(out(p)));
+const outFor = async (req, scope) => ((await seesPrices(req)) ? out : (p) => withoutPrices(out(p)));
 
 r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -736,7 +736,7 @@ r.get('/low-stock', h(async (req, res) => {
       ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${alert}), p.name`} LIMIT 2000`,
     params,
   );
-  const prices = await seesPrices(req, scope);
+  const prices = await seesPrices(req);
   ok(res, { products: rows.map((p) => ({
     id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(prices ? { cost: Number(p.cost) } : {}),
     alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',

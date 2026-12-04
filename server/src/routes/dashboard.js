@@ -28,7 +28,7 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
         COALESCE(sum(GREATEST(${qty},0) * p.cost),0) stock_value
       FROM ${from} WHERE p.status`, scopeParams)).rows[0];
     // stock value is at cost: not for those who don't see prices
-    if (!(await seesPrices(req, scope))) delete counts.stock_value;
+    if (!(await seesPrices(req))) delete counts.stock_value;
     data.products = counts;
     data.lowStock = (await query(
       `SELECT p.id, p.name, ${qty} AS quantity, ${alert} AS alert_level FROM ${from}

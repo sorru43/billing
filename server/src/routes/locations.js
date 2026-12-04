@@ -49,7 +49,7 @@ const out = (x) => ({
 // value at all when they don't see prices.
 async function outFor(req) {
   const scope = await stockScope(req);
-  const prices = await seesPrices(req, scope);
+  const prices = await seesPrices(req);
   return (x) => {
     const o = out(x);
     if (scope && x.id !== scope.id) Object.assign(o, { productCount: null, unitCount: null, stockValue: null });

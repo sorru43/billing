@@ -16,6 +16,23 @@ export async function product(api, { name = uniq('Product'), price = 10, cost = 
   return expectStatus(r, 201, 'create product').data;
 }
 
+// A Location Manager of `loc` (made with "Create manager login"), signed in, after `extra` rights
+// ({ slug: { view, create, edit, delete } }) were added to the Location Manager role. Call
+// `restore()` afterwards to put the role's rights back.
+export async function locationManager(admin, base, loc, extra = {}) {
+  const role = (await admin.get('/roles', { limit: 100 })).data.roles.find((r) => r.roleName === 'Location Manager');
+  const perms = expectStatus(await admin.get(`/roles/${role.id}/permissions`), 200, 'manager rights').data.permissions;
+  const full = Object.fromEntries(Object.entries(extra).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
+  expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, ...full } }), 200, 'add rights');
+  const username = uniq('mgr').replace(/\s+/g, '').toLowerCase().slice(0, 30);
+  const password = 'Manager-Test-12345';
+  expectStatus(await admin.post(`/locations/${loc.id}/manager-login`, { firstName: 'Loc', lastName: 'Manager', username, password }), 201, 'manager login');
+  const a = await new Api(base).login(username, password);
+  a.username = username;
+  a.restore = async () => expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200, 'restore rights');
+  return a;
+}
+
 // Counts `n` of a product at a location: one adjustment by the difference, the only way stock changes on
 // an existing product (needs Stock adjustments, which the admin holds).
 export async function countAt(api, productId, locationId, n, reason = 'Stock count') {
