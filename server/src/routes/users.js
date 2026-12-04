@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { query } from '../db.js';
 import { requirePerm, publicUser } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
+import { getSetting } from '../settings.js';
 
 const r = Router();
 
@@ -91,6 +92,12 @@ async function locationProblem(id, current = null) {
   return loc?.status ? null : 'Choose a location that is turned on';
 }
 
+// A Location Manager not tied to a location would see every location's stock.
+const NEEDS_LOCATION = 'A Location Manager must be tied to a location';
+async function isManagerRole(roleId) {
+  return roleId === (await getSetting('location_manager_role'));
+}
+
 // A staff user (user_type 2). `db`: a transaction's client when called inside one.
 export async function insertUser(db, b) {
   const { rows } = await db.query(
@@ -105,7 +112,7 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   const b = validate(createSchema, req.body, res);
   if (!b) return;
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
-  const badLocation = await locationProblem(b.locationId);
+  const badLocation = (!b.locationId && (await isManagerRole(b.roleId)) && NEEDS_LOCATION) || (await locationProblem(b.locationId));
   if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
   try {
     ok(res, publicUser(await insertUser({ query }, b)), 'User created', 201);
@@ -125,8 +132,10 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
     params.push(await bcrypt.hash(b.password, 12));
     more = `, password_hash = $${params.length}`;
   }
+  const current = (await query(`SELECT location_id FROM users WHERE id = $1`, [req.params.id])).rows[0]?.location_id ?? null;
+  const locationAfter = b.locationId === undefined ? current : b.locationId;
+  if (!locationAfter && (await isManagerRole(b.roleId))) return fail(res, 422, NEEDS_LOCATION, { locationId: NEEDS_LOCATION });
   if (b.locationId !== undefined) {
-    const current = (await query(`SELECT location_id FROM users WHERE id = $1`, [req.params.id])).rows[0]?.location_id;
     const badLocation = await locationProblem(b.locationId, current);
     if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
     params.push(b.locationId);
