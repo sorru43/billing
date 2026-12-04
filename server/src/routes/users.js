@@ -60,7 +60,12 @@ const updateSchema = z
 const SELECT = `SELECT u.*, r.role_name FROM users u LEFT JOIN roles r ON r.id = u.role_id`;
 
 // A username or email someone else already has.
+// A unique login already used, or (23503) the location being tied to was deleted after it was checked.
 export function taken(e, res) {
+  if (e.code === '23503' && e.constraint === 'users_location_id_fkey') {
+    fail(res, 422, 'That location was just deleted', { locationId: 'That location was just deleted' });
+    return true;
+  }
   if (e.code !== '23505') return false;
   if (e.constraint === 'users_username_uq') fail(res, 422, 'Username already in use', { username: 'Another user already has this username' });
   else fail(res, 422, 'Email already in use', { email: 'A user with this email already exists' });
