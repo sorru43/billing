@@ -57,7 +57,15 @@ async function dropDb(name) {
 
 // Start a server on a fresh database. Returns { url, db, stop }.
 // keep: leave the database after stop (for looking at it by hand).
+// TEST_SLOT=1..9 runs a second copy of the suites beside the first on the same Postgres: its databases
+// get a _s<slot> suffix and its servers move up <slot> × 1000 ports.
+const SLOT = Number(process.env.TEST_SLOT || 0);
+
 export async function startServer({ name = 'billing_autotest', port = 3799, keep = false } = {}) {
+  if (SLOT) {
+    name = `${name}_s${SLOT}`;
+    port += SLOT * 1000;
+  }
   await recreateDb(name);
   const env = {
     PATH: process.env.PATH,
