@@ -146,3 +146,60 @@ describe('transfer report', () => {
     assert.deepEqual(moves.rows.map((x) => [x.location, x.in]), [['Grid Shop', 2]]);
   });
 });
+
+describe('reports for someone who does not see prices', () => {
+  test('Inventory, Low stock and Out of stock leave out cost, selling and value; the Price List is refused and not listed', async () => {
+    const cat = await fx.category(admin);
+    await product('Rep NoPrice A', cat, [[shop, 3]]);
+    const rights = { reports: { view: true, create: true } };
+    for (const slug of ['report_inventory', 'report_low_stock', 'report_out_of_stock', 'report_price_list']) rights[slug] = { view: true, create: true };
+    const keeper = await fx.staff(admin, srv.url, rights);
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, keeper.username]);
+
+    const types = expectStatus(await keeper.get('/reports/types'), 200).data;
+    assert.ok(types.types.inventory, 'inventory is listed');
+    assert.equal(types.types['price-list'], undefined, 'no Price List');
+    assert.equal(types.canSend['price-list'], false);
+    assert.equal((await keeper.get('/reports/view', { type: 'price-list' })).status, 403);
+    assert.equal((await keeper.post('/reports/send', { type: 'price-list', to: 'x@test.local' })).status, 403, 'not by email either');
+
+    for (const type of ['inventory', 'low-stock', 'out-of-stock']) {
+      const rep = await view({ type, categoryId: cat.id }, keeper);
+      assert.deepEqual(rep.columns.map((c) => c.key), ['name', 'barcode', 'category', 'qty'], type);
+      assert.deepEqual(rep.summary.map((x) => x.label), ['Products', 'Units in Stock'], type);
+      assert.ok(rep.rows.every((r) => r.cost === undefined && r.selling === undefined && r.value === undefined), type);
+    }
+    const mine = await view({ type: 'inventory', categoryId: cat.id }, keeper);
+    assert.deepEqual(mine.rows.map((r) => [r.name, r.qty]), [['Rep NoPrice A', 3]]);
+
+    const full = await view({ type: 'inventory', categoryId: cat.id });
+    assert.ok(full.columns.some((c) => c.key === 'cost') && summary(full)['Stock Value (Cost)'], 'the admin keeps them');
+    const seller = await fx.staff(admin, srv.url, { ...rights, invoices: { create: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, seller.username]);
+    assert.ok((await seller.get('/reports/types')).data.types['price-list'], 'billing staff tied to a shop keep the Price List');
+  });
+
+  test('the By list of someone tied to a location names only those who moved stock or made a transfer there', async () => {
+    const cat = await fx.category(admin);
+    const p = await product('Rep By Here', cat, [[wh1, 10]]);
+    const here = await fx.staff(admin, srv.url, { stock_adjustments: { create: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [wh2.id, here.username]);
+    expectStatus(await admin.post('/transfers', { fromLocationId: wh1.id, toLocationId: wh2.id, items: [{ productId: p.id, quantity: 4 }] }), 201);
+    expectStatus(await here.post('/stock/adjust', { productId: p.id, locationId: wh2.id, change: -1, reason: 'Broken' }), 201);
+    const elsewhere = await fx.staff(admin, srv.url, { transfers: { view: true, create: true } });
+    expectStatus(await elsewhere.post('/transfers', { fromLocationId: wh1.id, toLocationId: main.id, items: [{ productId: p.id, quantity: 1 }] }), 201);
+    const idOf = async (api) => (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [api.username])).rows[0].id;
+    const adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
+
+    const viewer = await fx.staff(admin, srv.url, { reports: { view: true }, report_stock_movement: { view: true }, transfers: { view: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [wh2.id, viewer.username]);
+    const listed = (await viewer.get('/reports/types')).data.users.map((u) => u.id);
+    assert.ok(listed.includes(await idOf(here)), 'adjusted at WH2');
+    assert.ok(listed.includes(adminId), 'made a transfer into WH2');
+    assert.ok(!listed.includes(await idOf(elsewhere)), 'only moved stock elsewhere');
+    assert.deepEqual((await viewer.get('/transfers/users')).data.map((u) => u.id).sort(), [...listed].sort(), 'the same list on Transfers');
+    const elsewhereId = await idOf(elsewhere);
+    assert.ok((await admin.get('/reports/types')).data.users.some((u) => u.id === elsewhereId), 'others keep every active user');
+    assert.ok((await admin.get('/transfers/users')).data.some((u) => u.id === elsewhereId));
+  });
+});

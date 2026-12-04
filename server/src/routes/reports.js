@@ -10,7 +10,7 @@ import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
-import { stockScope, ownLocation } from '../locationScope.js';
+import { stockScope, ownLocation, seesPrices } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 import { activeUserOptions } from './users.js';
 
@@ -60,7 +60,9 @@ const viewSchema = schema.omit({ to: true });
 
 // Each report has its own role permission (modules.js): View = see it on screen, create = Send by Email.
 // Salary amounts also need Staff view; the profit snapshot is the owner's (admins only).
-const mayReport = (req, type, action) => can(req, REPORT_SLUGS[type], action) && (type !== 'salaries' || seesSalaries(req));
+// The Price List is only for those who see prices (locationScope.js seesPrices): `prices`.
+const mayReport = (req, type, action, prices) =>
+  can(req, REPORT_SLUGS[type], action) && (type !== 'salaries' || seesSalaries(req)) && (type !== 'price-list' || prices);
 
 const n2 = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -688,7 +690,10 @@ async function build(b, sym, req = null) {
 
   const stockValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.cost, 0);
   const retailValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.selling_price, 0);
-  return {
+  // no cost, selling price or value for someone who doesn't see prices
+  const prices = !req || (await seesPrices(req));
+  const money3 = new Set(['cost', 'selling', 'value']);
+  const report = {
     subtitle: {
       inventory: 'All products with stock on hand and valuation',
       'low-stock': b.threshold == null ? 'Products at or below their own alert level' : `Products with 1–${b.threshold} units left`,
@@ -711,14 +716,21 @@ async function build(b, sym, req = null) {
     ],
     rows: rows.map((p) => ({
       name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.stock_qty,
-      cost: money(p.cost), selling: money(p.selling_price), value: money(Math.max(p.stock_qty, 0) * p.cost),
+      ...(prices ? { cost: money(p.cost), selling: money(p.selling_price), value: money(Math.max(p.stock_qty, 0) * p.cost) } : {}),
     })),
+  };
+  if (prices) return report;
+  return {
+    ...report,
+    summary: report.summary.filter((x) => !x.label.startsWith('Stock Value')),
+    columns: report.columns.filter((c) => !money3.has(c.key)),
   };
 }
 
 r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
-  const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view')));
-  const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create')]));
+  const prices = await seesPrices(req);
+  const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view', prices)));
+  const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create', prices)]));
   // names for the "By" filter of the stock movement and transfer reports
   const users = types['stock-movement'] || types.transfers ? await activeUserOptions(ownLocation(req)) : [];
   // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
@@ -730,7 +742,7 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
 r.get('/view', requirePerm('reports', 'view'), h(async (req, res) => {
   const b = validate(viewSchema, req.query, res);
   if (!b) return;
-  if (!mayReport(req, b.type, 'view')) return fail(res, 403, `Your role can't open the ${REPORT_TYPES[b.type]}`);
+  if (!mayReport(req, b.type, 'view', await seesPrices(req))) return fail(res, 403, `Your role can't open the ${REPORT_TYPES[b.type]}`);
   const report = await build(b, '$', req);
   ok(res, { title: REPORT_TYPES[b.type], ...report });
 }));
@@ -738,7 +750,7 @@ r.get('/view', requirePerm('reports', 'view'), h(async (req, res) => {
 // Sales report endpoint with total sale value, date filters (today default, 7, month, custom)
 // and permanent sales records retention even when invoices are deleted.
 r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
-  if (!mayReport(req, 'sales', 'view')) return fail(res, 403, "Your role can't open the Sales Report");
+  if (!mayReport(req, 'sales', 'view', true)) return fail(res, 403, "Your role can't open the Sales Report");
   const pad = (n) => String(n).padStart(2, '0');
   const fmtDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
@@ -872,7 +884,7 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
 r.post('/send', requirePerm('reports', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
-  if (!mayReport(req, b.type, 'create')) return fail(res, 403, `Your role can't email the ${REPORT_TYPES[b.type]}`);
+  if (!mayReport(req, b.type, 'create', await seesPrices(req))) return fail(res, 403, `Your role can't email the ${REPORT_TYPES[b.type]}`);
   const company = await getSetting('company');
   const report = await build(b, '$', req);
   const title = REPORT_TYPES[b.type];
