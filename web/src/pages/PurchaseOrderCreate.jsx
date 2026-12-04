@@ -7,6 +7,7 @@ import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import EmailPoModal from '../components/EmailPoModal.jsx';
 import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
+import { LocationSelect, OwnLocationNote, useLocationOptions } from '../components/Locations.jsx';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -293,10 +294,14 @@ function CreatedModal({ pos, onDone, onSent }) {
 
 export default function PurchaseOrderCreate() {
   // a Location Manager gets vendor names and dates from the history, never a cost (the server sends none)
-  const { seesPrices } = useAuth();
+  const { seesPrices, ownLocation } = useAuth();
   const navigate = useNavigate();
   const money = useMoney();
   const [params] = useSearchParams();
+  // where the order delivers: staff tied to a location order for it (the server sets it); others may choose
+  const locations = useLocationOptions();
+  const [locationId, setLocationId] = useState('');
+  const deliver = ownLocation ? {} : { locationId: locationId || null };
   const [mode, setMode] = useState('single'); // single = one vendor | split = one PO per vendor, picked from purchase history
   const [vendor, setVendor] = useState(null);
   const [orderDate, setOrderDate] = useState(today());
@@ -430,6 +435,7 @@ export default function PurchaseOrderCreate() {
         const { data, message } = await api.post('/purchase-orders/batch', {
           orderDate,
           notes,
+          ...deliver,
           orders: vendorGroups.map((g) => ({ vendorId: g.vendorId, items: g.lines.map(item) })),
         });
         toast.success(message);
@@ -445,7 +451,7 @@ export default function PurchaseOrderCreate() {
     if (!vendor?.id) return setErrors({ vendorId: 'Choose the vendor you are ordering from' });
     setSaving(true);
     try {
-      const { data } = await api.post('/purchase-orders', { vendorId: vendor.id, orderDate, notes, items: filled.map(item) });
+      const { data } = await api.post('/purchase-orders', { vendorId: vendor.id, orderDate, notes, ...deliver, items: filled.map(item) });
       toast.success(seesPrices ? `${data.poNumber} created · ${money(data.total)}` : `${data.poNumber} created`);
       navigate(`/admin/purchase-orders/view/${data.id}`);
     } catch (err) {
@@ -562,7 +568,13 @@ export default function PurchaseOrderCreate() {
           <Field label="Notes" htmlFor="po-notes">
             <input id="po-notes" maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Delivery date, terms..." />
           </Field>
+          {!ownLocation && (
+            <Field label="Deliver to" htmlFor="po-location" error={errors.locationId}>
+              <LocationSelect id="po-location" value={locationId} onChange={setLocationId} locations={locations} blank="Any location" />
+            </Field>
+          )}
         </div>
+        <OwnLocationNote label="Deliver to" />
       </div>
 
       {!split ? (

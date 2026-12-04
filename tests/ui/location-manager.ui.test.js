@@ -358,6 +358,8 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     assert.equal(await pg.getByText('When the new cost is higher than the old cost').count(), 0, 'no price rule');
     await noMoney('new receiving');
     await go('/admin/purchase-orders/new', pg);
+    await pg.getByTestId('own-location').getByText('UI Mgr Shop').waitFor();
+    assert.equal(await pg.locator('#po-location').count(), 0, 'no deliver-to picker: their location');
     await pg.getByRole('button', { name: 'Low Inventory' }).click();
     await pg.getByRole('button', { name: 'All quantities' }).click();
     await pg.getByLabel('Order quantity for UI Mgr Buy Widget').fill('2');
@@ -424,6 +426,26 @@ test("a tied clerk pays a vendor per receiving at their location, never on accou
   } finally {
     await pg.close();
   }
+});
+
+test('New Purchase Order: office staff choose where it delivers, or any location', async () => {
+  const id = await product('UI Mgr Deliver Widget', [[shop, 1]]);
+  const vendor = expectStatus(await api.post('/vendors', { name: 'UI Mgr Deliver Vendor' }), 201).data;
+  await go(`/admin/purchase-orders/new?vendorId=${vendor.id}`);
+  const pick = page.locator('#po-location');
+  await pick.waitFor();
+  assert.equal(await pick.inputValue(), '', 'any location to start');
+  assert.equal(await page.getByTestId('own-location').count(), 0);
+  await pick.selectOption({ label: 'UI Mgr Shop' });
+  await page.getByRole('button', { name: 'Low Inventory' }).click();
+  await page.getByRole('button', { name: 'All quantities' }).click();
+  await page.getByLabel('Order quantity for UI Mgr Deliver Widget').fill('2');
+  await page.getByRole('button', { name: 'Add to Order' }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.waitForURL(/purchase-orders\/view\//);
+  const row = (await srv.db.query(`SELECT location_id FROM purchase_orders WHERE items::text LIKE $1`, [`%${id}%`])).rows[0];
+  assert.equal(row.location_id, shop.id);
+  noProblems();
 });
 
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
