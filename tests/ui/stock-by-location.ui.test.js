@@ -177,6 +177,10 @@ test("a deleted invoice's stock coming back reads Invoice deleted in the product
   await back.waitFor();
   assert.match(await back.innerText(), /\+2/);
   assert.match(await back.innerText(), new RegExp(inv.invoiceNumber));
+  // the invoice is gone, so neither its sale nor its delete links to it
+  const rows = page.getByTestId('movement-row').filter({ hasText: inv.invoiceNumber });
+  assert.equal(await rows.count(), 2);
+  assert.equal(await rows.getByRole('link').count(), 0, 'plain text, no link to a missing invoice');
   noProblems();
 });
 
