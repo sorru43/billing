@@ -130,11 +130,15 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!rows.length) return fail(res, 404, 'Purchase order not found');
   const po = rows[0];
   // Current product data, so "Receive this PO" can fill the receiving screen.
+  // Someone who sees one location gets its count, as on search.
   const ids = po.items.map((i) => i.productId);
+  const scope = await stockScope(req);
   const products = ids.length
     ? (await query(
-        `SELECT id, name, barcode, cost, selling_price, top_customer_price, jobber_price, quantity FROM products WHERE id = ANY($1::uuid[])`,
-        [ids],
+        `SELECT p.id, p.name, p.barcode, p.cost, p.selling_price, p.top_customer_price, p.jobber_price,
+                ${scope ? ownQtySql('$2') : 'p.quantity'} AS quantity
+           FROM products p WHERE p.id = ANY($1::uuid[])`,
+        scope ? [ids, scope.id] : [ids],
       )).rows
     : [];
   const byId = Object.fromEntries(products.map((p) => [p.id, p]));

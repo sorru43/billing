@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, requireSuperAdmin, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
-import { buildLines, applyPriceRules, resolveCustomer, editProductOut, round2 } from '../invoiceLines.js';
+import { buildLines, applyPriceRules, resolveCustomer, editProducts, round2 } from '../invoiceLines.js';
 import { autoRates } from '../customerPrices.js';
 import { checkInvoiceRules, salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
@@ -161,11 +161,8 @@ r.get('/:id/edit', requirePerm('quotations', 'edit'), h(async (req, res) => {
   if (!q) return notFound(res);
   if (!OPEN_STATUSES.includes(q.status)) return fail(res, 422, `Quotation ${q.quote_number} is ${q.status}, so it can't be edited. Duplicate it instead.`);
   const ids = [...new Set((q.items || []).map((it) => it.productId).filter(Boolean))];
-  const { rows: products } = await query(
-    `SELECT p.*, m.name AS matrix_name FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
-  );
-  ok(res, { ...quoteOut(q), products: products.map(editProductOut) });
+  const products = await editProducts(req, ids);
+  ok(res, { ...quoteOut(q), products });
 }));
 
 // ---- create / edit ----------------------------------------------------------------------------------
@@ -421,11 +418,8 @@ r.get('/:id/convert-draft', requirePerm('quotation_convert', 'view'), requirePer
   const problem = convertProblem(q, await quotationSettings());
   if (problem) return fail(res, 422, problem);
   const ids = [...new Set((q.items || []).map((it) => it.productId).filter(Boolean))];
-  const { rows: products } = await query(
-    `SELECT p.*, m.name AS matrix_name FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
-  );
-  ok(res, { ...quoteOut(q), products: products.map(editProductOut) });
+  const products = await editProducts(req, ids);
+  ok(res, { ...quoteOut(q), products });
 }));
 
 export default r;

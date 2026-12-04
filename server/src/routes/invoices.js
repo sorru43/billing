@@ -13,7 +13,7 @@ import {
 } from '../balance.js';
 import { checkInvoiceRules, resolveProblems, recordPass, draftHash, salesRules } from '../rules.js';
 import { rememberPrices } from '../customerPrices.js';
-import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProductOut } from '../invoiceLines.js';
+import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
@@ -680,11 +680,8 @@ r.get('/:id/edit', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const returned = await returnsFor({ query }, inv.id);
   if (returned.length) return fail(res, 422, `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited`);
   const ids = [...new Set((inv.items || []).map((it) => it.productId).filter(Boolean))];
-  const { rows: products } = await query(
-    `SELECT p.*, m.name AS matrix_name FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
-  );
-  ok(res, { ...fullOut(inv), products: products.map(editProductOut) });
+  const products = await editProducts(req, ids);
+  ok(res, { ...fullOut(inv), products });
 }));
 
 // Staff tied to a location change stock there only, so an invoice sold elsewhere is not theirs to edit.
