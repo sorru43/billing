@@ -185,9 +185,11 @@ r.post('/adjust', requirePerm('stock_adjustments', 'create'), h(async (req, res)
   });
   if (result.status) return fail(res, result.status, result.message);
   if (result.errors) return fail(res, 422, 'Please fix the highlighted fields', result.errors);
+  // the product total counts every location: not for someone who sees one (stockScope)
+  const scoped = Boolean(await stockScope(req));
   ok(
     res,
-    { productId: b.productId, locationId: result.loc.id, locationName: result.loc.name, before: result.before, quantity: result.after, total: result.total },
+    { productId: b.productId, locationId: result.loc.id, locationName: result.loc.name, before: result.before, quantity: result.after, ...(scoped ? {} : { total: result.total }) },
     `${result.name} at ${result.loc.name}: ${result.before} → ${result.after}`,
     201,
   );

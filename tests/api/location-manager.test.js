@@ -408,10 +408,14 @@ describe('own stock', () => {
         permissions: { ...perms, products: { view: true, create: false, edit: true, delete: false }, stock_adjustments: { view: false, create: true, edit: false, delete: false } },
       }), 200);
       assert.equal((await mgr.put(`/products/${p.id}`, body)).status, 422, 'not with the right either');
-      expectStatus(await mgr.post('/stock/adjust', { productId: p.id, locationId: shop.id, change: 3, reason: 'Found in the back' }), 201);
+      const adjusted = expectStatus(await mgr.post('/stock/adjust', { productId: p.id, locationId: shop.id, change: 3, reason: 'Found in the back' }), 201).data;
+      assert.equal(adjusted.quantity, 8);
+      assert.equal(adjusted.total, undefined, 'no total across every location');
       assert.equal((await mgr.post('/stock/adjust', { productId: p.id, locationId: wh1.id, change: -1, reason: 'Lost' })).status, 403);
       const rows = (await srv.db.query(`SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0 ORDER BY quantity`, [p.id])).rows;
       assert.deepEqual(rows, [{ location_id: shop.id, quantity: 8 }, { location_id: wh1.id, quantity: 40 }]);
+      const office = expectStatus(await admin.post('/stock/adjust', { productId: p.id, locationId: wh1.id, change: 1, reason: 'Count' }), 201).data;
+      assert.equal(office.total, 49, 'the admin gets the total');
     } finally {
       expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
     }
