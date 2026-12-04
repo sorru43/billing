@@ -172,6 +172,17 @@ describe('stock lookup for the screen', () => {
     assert.deepEqual(list.map((x) => [x.id, x.available]), [[a.id, 4]], 'only what is there');
     assert.equal((await admin.get('/transfers/stock', { locationId: wh.id })).status, 422);
   });
+
+  test('every product of a brand with stock at the location', async () => {
+    const brand = expectStatus(await admin.post('/brands', { name: `Trf Brand ${Date.now().toString(36)}` }), 201).data;
+    const a = await product(3, wh);
+    const b = await product(0, wh);
+    const other = await product(2, wh);
+    await srv.db.query(`UPDATE products SET brand_id = $1 WHERE id = ANY($2::uuid[])`, [brand.id, [a.id, b.id]]);
+    const list = (await admin.get('/transfers/stock', { locationId: wh.id, brandId: brand.id })).data;
+    assert.deepEqual(list.map((x) => [x.id, x.available]), [[a.id, 3]], 'only the brand, only what is there');
+    assert.ok(!list.some((x) => x.id === other.id), 'another brand stays out');
+  });
 });
 
 describe('who may', () => {
