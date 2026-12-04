@@ -589,6 +589,41 @@ test('New Return tells a cashier whose location is turned off why restocking is 
   }
 });
 
+test('stock history links a receiving or transfer only where a tied clerk may open it, with every location shown', async () => {
+  const id = await product('UI Mgr History Widget', [[wh1, 10]]);
+  const v = expectStatus(await api.post('/vendors', { name: 'UI Mgr History Vendor' }), 201).data;
+  const receive = async (loc) => expectStatus(await api.post('/receivings', {
+    vendorId: v.id, vendorName: v.name, receivedDate: new Date().toISOString().slice(0, 10), priceRule: 'none', locationId: loc.id,
+    items: [{ productId: id, quantity: 1, cost: 5 }],
+  }), 201).data.receivingNumber;
+  const send = async (from, to) => expectStatus(await api.post('/transfers', {
+    fromLocationId: from.id, toLocationId: to.id, items: [{ productId: id, quantity: 1 }],
+  }), 201).data.transferNumber;
+  const [hereRcv, awayRcv, inbound, away] = [await receive(shop), await receive(wh1), await send(wh1, shop), await send(wh1, main)];
+  const clerk = await fx.staff(api, srv.url, { products: { view: true }, receiving: { view: true }, transfers: { view: true }, invoices: { create: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, clerk.username]);
+  expectStatus(await api.put('/settings/inventory', { staffSeeAllLocations: true }), 200);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, clerk.username, clerk.password);
+    await go(`/admin/products/stock/${id}`, pg);
+    const history = pg.getByTestId('movement-row');
+    await history.filter({ hasText: away }).first().waitFor();
+    const links = async (n) => pg.getByTestId('movement-row').getByRole('link', { name: n, exact: true }).count();
+    assert.equal(await links(hereRcv), 1, 'received at their shop');
+    assert.equal(await links(awayRcv), 0, 'received at the warehouse: plain text');
+    assert.equal(await links(inbound), 2, 'into their shop: both ends link');
+    assert.equal(await links(away), 0, 'neither end theirs');
+    await history.getByRole('link', { name: inbound, exact: true }).first().click();
+    await pg.getByText(inbound).first().waitFor();
+    assert.ok(!(await pg.getByText('not found', { exact: false }).count()), 'the transfer opens');
+    noProblems(pg);
+  } finally {
+    await pg.close();
+    expectStatus(await api.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);

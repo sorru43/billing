@@ -15,10 +15,15 @@ const selectCls = 'border border-gray-300 rounded-md px-2 py-1.5 text-sm bg-whit
 const signed = (n) => (n > 0 ? `+${n}` : String(n).replace('-', '−'));
 const lowBadge = <span className="inline-flex px-2 py-0.5 rounded-sm text-xs font-medium bg-amber-100 text-amber-800">Low stock</span>;
 
+// Staff tied to a location open a receiving there only, and a transfer with either end there
+// (server receivings.js GET /:id, transfers.js loadTransfer); others get the number as plain text.
+const opensAt = (m) => (m.refType === 'receiving' ? [m.locationId] : m.refType === 'transfer' ? m.transferEnds || [m.locationId] : null);
+
 function Reference({ m }) {
-  const { can } = useAuth();
+  const { can, ownLocation } = useAuth();
   const [path, slug] = REF_PATHS[m.refType] || [];
-  if (path && m.refId && can(slug, 'view')) return <Link to={`/admin/${path}/view/${m.refId}`} className="text-purple-600 font-semibold">{m.refNumber || 'Open'}</Link>;
+  const ends = opensAt(m);
+  if (path && m.refId && can(slug, 'view') && (!ownLocation || !ends || ends.includes(ownLocation))) return <Link to={`/admin/${path}/view/${m.refId}`} className="text-purple-600 font-semibold">{m.refNumber || 'Open'}</Link>;
   return m.refNumber || '—';
 }
 

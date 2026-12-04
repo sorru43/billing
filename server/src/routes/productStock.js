@@ -92,8 +92,10 @@ r.get('/:id/movements', requirePerm('products', 'view'), h(async (req, res) => {
   const where = whereSql();
   const total = (await query(`SELECT count(*)::int n FROM stock_movements m ${where}`, params)).rows[0].n;
   const { rows } = await query(
-    `SELECT m.*, l.name AS location_name, trim(concat(u.first_name, ' ', u.last_name)) AS user_name
+    `SELECT m.*, l.name AS location_name, trim(concat(u.first_name, ' ', u.last_name)) AS user_name,
+            t.from_location_id AS transfer_from, t.to_location_id AS transfer_to
        FROM stock_movements m JOIN locations l ON l.id = m.location_id LEFT JOIN users u ON u.id = m.user_id
+       LEFT JOIN stock_transfers t ON m.ref_type = 'transfer' AND t.id = m.ref_id
       ${where} ORDER BY m.created_at DESC, m.id LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
@@ -101,6 +103,8 @@ r.get('/:id/movements', requirePerm('products', 'view'), h(async (req, res) => {
     movements: rows.map((m) => ({
       id: m.id, locationId: m.location_id, locationName: m.location_name, delta: m.delta, balanceAfter: m.balance_after,
       reason: m.reason, note: m.note, refType: m.ref_type, refId: m.ref_id, refNumber: m.ref_number,
+      // both ends, so the page links a transfer only for staff who may open it (transfers.js loadTransfer)
+      transferEnds: m.transfer_from ? [m.transfer_from, m.transfer_to] : undefined,
       userName: m.user_name || '', createdAt: m.created_at,
     })),
     pagination: pagination(total, page, limit),
