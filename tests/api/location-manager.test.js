@@ -1012,7 +1012,8 @@ describe('staff tied to a location', () => {
     const elsewhere = expectStatus(await admin.post('/users', {
       firstName: 'Far', username: `mgrfar${seq++}`, password: 'Far-Away-12345', roleId: cashierRole.id, status: true, locationId: shop2.id,
     }), 201).data;
-    const mgr = await fx.locationManager(admin, srv.url, shop, { users: { view: true, create: true, edit: true }, locations: { view: true, edit: true } });
+    const mgr = await tied(shop, { users: { view: true, create: true, edit: true }, locations: { view: true, edit: true } });
+    mgr.restore = async () => {};
     try {
       const add = (extra) => mgr.post('/users', { firstName: 'Twin', username: `mgrtwin${seq++}`, password: 'Twin-Probe-12345', roleId: cashierRole.id, status: true, ...extra });
       const twin = await add({ roleId: managerRoleId, locationId: shop2.id });
@@ -1041,6 +1042,47 @@ describe('staff tied to a location', () => {
     }
     const listed = (await admin.get('/users', { search: elsewhere.username })).data.users[0];
     assert.equal(listed.locationName, 'Mgr Shop Two');
+  });
+
+  test("a Location Manager given every Users right adds or changes no login but their own", async () => {
+    const NO_LOGINS = "A Location Manager can't add or change logins; ask office staff";
+    const clerkRole = expectStatus(await admin.post('/roles', { roleName: `Mgr Clerk Role ${seq++}`, status: true }), 201).data;
+    const clerk = expectStatus(await admin.post('/users', {
+      firstName: 'Near', username: `mgrnear${seq++}`, password: 'Near-By-123456', roleId: clerkRole.id, status: true, locationId: shop.id,
+    }), 201).data;
+    const mgr = await fx.locationManager(admin, srv.url, shop, { users: { view: true, create: true, edit: true, delete: true } });
+    try {
+      const calls = [
+        ['create', () => mgr.post('/users', { firstName: 'New', username: `mgrnew${seq++}`, password: 'New-Login-12345', roleId: clerkRole.id, status: true, locationId: shop.id })],
+        ['edit', () => mgr.put(`/users/${clerk.id}`, { firstName: 'Renamed', username: clerk.username, roleId: clerkRole.id, status: true })],
+        ['reset', () => mgr.put(`/users/${clerk.id}/password`, { password: 'Taken-Over-12345' })],
+        ['delete', () => mgr.del(`/users/${clerk.id}`)],
+      ];
+      for (const [what, call] of calls) {
+        const r = await call();
+        assert.equal(r.status, 403, what);
+        assert.equal(r.message, NO_LOGINS, what);
+      }
+      const row = (await srv.db.query(`SELECT first_name, token_version FROM users WHERE id = $1`, [clerk.id])).rows[0];
+      assert.equal(row.first_name, 'Near', 'the clerk is unchanged');
+      assert.ok((await mgr.get('/roles/options')).data.every((x) => !x.assignable), 'no role to give');
+      const me = (await mgr.get('/auth/me')).data.user;
+      expectStatus(await mgr.put(`/users/${me.id}`, { firstName: 'Own', username: me.username, roleId: me.roleId, status: true, locationId: shop.id }), 200, 'their own profile');
+    } finally {
+      await mgr.restore();
+    }
+  });
+
+  test("billing ticked on the Location Manager role makes no billing role theirs to give", async () => {
+    const billing = expectStatus(await admin.post('/roles', { roleName: `Mgr Billing Role ${seq++}`, status: true }), 201).data;
+    expectStatus(await admin.put(`/roles/${billing.id}/permissions`, { permissions: { invoices: { view: false, create: true, edit: false, delete: false } } }), 200);
+    const mgr = await fx.locationManager(admin, srv.url, shop, { users: { view: true, create: true }, invoices: { create: true } });
+    try {
+      const opts = expectStatus(await mgr.get('/roles/options'), 200).data;
+      assert.equal(opts.find((x) => x.id === billing.id).assignable, false, 'the role holds a right they never hold');
+    } finally {
+      await mgr.restore();
+    }
   });
 
   test('someone who may only manage users gets the location list', async () => {

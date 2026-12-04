@@ -13,23 +13,22 @@ import { ownLocation, untiedOnly } from '../locationScope.js';
 const r = Router();
 const TIED_NO = untiedOnly('Only an admin or office staff can change roles');
 
-// The roles a user tied to a location may give (routes/users.js): those with no right their own role
-// lacks, compared per module and action, and never the Location Manager role. null = any role.
+// The roles a user tied to a location may give (routes/users.js): those with no right the user lacks,
+// compared per module and action with the rights they hold (auth.js loadPermissions, so what a Location
+// Manager's role was given but they never hold counts as lacking), and never the Location Manager role.
+// A Location Manager gives none: they make no logins. null = any role.
 export async function assignableRoleIds(req) {
   if (!ownLocation(req)) return null;
+  if (req.user.is_location_manager === true) return new Set();
   const managerRole = await getSetting('location_manager_role');
-  const { rows } = await query(
-    `SELECT r.id FROM roles r
-      WHERE NOT EXISTS (
-        SELECT 1 FROM role_permissions t
-          LEFT JOIN role_permissions m ON m.role_id = $1 AND m.module_slug = t.module_slug
-               AND EXISTS (SELECT 1 FROM roles mr WHERE mr.id = $1 AND mr.status)
-         WHERE t.role_id = r.id
-           AND ((t.can_view AND NOT coalesce(m.can_view, false)) OR (t.can_create AND NOT coalesce(m.can_create, false))
-             OR (t.can_edit AND NOT coalesce(m.can_edit, false)) OR (t.can_delete AND NOT coalesce(m.can_delete, false))))`,
-    [req.user.role_id],
-  );
-  return new Set(rows.map((x) => x.id).filter((id) => id !== managerRole));
+  const held = (slug, action) => Boolean(req.permissions?.[slug]?.[action]);
+  const stronger = new Set();
+  for (const t of (await query(`SELECT role_id, module_slug, can_view, can_create, can_edit, can_delete FROM role_permissions`)).rows) {
+    if ((t.can_view && !held(t.module_slug, 'view')) || (t.can_create && !held(t.module_slug, 'create'))
+      || (t.can_edit && !held(t.module_slug, 'edit')) || (t.can_delete && !held(t.module_slug, 'delete'))) stronger.add(t.role_id);
+  }
+  const { rows } = await query(`SELECT id FROM roles`);
+  return new Set(rows.map((x) => x.id).filter((id) => id !== managerRole && !stronger.has(id)));
 }
 const schema = z.object({
   roleName: z.string().trim().min(1, 'Role name is required').max(100),

@@ -115,6 +115,11 @@ const ADMIN_MAKES_MANAGERS = 'Only an admin can make a Location Manager';
 const WITHIN_RIGHTS = 'You can only give a role with rights you have yourself';
 const STRONGER_STAFF = 'You can only change staff whose rights you have yourself';
 
+// A Location Manager runs stock: they add, change, reset or delete no login but their own profile and
+// password, whatever Users rights their role was given.
+const NO_LOGINS = "A Location Manager can't add or change logins; ask office staff";
+const managerOnOthers = (req, id) => req.user.user_type !== 1 && req.user.is_location_manager === true && id !== req.user.id;
+
 // A Location Manager not tied to a location would see every location's stock.
 const NEEDS_LOCATION = 'A Location Manager must be tied to a location';
 async function isManagerRole(roleId) {
@@ -132,6 +137,7 @@ export async function insertUser(db, b) {
 }
 
 r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
+  if (managerOnOthers(req, null)) return fail(res, 403, NO_LOGINS);
   const b = validate(createSchema, req.body, res);
   if (!b) return;
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
@@ -167,6 +173,7 @@ const NOT_FOUND = { status: 404, message: 'User not found' };
 
 r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
+  if (managerOnOthers(req, req.params.id)) return fail(res, 403, NO_LOGINS);
   const b = validate(updateSchema, req.body, res);
   if (!b) return;
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
@@ -225,6 +232,7 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
 // everywhere, so the new password is needed on their next sign-in.
 r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
+  if (managerOnOthers(req, req.params.id)) return fail(res, 403, NO_LOGINS);
   const b = validate(z.object({ password }), req.body, res);
   if (!b) return;
   const hash = await bcrypt.hash(b.password, 12);
@@ -246,6 +254,7 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
 
 r.delete('/:id', requirePerm('users', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
+  if (managerOnOthers(req, req.params.id)) return fail(res, 403, NO_LOGINS);
   if (req.params.id === req.user.id) return fail(res, 422, 'You cannot delete your own account');
   const result = await tx(async (client) => {
     const stored = await lockUser(client, req.params.id);
