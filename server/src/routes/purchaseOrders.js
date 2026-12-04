@@ -236,14 +236,17 @@ r.post('/:id/email', requirePerm('receiving', 'view'), h(async (req, res) => {
   const po = rows[0];
   const company = await getSetting('company');
   try {
-    const pdf = await purchaseOrderPdf(po, { company: po.v_company, email: po.v_email, phone: po.v_phone, address: po.v_address }, company);
+    // a Location Manager given these rights sends quantities only (locationScope.js seesPrices)
+    const prices = seesPrices(req);
+    const pdf = await purchaseOrderPdf(po, { company: po.v_company, email: po.v_email, phone: po.v_phone, address: po.v_address }, company, { prices });
     const from = company.companyName || 'us';
     const units = po.items.reduce((a, i) => a + i.quantity, 0);
+    const total = prices ? `, total $${Number(po.total).toFixed(2)}` : '';
     await sendMail({
       to: to.data,
       subject: `Purchase Order ${po.po_number} from ${from}`,
-      text: `Hello ${po.vendor_name},\n\nPlease find attached purchase order ${po.po_number} (${po.items.length} items, ${units} units, total $${Number(po.total).toFixed(2)}).\n${po.notes ? `\nNotes: ${po.notes}\n` : ''}\nPlease confirm availability and delivery date.\n\nThank you,\n${from}`,
-      html: `<p>Hello ${escapeHtml(po.vendor_name)},</p><p>Please find attached purchase order <b>${escapeHtml(po.po_number)}</b> (${po.items.length} items, ${units} units, total <b>$${Number(po.total).toFixed(2)}</b>).</p>${po.notes ? `<p><b>Notes:</b> ${escapeHtml(po.notes)}</p>` : ''}<p>Please confirm availability and delivery date.</p><p>Thank you,<br>${escapeHtml(from)}</p>`,
+      text: `Hello ${po.vendor_name},\n\nPlease find attached purchase order ${po.po_number} (${po.items.length} items, ${units} units${total}).\n${po.notes ? `\nNotes: ${po.notes}\n` : ''}\nPlease confirm availability and delivery date.\n\nThank you,\n${from}`,
+      html: `<p>Hello ${escapeHtml(po.vendor_name)},</p><p>Please find attached purchase order <b>${escapeHtml(po.po_number)}</b> (${po.items.length} items, ${units} units${prices ? `, total <b>$${Number(po.total).toFixed(2)}</b>` : ''}).</p>${po.notes ? `<p><b>Notes:</b> ${escapeHtml(po.notes)}</p>` : ''}<p>Please confirm availability and delivery date.</p><p>Thank you,<br>${escapeHtml(from)}</p>`,
       attachments: [{ filename: `${po.po_number}.pdf`, content: pdf, contentType: 'application/pdf' }],
     });
   } catch (e) {
