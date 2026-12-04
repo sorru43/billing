@@ -51,3 +51,23 @@ test("a Location Manager's emailed purchase order has quantities but no cost, li
     await mgr.restore();
   }
 });
+
+test('the emailed purchase order says where it delivers, with the address, and nothing when it goes anywhere', async () => {
+  const depot = expectStatus(await admin.post('/locations', {
+    code: 'MAILDEP', name: 'Mail Depot', type: 'warehouse', addressLine1: '12 Dock Road', city: 'Springfield', state: 'IL', postalCode: '62701',
+  }), 201).data;
+  const p = await fx.product(admin, { name: 'Mail Deliver Widget', quantity: 0, cost: 2 });
+  const v = expectStatus(await admin.post('/vendors', { name: 'Mail Deliver Vendor', email: 'vendor@test.local' }), 201).data;
+  const pdfOf = async (extra) => {
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }], ...extra }), 201).data;
+    expectStatus(await admin.post(`/purchase-orders/${po.id}/email`, { to: 'vendor@test.local' }), 200, 'emailed');
+    return (await pdfPages(attachmentBytes(smtp.mails.at(-1), /filename="?PO_\d+\.pdf/))).map((pg) => pg.text).join('\n');
+  };
+  const there = await pdfOf({ locationId: depot.id });
+  assert.match(there, /Deliver To/);
+  assert.match(there, /Mail Depot/);
+  assert.match(there, /12 Dock Road/);
+  assert.match(there, /Springfield, IL, 62701/);
+  const anywhere = await pdfOf({});
+  assert.doesNotMatch(anywhere, /Deliver To|Mail Depot/);
+});

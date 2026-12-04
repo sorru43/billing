@@ -1673,6 +1673,13 @@ describe('staff tied to a location', () => {
     assert.equal((await srv.db.query(`SELECT status FROM purchase_orders WHERE id = $1`, [po.id])).rows[0].status, 'open');
     const office = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
     assert.equal((await srv.db.query(`SELECT location_id FROM purchase_orders WHERE id = $1`, [office.id])).rows[0].location_id, null, 'the office may still order for anywhere');
+
+    // where each delivers is said after ordering: on the order and on the list
+    assert.equal(expectStatus(await clerk.get(`/purchase-orders/${po.id}`), 200).data.locationName, 'Mgr Shop');
+    assert.equal(expectStatus(await admin.get(`/purchase-orders/${office.id}`), 200).data.locationName, null);
+    const rows = expectStatus(await admin.get('/purchase-orders', { vendorId: v.id, limit: 100 }), 200).data.purchaseOrders;
+    assert.equal(rows.find((x) => x.id === po.id).locationName, 'Mgr Shop');
+    assert.equal(rows.find((x) => x.id === office.id).locationName, null);
   });
 
   test("tied staff pay only their own location's receivings, and the vendor statement lists only those", async () => {

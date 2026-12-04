@@ -722,7 +722,8 @@ async function classicInvoicePdf(inv, company, { pending = [], watermark = null 
 
 // Purchase order sent to a vendor: our company as the buyer, priced at cost. prices false (a Location
 // Manager sending it): quantities only, with no cost, line totals or order total.
-export async function purchaseOrderPdf(po, vendor, company, { prices = true } = {}) {
+// deliverTo: the location row the order delivers to, or null (no Deliver To block).
+export async function purchaseOrderPdf(po, vendor, company, { prices = true, deliverTo = null } = {}) {
   const sym = '$';
   const doc = newDoc();
   const L = doc.page.margins.left;
@@ -748,6 +749,13 @@ export async function purchaseOrderPdf(po, vendor, company, { prices = true } = 
     .text([vendor.company, vendor.address, vendor.email, vendor.phone].filter(Boolean).join('\n'), { width: W / 2 });
 
   let y = Math.max(doc.y, leftEnd, boxY + 80) + 16;
+  if (deliverTo) {
+    doc.font('bold').fontSize(11).fillColor(RED).text('Deliver To', L, y);
+    doc.font('body').fontSize(10).fillColor('#111111').text(deliverTo.name, L, y + 16, { width: W / 2 - 10 });
+    const city = [deliverTo.city, deliverTo.state, deliverTo.postal_code].filter(Boolean).join(', ');
+    doc.fillColor(GRAY).text([deliverTo.address_line1, deliverTo.address_line2, city, deliverTo.phone].filter(Boolean).join('\n'), { width: W / 2 - 10 });
+    y = doc.y + 16;
+  }
   y = table(doc, {
     startY: y,
     columns: [

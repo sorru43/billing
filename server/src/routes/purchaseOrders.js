@@ -87,7 +87,7 @@ async function insertPo(client, { vendorId, orderDate, notes, locationId, fixedL
 const listOut = (x) => ({
   id: x.id, poNumber: x.po_number, vendorId: x.vendor_id, vendorName: x.vendor_name, orderDate: x.order_date,
   status: x.status, total: Number(x.total), itemCount: Array.isArray(x.items) ? x.items.length : 0,
-  receivingId: x.receiving_id, locationId: x.location_id || null, createdAt: x.created_at, emailedAt: x.emailed_at || null, emailedTo: x.emailed_to || '',
+  receivingId: x.receiving_id, locationId: x.location_id || null, locationName: x.location_name || null, createdAt: x.created_at, emailedAt: x.emailed_at || null, emailedTo: x.emailed_to || '',
 });
 
 r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
@@ -116,7 +116,8 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM purchase_orders ${where}`, params)).rows[0].n;
   const { rows } = await query(
-    `SELECT * FROM purchase_orders ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+    `SELECT po.*, (SELECT l.name FROM locations l WHERE l.id = po.location_id) AS location_name
+       FROM purchase_orders po ${where} ORDER BY po.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
   const shown = seesPrices(req) ? listOut : (x) => withoutCosts(listOut(x));
@@ -128,10 +129,11 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   const own = ownLocation(req);
   const { rows } = await query(
     `SELECT po.*, v.company AS vendor_company, v.email AS vendor_email, v.phone AS vendor_phone, v.address AS vendor_address,
-            rc.receiving_number
+            rc.receiving_number, l.name AS location_name
        FROM purchase_orders po
        LEFT JOIN vendors v ON v.id = po.vendor_id
        LEFT JOIN receivings rc ON rc.id = po.receiving_id
+       LEFT JOIN locations l ON l.id = po.location_id
       WHERE po.id = $1 ${own ? 'AND (po.location_id = $2 OR po.location_id IS NULL)' : ''}`,
     own ? [req.params.id, own] : [req.params.id],
   );
@@ -274,10 +276,12 @@ r.post('/:id/email', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!rows.length) return fail(res, 404, 'Purchase order not found');
   const po = rows[0];
   const company = await getSetting('company');
+  // where it delivers, with the address, for the vendor (none: wherever the order says, or as agreed)
+  const deliverTo = po.location_id ? (await query(`SELECT * FROM locations WHERE id = $1`, [po.location_id])).rows[0] || null : null;
   try {
     // a Location Manager given these rights sends quantities only (locationScope.js seesPrices)
     const prices = seesPrices(req);
-    const pdf = await purchaseOrderPdf(po, { company: po.v_company, email: po.v_email, phone: po.v_phone, address: po.v_address }, company, { prices });
+    const pdf = await purchaseOrderPdf(po, { company: po.v_company, email: po.v_email, phone: po.v_phone, address: po.v_address }, company, { prices, deliverTo });
     const from = company.companyName || 'us';
     const units = po.items.reduce((a, i) => a + i.quantity, 0);
     const total = prices ? `, total $${Number(po.total).toFixed(2)}` : '';
