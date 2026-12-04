@@ -161,7 +161,7 @@ function InventorySettings({ editable }) {
       {allow !== null && (
         <div className="flex items-start justify-between gap-6 mt-5 pt-5 border-t border-gray-100">
           <div>
-            <p className="font-semibold text-gray-950">Staff tied to a location see every location's stock</p>
+            <p className="font-semibold text-gray-950">Billing staff tied to a location see every location's stock</p>
             <p className="text-sm text-gray-500 mt-1">
               When off, staff who make invoices and are tied to a shop or warehouse see only the stock there. Location Managers always see only their own location.
             </p>
