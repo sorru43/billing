@@ -677,6 +677,8 @@ r.get('/:id/edit', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'edit')) return fail(res, 403, noAccessMessage(inv.status, 'edit'));
   if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
+  const elsewhere = await madeElsewhere({ query }, req, inv);
+  if (elsewhere) return fail(res, 403, elsewhere);
   const returned = await returnsFor({ query }, inv.id);
   if (returned.length) return fail(res, 422, `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited`);
   const ids = [...new Set((inv.items || []).map((it) => it.productId).filter(Boolean))];
