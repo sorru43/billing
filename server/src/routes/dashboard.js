@@ -28,11 +28,13 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
     data.stockLocation = scope;
     const counts = (await query(`SELECT count(*)::int total,
         count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
-        count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock,
-        COALESCE(sum(GREATEST(${qty},0) * p.cost),0) stock_value
+        count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock
       FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
-    // stock value is at cost: not for those who don't see prices
-    if (!(await seesPrices(req))) delete counts.stock_value;
+    // stock value is at cost, so not for those who don't see prices; like the Inventory report it takes
+    // turned-off products too, since their stock is still on the shelf
+    if (await seesPrices(req)) {
+      counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(${qty},0) * p.cost),0) v FROM ${from}`, scopeParams)).rows[0].v;
+    }
     data.products = counts;
     data.lowStock = (await query(
       `SELECT p.id, p.name, ${qty} AS quantity, ${alert} AS alert_level FROM ${from}
