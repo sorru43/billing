@@ -390,3 +390,33 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     await mgr.restore();
   }
 });
+
+test('staff without the Dashboard but with Stock by Location land on it', async () => {
+  const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, s.username, s.password);
+    await go('/admin', pg);
+    await pg.waitForURL(/\/admin\/stock$/);
+    noProblems(pg);
+  } finally {
+    await pg.close();
+  }
+});
+
+test('a Location Manager given every Users right gets no New User, Edit, Change Password or Delete', async () => {
+  const all = { view: true, create: true, edit: true, delete: true };
+  const mgr = await fx.locationManager(api, srv.url, shop, { users: all });
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, mgr.username, 'Manager-Test-12345');
+    await go('/admin/users', pg);
+    await row(mgr.username, pg).first().waitFor();
+    assert.equal(await pg.getByRole('button', { name: 'New User' }).count(), 0, 'no New User');
+    assert.equal(await pg.locator('main').getByRole('button', { name: /Actions|More/ }).count(), 0, 'no row actions');
+    noProblems(pg);
+  } finally {
+    await pg.close();
+    await mgr.restore();
+  }
+});

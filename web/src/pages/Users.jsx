@@ -16,7 +16,10 @@ const makePassword = () => {
 };
 
 export default function Users() {
-  const { can, user: me, ownLocation } = useAuth();
+  const { can: canDo, user: me, ownLocation, seesPrices } = useAuth();
+  // a Location Manager (the one role without prices) adds or changes no login, whatever their role holds
+  // (server users.js); their own profile and password are under Profile
+  const can = (slug, action = 'view') => canDo(slug, action) && (action === 'view' || seesPrices);
   const list = useList('/users', 'users');
   const [roles, setRoles] = useState([]);
   const locations = useLocationOptions();
