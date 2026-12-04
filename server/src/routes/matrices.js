@@ -4,7 +4,8 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
-import { setTotalStock, receiveLocation } from '../stock.js';
+import { setTotalStock, setStockAt, receiveLocation } from '../stock.js';
+import { stockScope, ownQtySql } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
 // variant is stored as an ordinary product row (matrix_id, option1, option2), so
@@ -114,7 +115,7 @@ const outVariant = (p) => ({
   option1: p.option1,
   option2: p.option2,
   barcode: p.barcode || '',
-  quantity: p.quantity,
+  quantity: p.own_qty ?? p.quantity,
   cost: p.cost,
   selling_price: p.selling_price,
   top_customer_price: p.top_customer_price,
@@ -124,14 +125,18 @@ const outVariant = (p) => ({
   low_stock_alert: p.low_stock_alert,
 });
 
-async function loadMatrix(id, db = { query }) {
-  const { rows } = await db.query(
+// locationId: variant quantities are what that location holds instead of the totals.
+export async function loadMatrix(id, { locationId = null } = {}) {
+  const { rows } = await query(
     `SELECT m.*, c.name AS category_name, b.name AS brand_name FROM product_matrices m
        LEFT JOIN categories c ON c.id = m.category_id LEFT JOIN brands b ON b.id = m.brand_id WHERE m.id = $1`,
     [id],
   );
   if (!rows.length) return null;
-  const { rows: variants } = await db.query(`SELECT * FROM products WHERE matrix_id = $1 ORDER BY created_at, name`, [id]);
+  const { rows: variants } = await query(
+    `SELECT p.*${locationId ? `, ${ownQtySql('$2')} AS own_qty` : ''} FROM products p WHERE p.matrix_id = $1 ORDER BY p.created_at, p.name`,
+    locationId ? [id, locationId] : [id],
+  );
   return { ...outMatrix(rows[0]), variants: variants.map(outVariant) };
 }
 
@@ -140,13 +145,15 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const params = search ? [likeEscape(search)] : [];
   const where = search ? `WHERE m.name ILIKE $1 OR c.name ILIKE $1 OR m.attr1_name ILIKE $1 OR m.attr2_name ILIKE $1` : '';
   const total = (await query(`SELECT count(*)::int n FROM product_matrices m LEFT JOIN categories c ON c.id = m.category_id ${where}`, params)).rows[0].n;
+  const scope = await stockScope(req);
+  const qty = scope ? ownQtySql(`$${params.length + 1}`) : 'p.quantity';
   const { rows } = await query(
     `SELECT m.*, c.name AS category_name,
             (SELECT count(*)::int FROM products p WHERE p.matrix_id = m.id) AS variant_count,
-            (SELECT coalesce(sum(quantity), 0)::int FROM products p WHERE p.matrix_id = m.id) AS total_qty
+            (SELECT coalesce(sum(${qty}), 0)::int FROM products p WHERE p.matrix_id = m.id) AS total_qty
        FROM product_matrices m LEFT JOIN categories c ON c.id = m.category_id
        ${where} ORDER BY m.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
-    params,
+    scope ? [...params, scope.id] : params,
   );
   ok(res, {
     matrices: rows.map((m) => ({ ...outMatrix(m), variantCount: m.variant_count, totalQty: m.total_qty })),
@@ -158,14 +165,14 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
 r.get('/:id/grid', h(async (req, res) => {
   if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   if (!isUuid(req.params.id)) return fail(res, 404, 'Matrix item not found');
-  const m = await loadMatrix(req.params.id);
+  const m = await loadMatrix(req.params.id, { locationId: (await stockScope(req))?.id });
   if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
   ok(res, m);
 }));
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Matrix item not found');
-  const m = await loadMatrix(req.params.id);
+  const m = await loadMatrix(req.params.id, { locationId: (await stockScope(req))?.id });
   if (!m) return fail(res, 404, 'Matrix item not found');
   ok(res, m);
 }));
@@ -182,7 +189,8 @@ function pgError(e, res) {
 }
 
 // Create or update the matrix row and sync its variants in one transaction.
-async function save(client, b, id, isAdmin, userId) {
+// ownLocation: the variant quantities typed are that location's counts (a user who sees one location).
+async function save(client, b, id, isAdmin, userId, ownLocation = null) {
   const vals = [b.name, b.category_id, b.description, b.status, b.attr1_name, JSON.stringify(b.attr1_values), b.attr2_name,
     JSON.stringify(b.attr2_values), b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.brand_id, b.low_stock_alert];
   let matrixId = id;
@@ -216,7 +224,8 @@ async function save(client, b, id, isAdmin, userId) {
   await client.query(`UPDATE products SET barcode = NULL, option1 = id::text, option2 = '' WHERE matrix_id = $1`, [matrixId]);
 
   // Variant quantities are totals: the difference goes to the default receive location.
-  const stockLoc = b.variants.some((v) => v.quantity !== undefined) ? (await receiveLocation(client, null)).id : null;
+  const stockLoc = b.variants.some((v) => v.quantity !== undefined) ? ownLocation || (await receiveLocation(client, null)).id : null;
+  const setStock = ownLocation ? setStockAt : setTotalStock;
   for (const v of b.variants) {
     const params = [variantName(b.name, v.option1, v.option2), v.cost, v.selling_price, v.top_customer_price, v.jobber_price,
       v.barcode || null, b.description, b.category_id, v.status, matrixId, v.option1, v.option2, b.brand_id, v.low_stock_alert];
@@ -237,7 +246,7 @@ async function save(client, b, id, isAdmin, userId) {
       )).rows[0].id;
     }
     if (v.quantity !== undefined && v.quantity !== null && stockLoc) {
-      await setTotalStock(client, { productId, locationId: stockLoc, quantity: v.quantity, reason: v.id ? 'adjustment' : 'opening', userId });
+      await setStock(client, { productId, locationId: stockLoc, quantity: v.quantity, reason: v.id ? 'adjustment' : 'opening', userId });
     }
   }
   return { id: matrixId };
@@ -250,10 +259,11 @@ async function handleSave(req, res, id) {
     return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (b.brand_id && !(await query(`SELECT 1 FROM brands WHERE id=$1`, [b.brand_id])).rowCount)
     return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
+  const scope = await stockScope(req);
   let result;
   try {
     result = await tx(async (client) => {
-      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id);
+      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, scope?.id);
       if (!out.id) throw Object.assign(new Error('abort'), { result: out });
       return out;
     });

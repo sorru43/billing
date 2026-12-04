@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowRightLeft, Pencil, Power, Star, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Pencil, Power, Star, Trash2, UserPlus } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls } from '../components/ui.jsx';
@@ -11,7 +11,7 @@ import { useList } from '../components/useList.js';
 // off or deleted. A location with any history is turned off instead of deleted.
 const EMPTY = {
   code: '', name: '', type: 'shop', addressLine1: '', addressLine2: '', city: '', state: '', postalCode: '', country: 'USA',
-  phone: '', email: '', contactPerson: '', mapUrl: '', openingHours: '', canSell: true, notes: '', status: true,
+  phone: '', email: '', contactPerson: '', managerUserId: '', mapUrl: '', openingHours: '', canSell: true, notes: '', status: true,
 };
 const selectCls = 'border border-gray-300 rounded-md px-2 py-1.5 text-sm bg-white';
 
@@ -19,11 +19,13 @@ function LocationFormModal({ location, onClose, onSaved }) {
   const [f, setF] = useState(EMPTY);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [managers, setManagers] = useState([]);
   const editing = Boolean(location?.id);
   useEffect(() => {
     if (!location) return;
     setErrors({});
     setF(editing ? { ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, location[k] ?? EMPTY[k]])) } : EMPTY);
+    api.get('/locations/managers').then((r) => setManagers(r.data)).catch(() => setManagers([]));
   }, [location, editing]);
   if (!location) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -38,6 +40,8 @@ function LocationFormModal({ location, onClose, onSaved }) {
     setErrors({});
     try {
       const body = { ...f, canSell: f.type === 'shop' ? true : f.canSell };
+      // Left out when unchanged, so a manager who has since been disabled stays on the location.
+      if (editing && (f.managerUserId || '') === (location.managerUserId || '')) delete body.managerUserId;
       const r = editing ? await api.put(`/locations/${location.id}`, body) : await api.post('/locations', body);
       toast.success(r.message);
       onSaved();
@@ -77,6 +81,18 @@ function LocationFormModal({ location, onClose, onSaved }) {
           {text('email', 'Email', { type: 'email', maxLength: 200 })}
           {text('contactPerson', 'Contact person', { maxLength: 120 })}
         </div>
+        <Field label="Manager" htmlFor="loc-manager" error={errors.managerUserId}>
+          <select id="loc-manager" value={f.managerUserId || ''} onChange={set('managerUserId')} className={`${inputCls} bg-white`}>
+            <option value="">No manager</option>
+            {managers.map((u) => (
+              <option key={u.id} value={u.id}>{u.name}{u.login ? ` (${u.login})` : ''}{u.roleName ? ` · ${u.roleName}` : ''}</option>
+            ))}
+            {editing && location.managerUserId && !managers.some((u) => u.id === location.managerUserId) && (
+              <option value={location.managerUserId}>{location.managerName || 'Current manager'} (disabled)</option>
+            )}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">Active users. Their login is tied to a location on the Users screen, or use "Create manager login" in the list.</p>
+        </Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {text('mapUrl', 'Map link', { maxLength: 500, placeholder: 'https://…' })}
           {text('openingHours', 'Opening hours', { maxLength: 500, placeholder: 'Mon–Sat 9–6' })}
@@ -106,6 +122,63 @@ function LocationFormModal({ location, onClose, onSaved }) {
   );
 }
 
+// A new user with the Location Manager role, tied to this location and made its manager (one step).
+function ManagerLoginModal({ location, onClose, onSaved }) {
+  const blank = { firstName: '', lastName: '', username: '', email: '', phone: '', password: '' };
+  const [f, setF] = useState(blank);
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    setF(blank);
+    setErrors({});
+  }, [location]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!location) return null;
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setErrors({});
+    try {
+      const r = await api.post(`/locations/${location.id}/manager-login`, f);
+      toast.success(r.message, { autoClose: 6000 });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setErrors(err.errors || {});
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const input = (k, label, props = {}) => (
+    <Field label={label} htmlFor={`mgr-${k}`} error={errors[k]} required={props.required}>
+      <input id={`mgr-${k}`} value={f[k]} onChange={set(k)} className={inputCls} autoComplete="off" {...props} />
+    </Field>
+  );
+  return (
+    <Modal isOpen onClose={onClose} title={`Create manager login · ${location.name}`} size="xl">
+      <form onSubmit={save} className="space-y-4" data-testid="manager-login-form">
+        <p className="text-sm text-gray-600">
+          A new user with the Location Manager role, tied to {location.name}, who becomes its manager. They see and transfer only this location's stock, with no invoices, quotations, payments or customers.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {input('firstName', 'First name', { required: true, maxLength: 100 })}
+          {input('lastName', 'Last name', { maxLength: 100 })}
+          {input('username', 'Username / Employee code', { required: !f.email, maxLength: 50, pattern: '[A-Za-z0-9._\\-]+', title: 'Letters, numbers, dot, dash or underscore (no spaces)' })}
+          {input('email', 'Email (optional)', { type: 'email', maxLength: 200 })}
+          {input('phone', 'Phone', { maxLength: 30 })}
+          {input('password', 'Password', { required: true, type: 'password', minLength: 10, maxLength: 200, autoComplete: 'new-password' })}
+        </div>
+        <p className="text-xs text-gray-500">Password: at least 10 characters.</p>
+        <div className="flex justify-end gap-2">
+          <CancelButton onClick={onClose} />
+          <SubmitButton isLoading={saving} mode="create">Create Login</SubmitButton>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Locations() {
   const { can } = useAuth();
   const navigate = useNavigate();
@@ -113,6 +186,7 @@ export default function Locations() {
   const list = useList('/locations', 'locations', ['type', 'status']);
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [loginFor, setLoginFor] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const act = async (fn) => {
@@ -137,11 +211,12 @@ export default function Locations() {
     can('locations', 'edit') && !l.isDefault && {
       label: l.status ? 'Turn off' : 'Turn on', icon: <Power size={14} />, onClick: () => act(() => api.patch(`/locations/${l.id}/status`, { status: !l.status })),
     },
+    can('locations', 'edit') && can('users', 'create') && l.status && { label: 'Create manager login', icon: <UserPlus size={14} />, onClick: () => setLoginFor(l) },
     can('transfers', 'create') && l.status && { label: 'Transfer from here', icon: <ArrowRightLeft size={14} />, onClick: () => navigate(`/admin/transfers/new?from=${l.id}`) },
     can('locations', 'delete') && !l.isDefault && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting(l) },
   ].filter(Boolean);
 
-  const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Products in stock', 'Units', 'Stock value', 'Status', 'Actions'];
+  const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Manager', 'Products in stock', 'Units', 'Stock value', 'Status', 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader title="Warehouses & Shops" actionLabel={can('locations', 'create') && 'Add Location'} onAction={() => setEditing({})} />
@@ -172,6 +247,7 @@ export default function Locations() {
                 </span>,
                 <span>{l.type === 'shop' ? 'Shop' : 'Warehouse'}{l.type === 'warehouse' && l.canSell && <span className="block text-[11px] text-gray-400">sells</span>}</span>,
                 l.city || '—',
+                l.managerName || '—',
                 l.productCount,
                 l.unitCount,
                 money(l.stockValue),
@@ -185,6 +261,7 @@ export default function Locations() {
       <Pagination pagination={list.pagination} onPage={list.setPage} />
       {can('transfers') && <p className="text-sm"><Link to="/admin/transfers" className="text-purple-600 font-semibold">Stock transfers →</Link></p>}
       <LocationFormModal location={editing} onClose={() => setEditing(null)} onSaved={list.reload} />
+      <ManagerLoginModal location={loginFor} onClose={() => setLoginFor(null)} onSaved={list.reload} />
       <ConfirmModal
         isOpen={Boolean(deleting)}
         onClose={() => setDeleting(null)}

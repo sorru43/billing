@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowRight, CirclePlus, Trash2 } from 'lucide-react';
+import { ArrowRight, CirclePlus, Grid3x3, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { CancelButton, DateInput, SubmitButton } from '../components/ui.jsx';
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
+import MatrixGridModal from '../components/MatrixGridModal.jsx';
 
 // Move stock from one location to another (server routes/transfers.js). Each line shows what From
-// holds; a whole category or brand can be added at once with everything From has of it.
+// holds; a whole category or brand can be added at once with everything From has of it, and a matrix
+// item through its grid with each variant's count at From.
 const today = () => new Date().toLocaleDateString('en-CA');
 const newRow = () => ({ key: crypto.randomUUID(), product: null, quantity: 1 });
 const fieldCls = 'border border-gray-300 rounded-md px-3 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600';
@@ -30,10 +32,14 @@ export default function TransferCreate() {
   const [cats, setCats] = useState([]);
   const [brands, setBrands] = useState([]);
   const [bulk, setBulk] = useState({ kind: 'category', id: '' });
+  const [matrices, setMatrices] = useState([]);
+  const [matrixId, setMatrixId] = useState('');
+  const [gridFor, setGridFor] = useState(null); // { matrixId, fromLocationId } while the grid is open
 
   useEffect(() => {
     api.get('/categories/options').then((r) => setCats(r.data)).catch(() => setCats([]));
     api.get('/brands/options').then((r) => setBrands(r.data)).catch(() => setBrands([]));
+    api.get('/transfers/matrices').then((r) => setMatrices(r.data)).catch(() => setMatrices([]));
   }, []);
   // Someone tied to a location starts with stock coming in to it; anyone else from the default.
   useEffect(() => {
@@ -90,6 +96,25 @@ export default function TransferCreate() {
     } catch (e) {
       toast.error(e.message);
     }
+  };
+
+  const openGrid = () => {
+    if (!form.fromLocationId) return toast.error('Choose where the stock comes from first');
+    if (matrixId) setGridFor({ matrixId, fromLocationId: form.fromLocationId });
+  };
+  // Cells picked on the grid: a variant already on the list gets the quantity added to its line.
+  const addFromGrid = (picked) => {
+    setRows((rs) => {
+      const next = rs.filter((x) => x.product).map((x) => {
+        const hit = picked.find((p) => p.product.id === x.product.id);
+        return hit ? { ...x, quantity: (Number(x.quantity) || 0) + hit.quantity } : x;
+      });
+      const listed = new Set(next.map((x) => x.product.id));
+      const added = picked.filter((p) => !listed.has(p.product.id))
+        .map((p) => ({ ...newRow(), product: { id: p.product.id, name: p.product.name, barcode: p.product.barcode }, quantity: p.quantity }));
+      return withSpareRow([...next, ...added]);
+    });
+    toast.success(`${picked.length} variant${picked.length === 1 ? '' : 's'} added`);
   };
 
   const filled = rows.filter((r) => r.product);
@@ -157,6 +182,21 @@ export default function TransferCreate() {
         <button type="button" onClick={addBulk} disabled={!bulk.id} className="h-10 px-3 text-sm font-semibold rounded-md bg-white border border-purple-600 text-purple-700 hover:bg-purple-50 disabled:opacity-50 cursor-pointer">
           Add to list
         </button>
+        {matrices.length > 0 && (
+          <>
+            <span className="hidden sm:block w-px h-10 bg-gray-200 mx-1" />
+            <div>
+              <label htmlFor="trf-matrix" className="block text-xs font-medium text-gray-600 mb-1">Or pick by matrix grid</label>
+              <select id="trf-matrix" value={matrixId} onChange={(e) => setMatrixId(e.target.value)} className={`${boxCls} bg-white w-56 max-w-full`}>
+                <option value="">Choose a matrix item…</option>
+                {matrices.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </div>
+            <button type="button" onClick={openGrid} disabled={!matrixId} className="h-10 px-3 text-sm font-semibold rounded-md bg-white border border-purple-600 text-purple-700 hover:bg-purple-50 disabled:opacity-50 cursor-pointer flex items-center gap-1">
+              <Grid3x3 size={14} /> Open grid
+            </button>
+          </>
+        )}
       </div>
 
       <div className="overflow-x-auto">
@@ -213,6 +253,15 @@ export default function TransferCreate() {
         <CancelButton onClick={() => navigate('/admin/transfers')} />
         <SubmitButton isLoading={saving}>Move Stock</SubmitButton>
       </div>
+      <MatrixGridModal
+        matrixId={gridFor?.matrixId}
+        load={(id) => api.get('/transfers/stock', { locationId: gridFor.fromLocationId, matrixId: id })}
+        showPrice={false}
+        stockLabel={`at ${locations.find((l) => l.id === gridFor?.fromLocationId)?.name || 'From'}`}
+        addLabel="Add to Transfer"
+        onClose={() => setGridFor(null)}
+        onAdd={addFromGrid}
+      />
     </form>
   );
 }

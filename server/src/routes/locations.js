@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
+import { getSetting } from '../settings.js';
+import { loginSchema, insertUser, taken } from './users.js';
 
 // Warehouses and shops (Module 8). One location is the default: it takes stock when nothing else is
 // chosen, and it can be neither turned off nor deleted. A location with any history is turned off,
@@ -84,6 +86,20 @@ r.get('/options', h(async (req, res) => {
   ok(res, rows.map((x) => ({ id: x.id, code: x.code, name: x.name, type: x.type, canSell: x.can_sell, isDefault: x.is_default })));
 }));
 
+// Active staff for the manager picker on the location form.
+r.get('/managers', h(async (req, res) => {
+  if (!can(req, 'locations', 'create') && !can(req, 'locations', 'edit')) return fail(res, 403, 'You do not have permission to do this');
+  const { rows } = await query(
+    `SELECT u.id, u.first_name, u.last_name, u.username, u.email, r.role_name, l.name AS location_name
+       FROM users u LEFT JOIN roles r ON r.id = u.role_id LEFT JOIN locations l ON l.id = u.location_id
+      WHERE u.user_type = 2 AND u.status ORDER BY lower(u.first_name), lower(u.last_name) LIMIT 500`,
+  );
+  ok(res, rows.map((u) => ({
+    id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' '), login: u.username || u.email || '',
+    roleName: u.role_name || '', locationName: u.location_name || '',
+  })));
+}));
+
 r.get('/:id', requirePerm('locations', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
   const { rows } = await query(`${SELECT} WHERE l.id = $1`, [req.params.id]);
@@ -151,6 +167,31 @@ r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
     ok(res, out((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), 'Location updated');
   } catch (e) {
     if (!dup(e, res)) throw e;
+  }
+}));
+
+// "Create manager login": a new user with the Location Manager role, tied to this location, made its
+// manager, in one go. The sign-in details follow the same rules as the Users screen.
+r.post('/:id/manager-login', requirePerm('locations', 'edit'), requirePerm('users', 'create'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
+  const b = validate(loginSchema, req.body, res);
+  if (!b) return;
+  const roleId = await getSetting('location_manager_role');
+  const role = typeof roleId === 'string' && isUuid(roleId) ? (await query(`SELECT id, status FROM roles WHERE id = $1`, [roleId])).rows[0] : null;
+  if (!role || !role.status) return fail(res, 422, 'The Location Manager role is missing or turned off. Check Roles & Permissions first.');
+  try {
+    const result = await tx(async (client) => {
+      const loc = (await client.query(`SELECT id, name, status FROM locations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+      if (!loc) return { status: 404, message: 'Location not found' };
+      if (!loc.status) return { status: 422, message: `${loc.name} is turned off. Turn it on before giving it a manager.` };
+      const user = await insertUser(client, { ...b, roleId: role.id, locationId: loc.id });
+      await client.query(`UPDATE locations SET manager_user_id = $1, updated_at = now() WHERE id = $2`, [user.id, loc.id]);
+      return { name: loc.name, login: user.username || user.email };
+    });
+    if (result.status) return fail(res, result.status, result.message);
+    ok(res, out((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), `Manager login created for ${result.name}: they sign in as ${result.login}`, 201);
+  } catch (e) {
+    if (!taken(e, res)) throw e;
   }
 }));
 

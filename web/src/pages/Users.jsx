@@ -5,8 +5,9 @@ import { api } from '../api.js';
 import { useAuth, formatDate } from '../auth.jsx';
 import { Avatar, CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 
-const EMPTY = { firstName: '', lastName: '', username: '', email: '', phone: '', roleId: '', password: '', status: true };
+const EMPTY = { firstName: '', lastName: '', username: '', email: '', phone: '', roleId: '', password: '', status: true, locationId: '' };
 // A readable password the admin can read out to the staff member (no look-alike characters).
 const makePassword = () => {
   const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -18,6 +19,7 @@ export default function Users() {
   const { can, user: me } = useAuth();
   const list = useList('/users', 'users');
   const [roles, setRoles] = useState([]);
+  const locations = useLocationOptions();
   const [editing, setEditing] = useState(null);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -33,7 +35,7 @@ export default function Users() {
   }, []);
 
   const actions = [
-    can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, password: '' })) },
+    can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, locationId: u.locationId || '', savedLocationId: u.locationId || '', password: '' })) },
     can('users', 'edit') && { label: 'Change Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
     can('users', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
@@ -48,6 +50,8 @@ export default function Users() {
     try {
       const { firstName, lastName, username, email, phone, roleId, password, status } = editing;
       const body = { firstName, lastName, username, email, phone, roleId, password, status };
+      // Sent only when changed: a location turned off since is not in the list, and must not be dropped by a save.
+      if (!editing.id || editing.locationId !== editing.savedLocationId) body.locationId = editing.locationId;
       if (editing.id) await api.put(`/users/${editing.id}`, body);
       else await api.post('/users', body);
       toast.success(editing.id ? 'User updated successfully' : 'User created successfully');
@@ -160,6 +164,12 @@ export default function Users() {
                   ))}
                 </select>
               </Field>
+              {locations.length > 1 && (
+                <Field label="Location" htmlFor="u-location" error={errors.locationId}>
+                  <LocationSelect id="u-location" value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
+                  <p className="text-xs text-gray-500 mt-1">Sells from it and moves stock only in or out of it. A Location Manager sees only its stock.</p>
+                </Field>
+              )}
               <Field label={editing.id ? 'New Password (leave blank to keep)' : 'Password'} required={!editing.id} htmlFor="u-pass" error={errors.password}>
                 <div className="relative">
                   <input

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Box, Calendar, CircleAlert, Clock, FolderTree, KeyRound, PackageX, ReceiptText, Users, Wallet } from 'lucide-react';
+import { ArrowRightLeft, Box, Calendar, CircleAlert, Clock, FolderTree, KeyRound, PackageX, ReceiptText, Users, Wallet } from 'lucide-react';
 import { api } from '../api.js';
 import { formatDate, useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
@@ -121,7 +121,7 @@ export default function Dashboard() {
         <>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {data.products && (
-              <Card title={t('dash.inventory', 'Inventory')} icon={<Box size={20} />}>
+              <Card title={data.stockLocation ? `${t('dash.inventory', 'Inventory')} · ${data.stockLocation.name}` : t('dash.inventory', 'Inventory')} icon={<Box size={20} />}>
                 <Stat icon={<Box size={18} />} label={t('dash.products', 'Products')} value={data.products.total} />
                 {data.categories !== undefined && <Stat icon={<FolderTree size={18} />} label={t('dash.categories', 'Categories')} value={data.categories} tone="green" />}
                 <Stat icon={<CircleAlert size={18} />} label={t('dash.low_stock', 'Low Stock')} value={data.products.low_stock} tone="yellow" />
@@ -192,7 +192,9 @@ export default function Dashboard() {
             {data.lowStock && can('products') && (
               <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
                 <div className="flex justify-between items-center mb-3">
-                  <h2 className="text-lg font-bold text-gray-950">{t('dash.low_stock', 'Low Stock')}</h2>
+                  <h2 className="text-lg font-bold text-gray-950" data-testid="dash-low-stock">
+                    {t('dash.low_stock', 'Low Stock')}{data.stockLocation && <span className="text-sm font-normal text-gray-500"> · {data.stockLocation.name}</span>}
+                  </h2>
                   <span className="flex gap-3">
                     {can('receiving', 'create') && (
                       <Link to="/admin/purchase-orders/new?lowStock=1" className="text-sm text-purple-600 font-medium">
@@ -210,6 +212,27 @@ export default function Dashboard() {
                     <span className="text-gray-950">{p.name}</span>
                     <span className={`font-semibold ${p.quantity <= 0 ? 'text-red-600' : 'text-yellow-700'}`}>{p.quantity} {t('dash.left', 'left')} <span className="text-xs font-normal text-gray-400">({t('dash.alert_at', 'alert at')} {p.alert_level})</span></span>
                   </div>
+                ))}
+              </div>
+            )}
+            {data.recentTransfers && (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4" data-testid="dash-transfers">
+                <div className="flex justify-between items-center mb-3">
+                  <h2 className="text-lg font-bold text-gray-950 flex items-center gap-2"><ArrowRightLeft size={18} /> {t('dash.recent_transfers', 'Recent Transfers')}</h2>
+                  <Link to="/admin/transfers" className="text-sm text-purple-600 font-medium">
+                    {t('dash.view_all', 'View all →')}
+                  </Link>
+                </div>
+                {data.recentTransfers.length === 0 && <p className="text-sm text-gray-500">{t('dash.no_transfers', 'No transfers yet.')}</p>}
+                {data.recentTransfers.map((x) => (
+                  <Link key={x.id} to={`/admin/transfers/view/${x.id}`} className="flex justify-between items-center gap-2 py-2 border-b border-gray-100 text-sm hover:bg-gray-50">
+                    <span className="min-w-0 truncate">
+                      <span className="font-semibold text-gray-950">{x.transferNumber}</span> <span className="text-gray-500">· {x.fromName} → {x.toName}</span>
+                    </span>
+                    <span className={`shrink-0 ${x.status === 'cancelled' ? 'text-gray-400 line-through' : 'font-semibold text-gray-950'}`}>
+                      {x.totalQty} {t('dash.units', 'units')} · {formatDate(x.transferDate)}
+                    </span>
+                  </Link>
                 ))}
               </div>
             )}

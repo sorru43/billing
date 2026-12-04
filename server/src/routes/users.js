@@ -38,9 +38,17 @@ const base = {
   phone: z.string().trim().max(30).default(''),
   roleId: z.string().uuid('Select a role'),
   status: z.boolean().default(true),
+  // Tied to a location: sells from it, moves stock only in or out of it, and (a Location Manager, or
+  // billing staff unless Settings say otherwise) sees only its stock. Left out on an edit = unchanged.
+  locationId: z.string().uuid('Choose a location').or(z.literal('')).or(z.null()).transform((v) => v || null).optional(),
 };
 const needLogin = [(b) => Boolean(b.username || b.email), { message: 'Enter a username (or employee code) or an email', path: ['username'] }];
 const createSchema = z.object({ ...base, password }).refine(...needLogin);
+// The sign-in details of a new user whose role and location are set by the caller (routes/locations.js
+// "Create manager login"), under the same rules as here.
+export const loginSchema = z
+  .object({ firstName: base.firstName, lastName: base.lastName, username, email, phone: base.phone, password })
+  .refine(...needLogin);
 const updateSchema = z
   .object({
     ...base,
@@ -51,7 +59,7 @@ const updateSchema = z
 const SELECT = `SELECT u.*, r.role_name FROM users u LEFT JOIN roles r ON r.id = u.role_id`;
 
 // A username or email someone else already has.
-function taken(e, res) {
+export function taken(e, res) {
   if (e.code !== '23505') return false;
   if (e.constraint === 'users_username_uq') fail(res, 422, 'Username already in use', { username: 'Another user already has this username' });
   else fail(res, 422, 'Email already in use', { email: 'A user with this email already exists' });
@@ -76,17 +84,31 @@ async function roleExists(id) {
   return (await query(`SELECT 1 FROM roles WHERE id=$1`, [id])).rowCount > 0;
 }
 
+// A location a user may be tied to: one that is turned on, or the one they already have.
+async function locationProblem(id, current = null) {
+  if (!id || id === current) return null;
+  const loc = (await query(`SELECT status FROM locations WHERE id = $1`, [id])).rows[0];
+  return loc?.status ? null : 'Choose a location that is turned on';
+}
+
+// A staff user (user_type 2). `db`: a transaction's client when called inside one.
+export async function insertUser(db, b) {
+  const { rows } = await db.query(
+    `INSERT INTO users (first_name,last_name,username,email,phone,password_hash,user_type,role_id,status,location_id)
+     VALUES ($1,$2,$3,$4,$5,$6,2,$7,$8,$9) RETURNING *`,
+    [b.firstName, b.lastName, b.username, b.email, b.phone, await bcrypt.hash(b.password, 12), b.roleId, b.status ?? true, b.locationId || null],
+  );
+  return rows[0];
+}
+
 r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
   const b = validate(createSchema, req.body, res);
   if (!b) return;
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
+  const badLocation = await locationProblem(b.locationId);
+  if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
   try {
-    const { rows } = await query(
-      `INSERT INTO users (first_name,last_name,username,email,phone,password_hash,user_type,role_id,status)
-       VALUES ($1,$2,$3,$4,$5,$6,2,$7,$8) RETURNING *`,
-      [b.firstName, b.lastName, b.username, b.email, b.phone, await bcrypt.hash(b.password, 12), b.roleId, b.status],
-    );
-    ok(res, publicUser(rows[0]), 'User created', 201);
+    ok(res, publicUser(await insertUser({ query }, b)), 'User created', 201);
   } catch (e) {
     if (!taken(e, res)) throw e;
   }
@@ -98,10 +120,17 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!b) return;
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
   const params = [b.firstName, b.lastName, b.username, b.email, b.phone, b.roleId, b.status, req.params.id];
-  let pw = '';
+  let more = '';
   if (b.password) {
     params.push(await bcrypt.hash(b.password, 12));
-    pw = `, password_hash = $${params.length}`;
+    more = `, password_hash = $${params.length}`;
+  }
+  if (b.locationId !== undefined) {
+    const current = (await query(`SELECT location_id FROM users WHERE id = $1`, [req.params.id])).rows[0]?.location_id;
+    const badLocation = await locationProblem(b.locationId, current);
+    if (badLocation) return fail(res, 422, badLocation, { locationId: badLocation });
+    params.push(b.locationId);
+    more += `, location_id = $${params.length}`;
   }
   try {
     // A new password or disabling the user cuts off their existing sessions (one token_version bump;
@@ -109,7 +138,7 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
     const { rows } = await query(
       `UPDATE users SET first_name=$1,last_name=$2,username=$3,email=$4,phone=$5,role_id=$6,status=$7,
               token_version = token_version + CASE WHEN (status AND NOT $7) OR ${b.password ? 'true' : 'false'} THEN 1 ELSE 0 END,
-              updated_at=now() ${pw}
+              updated_at=now() ${more}
         WHERE id=$8 AND user_type = 2 RETURNING *`,
       params,
     );

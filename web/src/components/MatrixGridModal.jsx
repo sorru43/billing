@@ -8,7 +8,11 @@ const keyOf = (o1, o2) => `${o1.toLowerCase()}\u0000${(o2 || '').toLowerCase()}`
 
 // Grid of a matrix item's variants (rows = attribute 1, columns = attribute 2):
 // type a quantity in each cell, then every non-zero cell becomes an invoice line.
-export default function MatrixGridModal({ matrixId, priceField, priceOf, onClose, onAdd, allowOversell = false }) {
+// The transfer screen passes `load` (the grid with each variant's count at From), no prices, and its own labels.
+export default function MatrixGridModal({
+  matrixId, priceField, priceOf, onClose, onAdd, allowOversell = false,
+  load, showPrice = true, stockLabel = 'in stock', addLabel = 'Add to Invoice',
+}) {
   // priceOf(variant): the price this invoice uses (e.g. the customer's own price); defaults to the price level.
   const unitPrice = (v) => (priceOf ? priceOf(v) : Number(v[priceField]));
   const money = useMoney();
@@ -19,8 +23,7 @@ export default function MatrixGridModal({ matrixId, priceField, priceOf, onClose
     if (!matrixId) return;
     setMatrix(null);
     setQty({});
-    api
-      .get(`/matrices/${matrixId}/grid`)
+    (load ? load(matrixId) : api.get(`/matrices/${matrixId}/grid`))
       .then((r) => setMatrix(r.data))
       .catch((e) => {
         toast.error(e.message);
@@ -34,7 +37,7 @@ export default function MatrixGridModal({ matrixId, priceField, priceOf, onClose
   const cols = matrix?.attr2_name ? matrix.attr2_values : [''];
   const picked = [...byKey.values()].filter((v) => Number(qty[v.id]) > 0);
   const units = picked.reduce((a, v) => a + Number(qty[v.id]), 0);
-  const amount = picked.reduce((a, v) => a + Number(qty[v.id]) * unitPrice(v), 0);
+  const amount = showPrice ? picked.reduce((a, v) => a + Number(qty[v.id]) * unitPrice(v), 0) : 0;
   const over = !allowOversell && picked.some((v) => Number(qty[v.id]) > v.quantity);
 
   const add = () => {
@@ -88,7 +91,7 @@ export default function MatrixGridModal({ matrixId, priceField, priceOf, onClose
                             className={`w-20 h-9 p-1.5 text-center border rounded focus:outline-none focus:ring-1 focus:ring-purple-600 ${bad ? (allowOversell ? 'border-amber-500 text-amber-700' : 'border-red-500 text-red-600') : 'border-gray-200 text-gray-700'} disabled:bg-gray-50`}
                           />
                           <p className={`text-[11px] mt-0.5 ${v.quantity <= 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                            {v.quantity} in stock · {money(unitPrice(v))}
+                            {v.quantity} {stockLabel}{showPrice && ` · ${money(unitPrice(v))}`}
                           </p>
                         </td>
                       );
@@ -98,14 +101,14 @@ export default function MatrixGridModal({ matrixId, priceField, priceOf, onClose
               </tbody>
             </table>
           </div>
-          {over && <p className="text-xs text-red-600">Some quantities are more than what is in stock.</p>}
+          {over && <p className="text-xs text-red-600">Some quantities are more than what is {stockLabel}.</p>}
           {allowOversell && picked.some((v) => Number(qty[v.id]) > v.quantity) && (
             <p className="text-xs text-amber-700">Some quantities are more than what is in stock — allowed (out-of-stock selling is on); stock will go below zero.</p>
           )}
           <div className="flex flex-wrap justify-between items-center gap-3 border-t border-gray-200 pt-3">
             <p className="text-sm text-gray-700">
-              <span className="font-semibold text-gray-950">{picked.length}</span> variants · <span className="font-semibold text-gray-950">{units}</span> units ·{' '}
-              <span className="font-semibold text-gray-950">{money(amount)}</span>
+              <span className="font-semibold text-gray-950">{picked.length}</span> variants · <span className="font-semibold text-gray-950">{units}</span> units
+              {showPrice && <> · <span className="font-semibold text-gray-950">{money(amount)}</span></>}
             </p>
             <div className="flex gap-2">
               <button type="button" onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50 cursor-pointer">
@@ -117,7 +120,7 @@ export default function MatrixGridModal({ matrixId, priceField, priceOf, onClose
                 onClick={add}
                 className="px-4 py-2 bg-purple-600 hover:bg-gray-950 text-white rounded-md text-sm cursor-pointer disabled:opacity-50 disabled:cursor-default"
               >
-                Add to Invoice
+                {addLabel}
               </button>
             </div>
           </div>

@@ -24,6 +24,7 @@ export const MODULE_GROUPS = [
     moduleName: 'Locations',
     children: [
       { slug: 'locations', moduleName: 'Warehouses & shops', note: 'Edit also covers making a location the default.' },
+      { slug: 'stock_locations', moduleName: 'Stock by location', actions: ['view'] },
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
       // Correcting a location's count (damaged, lost, found), always with a reason. No existing role has it.
