@@ -27,6 +27,7 @@ import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { DateInput, Field, Loader, Modal, StatusBadge, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
 import { useLocationOptions } from '../components/Locations.jsx';
+import { MOVE_REASONS } from '../stockReasons.js';
 
 const ICONS = {
   sales: <ReceiptText size={20} />,
@@ -51,19 +52,6 @@ const STOCK_REPORTS = ['inventory', 'low-stock', 'out-of-stock'];
 const DATE_REPORTS = ['unpaid', 'paid', 'cheques', 'overrides', 'expenses', 'salaries', 'profit', 'stock-movement', 'transfers'];
 // what the date fields mean for each date report
 const DATE_LABEL = { cheques: 'Received', overrides: 'Date', expenses: 'Expense date', salaries: 'Week', profit: 'Date', 'stock-movement': 'Date', transfers: 'Transfer date' };
-// stock.js MOVE_REASONS, as the stock movement report names them
-const MOVE_REASONS = {
-  opening: 'Opening stock',
-  invoice: 'Sale',
-  invoice_edit: 'Invoice edit',
-  return: 'Return',
-  receiving: 'Receiving',
-  transfer_out: 'Transfer out',
-  transfer_in: 'Transfer in',
-  transfer_cancel: 'Transfer cancelled',
-  adjustment: 'Adjustment',
-};
-
 // Any report but Sales, on screen: its summary cards and table (GET /reports/view).
 function ReportResult({ view, loading }) {
   if (loading && !view) return <Loader className="h-40" />;
@@ -157,6 +145,8 @@ export default function Reports() {
   const [productText, setProductText] = useState('');
   const productSearch = useDebounced(productText.trim());
   const [users, setUsers] = useState([]);
+  // the one location whose stock this user's stock reports show (server stockScope), else null
+  const [stockLocation, setStockLocation] = useState(null);
   const locations = useLocationOptions();
   const [view, setView] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
@@ -167,6 +157,7 @@ export default function Reports() {
       .then(({ data }) => {
         setTypes(data.types);
         setUsers(data.users || []);
+        setStockLocation(data.stockLocation || null);
         setCanSend(data.canSend || {});
         setEmailTo(data.defaultRecipient || '');
         // only the reports this role may open; Sales first when it is one of them
@@ -711,7 +702,11 @@ export default function Reports() {
                 </Field>
               )}
 
-              {(STOCK_REPORTS.includes(reportType) || reportType === 'stock-movement') && pick('locationId', 'Location', 'r-loc', 'All locations', locations)}
+              {(STOCK_REPORTS.includes(reportType) || reportType === 'stock-movement') && (stockLocation ? (
+                <Field label="Location" htmlFor="r-loc-own">
+                  <p id="r-loc-own" className="h-[42px] flex items-center text-sm text-gray-950" data-testid="report-own-location">{stockLocation.name} (your location)</p>
+                </Field>
+              ) : pick('locationId', 'Location', 'r-loc', 'All locations', locations))}
               {reportType === 'transfers' && (
                 <>
                   {pick('fromLocationId', 'From', 'r-trf-from', 'Anywhere', locations)}

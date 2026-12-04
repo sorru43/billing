@@ -117,3 +117,40 @@ test('Reports: the Stock movement report filters by location and product, with u
   await shot(page, 'grid-02-reports');
   noProblems();
 });
+
+test('Stock by Location at 390 px: the product column stays put while the locations scroll, filters wrap, the page never scrolls sideways', async () => {
+  for (const [code, name] of [['GPH1', 'Grid Phone North'], ['GPH2', 'Grid Phone South'], ['GPH3', 'Grid Phone East']]) {
+    expectStatus(await api.post('/locations', { code, name, type: 'shop', canSell: true }), 201);
+  }
+  await product('UI Grid Phone Item With A Long Name', [[main, 3], [wh, 8]]);
+  const phone = await newPage(browser, { viewport: { width: 390, height: 844 } });
+  await loginUI(phone, srv.url, ADMIN.email, ADMIN.password);
+  await phone.goto(`${srv.url}/admin/stock?search=${encodeURIComponent('UI Grid Phone Item')}`);
+  const r = phone.getByTestId('stock-row').filter({ hasText: 'UI Grid Phone Item' });
+  await r.waitFor();
+  // the sidebar folds away on a phone with a slide that headless Chrome may leave half done: skip it
+  await phone.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
+  await phone.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().width <= 1);
+
+  const pageWidth = await phone.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  assert.ok(pageWidth.scroll <= pageWidth.client, `no sideways page scroll (${pageWidth.scroll} > ${pageWidth.client})`);
+  for (const box of await Promise.all((await phone.getByTestId('stock-filters').locator('select').all()).map((s) => s.boundingBox()))) {
+    assert.ok(box.x >= 0 && box.x + box.width <= 390, 'each filter fits on the screen');
+  }
+
+  const cell = r.getByTestId('stock-product');
+  const scroller = phone.locator('table').locator('xpath=..');
+  const before = await cell.boundingBox();
+  assert.ok(before.width >= 140, 'the product column keeps a readable width');
+  const scrolled = await scroller.evaluate((el) => { el.scrollLeft = el.scrollWidth; return el.scrollLeft; });
+  assert.ok(scrolled > 0, 'the locations scroll inside the grid');
+  await phone.waitForTimeout(100);
+  const after = await cell.boundingBox();
+  const box = await scroller.boundingBox();
+  assert.ok(after.x >= box.x && after.x <= box.x + 2, `the product column sticks to the left edge of the grid (${after.x} vs ${box.x})`);
+  assert.ok(after.x <= before.x, 'and does not scroll away with the locations');
+  await r.getByTestId('stock-total').waitFor();
+  await shot(phone, 'grid-phone-390');
+  assert.deepEqual(phone.problems, [], 'no console errors or page errors');
+  await phone.context().close();
+});

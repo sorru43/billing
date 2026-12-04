@@ -94,14 +94,16 @@ export function ListToolbar({ search, onSearch, placeholder = 'Search...', limit
   );
 }
 
-export function Table({ headers, children }) {
+// stickyCol: the index of a column that stays in view while the table scrolls sideways (its body cells
+// carry the same sticky classes).
+export function Table({ headers, children, stickyCol }) {
   return (
     <div className="w-full rounded-lg border border-gray-100 overflow-x-auto">
       <table className="w-full bg-white text-sm text-gray-950 border-collapse border border-gray-100">
         <thead className="bg-gray-100 uppercase text-xs font-semibold">
           <tr>
             {headers.map((h, i) => (
-              <th key={i} className="px-4 py-3 text-left border-b border-gray-100 whitespace-nowrap">
+              <th key={i} className={`px-4 py-3 text-left border-b border-gray-100 whitespace-nowrap ${i === stickyCol ? 'sticky left-0 z-10 bg-gray-100' : ''}`}>
                 {h}
               </th>
             ))}

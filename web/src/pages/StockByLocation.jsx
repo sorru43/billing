@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { ArrowRightLeft, FileSpreadsheet } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
@@ -8,23 +8,30 @@ import { useList } from '../components/useList.js';
 
 // Products × locations (server routes/stock.js). Low cells are amber, empty ones grey. "Transfer" opens
 // New Transfer with the product, and with the shop and warehouse the refill filter suggests.
-const selectCls = 'border border-gray-300 rounded-md px-2 py-2 text-sm bg-white text-gray-950';
+// two filters a row on a phone, side by side from md up
+const selectCls = 'border border-gray-300 rounded-md px-2 py-2 text-sm bg-white text-gray-950 min-w-0 grow basis-[calc(50%-0.25rem)] md:grow-0 md:basis-auto';
 const FILTERS = ['location', 'category', 'brand', 'filter'];
 
 export default function StockByLocation() {
   const navigate = useNavigate();
-  const { can, user } = useAuth();
+  const { can } = useAuth();
   const list = useList('/stock', 'products', FILTERS);
   const [cats, setCats] = useState([]);
   const [brands, setBrands] = useState([]);
   const [allLocations, setAllLocations] = useState([]);
+  const [optionsFailed, setOptionsFailed] = useState(false);
   const columns = list.meta.locations || [];
-  const tied = user?.user_type !== 1 && Boolean(user?.locationId);
+  // the one location this user sees, as the server says (null = every location)
+  const own = list.meta.stockLocation || null;
 
   useEffect(() => {
-    api.get('/categories/options').then((r) => setCats(r.data)).catch(() => setCats([]));
-    api.get('/brands/options').then((r) => setBrands(r.data)).catch(() => setBrands([]));
-    api.get('/locations/options').then((r) => setAllLocations(r.data)).catch(() => setAllLocations([]));
+    const fail = (set) => () => {
+      set([]);
+      setOptionsFailed(true);
+    };
+    api.get('/categories/options').then((r) => setCats(r.data)).catch(fail(setCats));
+    api.get('/brands/options').then((r) => setBrands(r.data)).catch(fail(setBrands));
+    api.get('/locations/options').then((r) => setAllLocations(r.data)).catch(fail(setAllLocations));
   }, []);
 
   const exportHref = `/api/stock/export?${new URLSearchParams([
@@ -47,7 +54,9 @@ export default function StockByLocation() {
       {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
     </select>
   );
-  const headers = ['#', 'Product', ...columns.map((l) => l.name), 'Total', ''];
+  // one location's column is its own total
+  const showTotal = !own;
+  const headers = ['#', 'Product', ...columns.map((l) => l.name), ...(showTotal ? ['Total'] : []), ''];
 
   return (
     <div className="space-y-4">
@@ -57,24 +66,31 @@ export default function StockByLocation() {
         </a>
       </PageHeader>
       <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search name or barcode..." limit={list.limit} onLimit={list.setLimit}>
-        {!tied && select('location', 'Location', 'All locations', allLocations)}
-        {select('category', 'Category', 'All categories', cats)}
-        {select('brand', 'Brand', 'All brands', brands)}
-        <select aria-label="Show" value={list.filter('filter')} onChange={(e) => list.setFilter('filter', e.target.value)} className={selectCls}>
-          <option value="">All products</option>
-          <option value="low">Low at any location</option>
-          <option value="refill">Refill: zero at a shop, warehouse has some</option>
-        </select>
+        <div className="flex flex-wrap gap-2 md:contents" data-testid="stock-filters">
+          {!own && select('location', 'Location', 'All locations', allLocations)}
+          {select('category', 'Category', 'All categories', cats)}
+          {select('brand', 'Brand', 'All brands', brands)}
+          <select aria-label="Show" value={list.filter('filter')} onChange={(e) => list.setFilter('filter', e.target.value)} className={selectCls}>
+            <option value="">All products</option>
+            <option value="low">Low at any location</option>
+            <option value="refill">Refill: zero at a shop, warehouse has some</option>
+          </select>
+        </div>
       </ListToolbar>
-      {tied && <p className="text-xs text-gray-500">You see your own location only.</p>}
-      <Table headers={headers}>
+      {optionsFailed && <p className="text-xs text-red-700" data-testid="stock-options-error">Some filters could not be loaded. Reload the page to try again.</p>}
+      {own && <p className="text-xs text-gray-500">You see {own.name} only.</p>}
+      <Table headers={headers} stickyCol={1}>
         {!list.loading &&
           list.rows.map((p, i) => (
             <tr key={p.id} className="border-b border-gray-100 hover:bg-gray-50" data-testid="stock-row">
               <td className="px-3 py-1 text-sm text-gray-700">{(list.pagination.page - 1) * list.pagination.limit + i + 1}</td>
-              <td className="px-3 py-2 text-sm">
-                <p className="font-medium text-gray-950">{p.name}</p>
-                <p className="text-xs text-gray-500">{[p.barcode, p.category, p.brand].filter(Boolean).join(' · ')}</p>
+              <td className="px-3 py-2 text-sm sticky left-0 z-10 bg-white min-w-[9rem] max-w-[14rem] md:max-w-none shadow-[1px_0_0_#f3f4f6]" data-testid="stock-product">
+                {can('products') ? (
+                  <Link to={`/admin/products/stock/${p.id}`} className="font-medium text-gray-950 hover:text-purple-700 break-words">{p.name}</Link>
+                ) : (
+                  <p className="font-medium text-gray-950 break-words">{p.name}</p>
+                )}
+                <p className="text-xs text-gray-500 break-words">{[p.barcode, p.category, p.brand].filter(Boolean).join(' · ')}</p>
               </td>
               {columns.map((l) => {
                 const n = p.stock[l.id];
@@ -86,7 +102,7 @@ export default function StockByLocation() {
                   </td>
                 );
               })}
-              <td className="px-3 py-2 text-sm text-right font-semibold text-gray-950 tabular-nums" data-testid="stock-total">{p.total}</td>
+              {showTotal && <td className="px-3 py-2 text-sm text-right font-semibold text-gray-950 tabular-nums" data-testid="stock-total">{p.total}</td>}
               <td className="px-3 py-1 whitespace-nowrap">
                 {can('transfers', 'create') && (
                   <button type="button" onClick={() => transfer(p)} title={p.refill ? `${p.refill.fromName} → ${p.refill.toName}` : undefined}
