@@ -886,6 +886,8 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'delete')) return fail(res, 403, noAccessMessage(inv.status, 'delete'));
   if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
+  const elsewhere = await madeElsewhere({ query }, req, inv);
+  if (elsewhere) return fail(res, 403, elsewhere);
   const pend = await pendingOnInvoice({ query }, inv.id);
   if (pend > 0) {
     return fail(res, 409, `${pend.toFixed(2)} is still pending clearance on ${inv.invoice_number}. Mark the payment cleared, bounced or cancelled first.`);
