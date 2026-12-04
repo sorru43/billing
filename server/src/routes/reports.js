@@ -238,11 +238,16 @@ async function build(b, sym, req = null) {
   const productRows = async (extra) => {
     const params = [];
     const bind = (v) => { params.push(v); return `$${params.length}`; };
-    const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${bind(b.locationId)}` : '';
+    const loc = atLocation ? bind(b.locationId) : null;
+    const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${loc}` : '';
+    // someone who sees one location gets the products stocked there, as on the dashboard: a count, or stock moved there
+    const stocked = seen
+      ? `AND (coalesce(s.quantity, 0) <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = ${loc}))`
+      : '';
     const cat = b.categoryId ? `AND p.category_id = ${bind(b.categoryId)}` : '';
     return (await query(
       `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
-        ${join} WHERE true ${cat} ${extra} ORDER BY p.name`,
+        ${join} WHERE true ${cat} ${stocked} ${extra} ORDER BY p.name`,
       params,
     )).rows;
   };
