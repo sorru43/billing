@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { h, ok, fail, validate, paging, pagination, likeEscape } from '../http.js';
+import { h, ok, fail, validate, paging, pagination, likeEscape, blankUuid, conditions } from '../http.js';
 import { LOCATION_ALERT_SQL, moveStock } from '../stock.js';
 import { toCsv } from '../pdf.js';
 import { stockScope, ownLocation } from '../locationScope.js';
@@ -12,7 +12,6 @@ import { stockScope, ownLocation } from '../locationScope.js';
 // Also stock adjustments: a signed change at one location with a reason, never below zero.
 const r = Router();
 
-const blankUuid = z.string().uuid().optional().or(z.literal('')).transform((v) => v || null);
 const filters = z.object({
   location: blankUuid,
   category: blankUuid,
@@ -33,9 +32,7 @@ async function columns(scope, b) {
 }
 
 function where(b, cols) {
-  const conds = ['p.status'];
-  const params = [];
-  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
+  const { add, params, where: sql } = conditions(['p.status']);
   if (b.category) add('p.category_id = $?', b.category);
   if (b.brand) add('p.brand_id = $?', b.brand);
   if (b.q) add('(p.name ILIKE $? OR p.barcode ILIKE $?)', likeEscape(b.q));
@@ -54,7 +51,7 @@ function where(b, cols) {
                  WHERE ws.product_id = p.id AND ws.quantity > 0 AND coalesce(ss.quantity, 0) <= 0
                    AND (sh.id = ANY($?::uuid[]) OR w.id = ANY($?::uuid[])))`, shown);
   }
-  return { sql: `WHERE ${conds.join(' AND ')}`, params };
+  return { sql: sql(), params };
 }
 
 // A fixed few queries: the count, the products, their stock at the columns, the refill suggestion.
@@ -147,7 +144,7 @@ r.get('/export', requirePerm('stock_locations', 'view'), h(async (req, res) => {
   const csv = toCsv(csvColumns, g.rows.map((x) => ({ ...x, ...x.stock })));
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="stock-by-location-${new Date().toISOString().slice(0, 10)}.csv"`);
-  res.send('﻿' + csv);
+  res.send('\ufeff' + csv);
 }));
 
 const CHANGE = 'Type how many to add (+) or take off (−)';

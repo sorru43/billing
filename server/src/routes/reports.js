@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { REPORT_SLUGS } from '../modules.js';
-import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE } from '../http.js';
+import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE, blankUuid, conditions } from '../http.js';
 import { getSetting } from '../settings.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS } from '../stock.js';
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
@@ -34,8 +34,6 @@ export const REPORT_TYPES = {
   'stock-movement': 'Stock Movement Report',
   transfers: 'Transfer Report',
 };
-
-const blankUuid = z.string().uuid().optional().or(z.literal(''));
 
 const schema = z.object({
   type: z.enum(Object.keys(REPORT_TYPES)),
@@ -111,13 +109,6 @@ const REASON_NAMES = {
 };
 const MAX_ROWS = 5000;
 const range = (b) => (b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates');
-
-function conditions() {
-  const conds = [];
-  const params = [];
-  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
-  return { conds, params, add, where: () => (conds.length ? `WHERE ${conds.join(' AND ')}` : '') };
-}
 
 // Every stock change (stock_movements, written by stock.js moveStock), newest first. The totals cover every
 // matching movement even when the list stops at MAX_ROWS.
@@ -249,15 +240,21 @@ async function build(b, sym, req = null) {
   // Someone who sees one location gets its count in the stock reports, whatever location was asked for.
   const seen = req && ['inventory', 'low-stock', 'out-of-stock'].includes(b.type) ? await stockScope(req) : null;
   if (seen) b = { ...b, locationId: seen.id };
-  const catFilter = b.categoryId ? ` AND p.category_id = '${b.categoryId}'` : ''; // validated uuid
   // With a location, the stock reports read that location's quantity and its own alert level, else the product's.
   const atLocation = b.locationId && b.type !== 'price-list';
   const QTY = atLocation ? 'coalesce(s.quantity, 0)' : 'p.quantity';
   const ALERT = atLocation ? LOCATION_ALERT_SQL : ALERT_SQL;
-  const productSql = (extra) =>
-    `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
-      ${atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = '${b.locationId}'` /* validated uuid */ : ''}
-      WHERE true ${catFilter} ${extra} ORDER BY p.name`;
+  const productRows = async (extra) => {
+    const params = [];
+    const bind = (v) => { params.push(v); return `$${params.length}`; };
+    const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${bind(b.locationId)}` : '';
+    const cat = b.categoryId ? `AND p.category_id = ${bind(b.categoryId)}` : '';
+    return (await query(
+      `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
+        ${join} WHERE true ${cat} ${extra} ORDER BY p.name`,
+      params,
+    )).rows;
+  };
 
   if (b.type === 'sales') {
     const params = [];
@@ -667,7 +664,7 @@ async function build(b, sym, req = null) {
   if (b.type === 'transfers') return transferReport(b, req);
 
   const extra = { inventory: '', 'price-list': 'AND p.status = true', 'low-stock': `AND ${QTY} > 0 AND ${QTY} <= ${b.threshold == null ? ALERT : b.threshold}`, 'out-of-stock': `AND ${QTY} <= 0` }[b.type];
-  const { rows } = await query(productSql(extra));
+  const rows = await productRows(extra);
   const place = atLocation ? (await query(`SELECT name FROM locations WHERE id = $1`, [b.locationId])).rows[0]?.name || 'unknown location' : '';
 
   if (b.type === 'price-list') {

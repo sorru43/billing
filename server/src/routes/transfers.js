@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
-import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
+import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, conditions } from '../http.js';
 import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { moveStock } from '../stock.js';
@@ -77,9 +77,7 @@ async function loadTransfer(req, id, db = { query }, lock = false) {
 // ---- list ---------------------------------------------------------------------------------------------
 r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  const conds = [];
-  const params = [];
-  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
+  const { add, params, where: whereSql } = conditions();
   const own = ownLocation(req);
   if (own) add('(t.from_location_id = $? OR t.to_location_id = $?)', own);
   if (isUuid(req.query.from)) add('t.from_location_id = $?', req.query.from);
@@ -93,7 +91,7 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
     add(`(t.transfer_number ILIKE $? OR t.notes ILIKE $?
           OR EXISTS (SELECT 1 FROM jsonb_array_elements(t.items) it WHERE it->>'name' ILIKE $? OR it->>'barcode' ILIKE $?))`, likeEscape(search));
   }
-  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const where = whereSql();
   const total = (await query(`SELECT count(*)::int n FROM stock_transfers t ${where}`, params)).rows[0].n;
   const { rows } = await query(`${SELECT} ${where} ORDER BY t.transfer_date DESC, t.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   ok(res, { transfers: rows.map(out), pagination: pagination(total, page, limit) });
@@ -142,15 +140,14 @@ r.get('/stock', h(async (req, res) => {
     const have = Object.fromEntries(rows.map((x) => [x.product_id, x.quantity]));
     return ok(res, Object.fromEntries(ids.map((id) => [id, have[id] ?? 0])));
   }
-  const conds = ['s.location_id = $1', 's.quantity > 0', 'p.status'];
-  const params = [req.query.locationId];
-  if (isUuid(req.query.categoryId)) { params.push(req.query.categoryId); conds.push(`p.category_id = $${params.length}`); }
-  if (isUuid(req.query.brandId)) { params.push(req.query.brandId); conds.push(`p.brand_id = $${params.length}`); }
-  if (params.length === 1) return fail(res, 422, 'Choose a category or a brand');
+  const f = conditions(['s.location_id = $1', 's.quantity > 0', 'p.status'], [req.query.locationId]);
+  if (isUuid(req.query.categoryId)) f.add('p.category_id = $?', req.query.categoryId);
+  if (isUuid(req.query.brandId)) f.add('p.brand_id = $?', req.query.brandId);
+  if (f.params.length === 1) return fail(res, 422, 'Choose a category or a brand');
   const { rows } = await query(
     `SELECT p.id, p.name, p.barcode, s.quantity FROM product_stock s JOIN products p ON p.id = s.product_id
-      WHERE ${conds.join(' AND ')} ORDER BY lower(p.name) LIMIT 500`,
-    params,
+      ${f.where()} ORDER BY lower(p.name) LIMIT 500`,
+    f.params,
   );
   ok(res, rows.map((p) => ({ id: p.id, name: p.name, barcode: p.barcode || '', available: p.quantity })));
 }));
