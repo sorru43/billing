@@ -7,6 +7,8 @@ import { useAuth } from '../auth.jsx';
 import { PRICE_KEYS, withoutPriceKeys } from '../prices.js';
 import { CancelButton, ConfirmModal, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 
+const OWN_ALERT_HINT = "Set your location's alert on each variant's stock page.";
+const STOCK_HINT = "Change stock with Adjust stock on the variant's stock page";
 const EMPTY = {
   name: '', category_id: '', brand_id: '', low_stock_alert: '', description: '', status: true,
   attr1_name: 'Flavor', attr1_values: [], attr2_name: '', attr2_values: [],
@@ -75,7 +77,9 @@ function ValuesInput({ values, onChange, placeholder, error }) {
 export default function MatrixForm() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can, seesPrices } = useAuth();
+  const { can, seesPrices, ownLocation } = useAuth();
+  // staff tied to a location set its alert on each variant's stock page, not the item's or a variant's own
+  const ownAlertOnly = Boolean(id && ownLocation);
   const [form, setForm] = useState(EMPTY);
   // Variant details keyed by option combination; combinations not in the grid are ignored.
   const [variants, setVariants] = useState({});
@@ -194,18 +198,19 @@ export default function MatrixForm() {
       <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={inputCls} />
     </Field>
   );
-  const num = (v, k, step, placeholder, allowNegative, readOnly = false) => (
+  // lockedTitle: why the cell can't be changed, which also locks it
+  const num = (v, k, step, placeholder, allowNegative, lockedTitle = '') => (
     <input
       type="number"
       min={allowNegative ? undefined : '0'}
       step={step}
       placeholder={placeholder}
       value={v[k]}
-      disabled={!v.include || readOnly}
-      title={readOnly ? "Change stock with Adjust stock on the variant's stock page" : rowError(v, k)}
-      aria-label={readOnly ? `Quantity of ${[v.option1, v.option2].filter(Boolean).join(' ')} (read-only)` : undefined}
+      disabled={!v.include || Boolean(lockedTitle)}
+      title={lockedTitle || rowError(v, k)}
+      aria-label={lockedTitle ? `${k === 'quantity' ? 'Quantity' : 'Low stock alert'} of ${[v.option1, v.option2].filter(Boolean).join(' ')} (read-only)` : undefined}
       onChange={(e) => setVariant(keyOf(v.option1, v.option2), { [k]: e.target.value })}
-      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''} ${readOnly ? 'bg-gray-50 text-gray-500' : ''}`}
+      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''} ${lockedTitle ? 'bg-gray-50 text-gray-500' : ''}`}
     />
   );
 
@@ -293,7 +298,8 @@ export default function MatrixForm() {
               {money('top_customer_price', 'Top Customer Price')}
               {money('jobber_price', 'Jobber Price')}
               <Field label="Low Stock Alert at" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
-                <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} className={inputCls} />
+                <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} readOnly={ownAlertOnly} className={`${inputCls} ${ownAlertOnly ? 'bg-gray-50 text-gray-500' : ''}`} />
+                {ownAlertOnly && <p className="text-xs text-gray-500 mt-1">{OWN_ALERT_HINT}</p>}
               </Field>
             </div>
           </div>
@@ -301,7 +307,8 @@ export default function MatrixForm() {
         {!seesPrices && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <Field label="Low Stock Alert at" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
-              <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} className={inputCls} />
+              <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} readOnly={ownAlertOnly} className={`${inputCls} ${ownAlertOnly ? 'bg-gray-50 text-gray-500' : ''}`} />
+                {ownAlertOnly && <p className="text-xs text-gray-500 mt-1">{OWN_ALERT_HINT}</p>}
             </Field>
           </div>
         )}
@@ -379,7 +386,7 @@ export default function MatrixForm() {
                           </div>
                         </td>
                         <td className="px-2 py-1.5">
-                          {num(v, 'quantity', '1', '', true, Boolean(v.id))}
+                          {num(v, 'quantity', '1', '', true, v.id ? STOCK_HINT : '')}
                           {v.id && (
                             <Link to={`/admin/products/stock/${v.id}`} className="block text-[11px] font-semibold text-purple-600 hover:underline" aria-label={`Stock of ${[c.option1, c.option2].filter(Boolean).join(' ')}`}>
                               Stock
@@ -394,7 +401,7 @@ export default function MatrixForm() {
                             <td className="px-2 py-1.5">{num(v, 'jobber_price', '0.01')}</td>
                           </>
                         )}
-                        <td className="px-2 py-1.5">{num(v, 'low_stock_alert', '1', '5')}</td>
+                        <td className="px-2 py-1.5">{num(v, 'low_stock_alert', '1', '5', false, ownAlertOnly && v.id ? OWN_ALERT_HINT : '')}</td>
                         <td className="px-2 py-1.5">
                           <Toggle name={`vs-${c.key}`} checked={v.status} disabled={!v.include} onChange={(s) => setVariant(c.key, { status: s })} />
                         </td>

@@ -18,6 +18,9 @@ export async function stockScope(req) {
 // Where a user may move stock and whose transfers they see: their own location when tied to one,
 // whatever the Settings say; null (anywhere) for admins and staff not tied to one.
 export const ownLocation = (req) => (req && req.user.user_type !== 1 ? req.user.location_id || null : null);
+// Staff tied to a location set its alert on the product's stock (routes/productStock.js), never a
+// product's or matrix item's own level.
+export const OWN_ALERT = "Set your location's alert on the product's stock page";
 
 // Cost and the price levels are hidden from the Location Manager role only (the role kept in settings):
 // a manager runs a location's stock, not its prices. Everyone else keeps them, tied to a location or

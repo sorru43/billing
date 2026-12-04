@@ -5,7 +5,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
 import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED } from '../stock.js';
-import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
+import { stockScope, ownLocation, OWN_ALERT, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
 // variant is stored as an ordinary product row (matrix_id, option1, option2), so
@@ -219,11 +219,19 @@ async function pricesFor(client, b, id) {
   return true;
 }
 
+const sameAlert = (a, b) => (a ?? null) === (b ?? null);
+
 // Create or update the matrix row and sync its variants in one transaction.
 // An existing variant's quantity never changes here (Adjust stock does that); the same count passes.
 // shownAt: the one location whose counts the form showed (stockScope), else the form showed totals.
 // own: a tied user's location, where a new variant's opening stock goes, else the default receive location.
 async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null } = {}) {
+  // a tied user keeps the matrix item's and existing variants' own alert levels as stored
+  if (own && id) {
+    const stored = (await client.query(`SELECT low_stock_alert FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    if (!stored) return { notFound: true };
+    if (!sameAlert(b.low_stock_alert, stored.low_stock_alert)) return { alertRefused: true };
+  }
   const vals = [b.name, b.category_id, b.description, b.status, b.attr1_name, JSON.stringify(b.attr1_values), b.attr2_name,
     JSON.stringify(b.attr2_values), b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.brand_id, b.low_stock_alert];
   let matrixId = id;
@@ -245,9 +253,13 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
     matrixId = rows[0].id;
   }
 
-  const { rows: existing } = await client.query(`SELECT id, quantity FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
+  const { rows: existing } = await client.query(`SELECT id, quantity, low_stock_alert FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
   const existingIds = new Set(existing.map((p) => p.id));
   for (const v of b.variants) if (v.id && !existingIds.has(v.id)) return { badVariant: true };
+  if (own) {
+    const alerts = new Map(existing.map((p) => [p.id, p.low_stock_alert]));
+    if (b.variants.some((v) => v.id && !sameAlert(v.low_stock_alert, alerts.get(v.id)))) return { alertRefused: true };
+  }
 
   const totals = new Map(existing.map((p) => [p.id, p.quantity]));
   for (const v of b.variants) {
@@ -321,6 +333,7 @@ async function handleSave(req, res, id) {
   if (result.notFound) return fail(res, 404, 'Matrix item not found');
   if (result.badVariant) return fail(res, 422, 'A variant does not belong to this matrix item — reload and try again');
   if (result.forbidden) return fail(res, 403, 'Removing variants needs product delete permission');
+  if (result.alertRefused) return fail(res, 403, OWN_ALERT);
   if (result.openingError) return fail(res, 422, result.openingError, { variants: result.openingError });
   if (result.quantityRefused) return fail(res, 422, FORM_CHANGE_REFUSED, { variants: FORM_CHANGE_REFUSED });
   ok(res, { id: result.id }, id ? 'Matrix item updated' : 'Matrix item created', id ? 200 : 201);

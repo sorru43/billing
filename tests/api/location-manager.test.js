@@ -636,6 +636,28 @@ describe('staff tied to a location', () => {
     }
   });
 
+  test("can't change a matrix item's or an existing variant's alert; the same alerts save", async () => {
+    const prices = { cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2 };
+    const item = {
+      name: `Mgr Alert Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Size', attr1_values: ['S', 'M'], low_stock_alert: 4, ...prices,
+    };
+    const m = expectStatus(await admin.post('/matrices', {
+      ...item, variants: [{ option1: 'S', low_stock_alert: 4, ...prices }, { option1: 'M', low_stock_alert: 6, ...prices }],
+    }), 201).data;
+    const stored = (await admin.get(`/matrices/${m.id}`)).data.variants;
+    const variants = (alerts) => stored.map((v) => ({ id: v.id, option1: v.option1, ...prices, low_stock_alert: alerts[v.option1] }));
+    const seller = await tied(shop, { products: { view: true, edit: true }, invoices: { create: true } });
+    const save = (extra, alerts) => seller.put(`/matrices/${m.id}`, { ...item, ...extra, variants: variants(alerts) });
+
+    const own = await save({ low_stock_alert: 9 }, { S: 4, M: 6 });
+    assert.equal(own.status, 403);
+    assert.equal(own.message, "Set your location's alert on the product's stock page");
+    assert.equal((await save({}, { S: 4, M: 2 })).status, 403, "a variant's own alert");
+    expectStatus(await save({ description: 'from the shop' }, { S: 4, M: 6 }), 200, 'the stored alerts, unchanged');
+    const after = (await admin.get(`/matrices/${m.id}`)).data;
+    assert.deepEqual([after.low_stock_alert, after.description, ...after.variants.map((v) => v.low_stock_alert).sort()], [4, 'from the shop', 4, 6]);
+  });
+
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {
     const spot = await location({ name: 'Mgr Off Spot', type: 'shop' });
     const maker = await tied(spot, { products: { view: true, create: true }, invoices: { create: true } });

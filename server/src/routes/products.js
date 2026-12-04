@@ -10,7 +10,7 @@ import {
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
+import { stockScope, ownLocation, OWN_ALERT, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 const r = Router();
 
@@ -770,9 +770,6 @@ function dupError(e, res) {
   }
   return false;
 }
-
-// Staff tied to a location set their location's alert (routes/productStock.js), never the product's.
-const OWN_ALERT = "Set your location's alert on the product's stock page";
 
 r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   const prices = await seesPrices(req);
