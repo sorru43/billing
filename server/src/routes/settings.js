@@ -20,6 +20,10 @@ import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
 
 const r = Router();
+// Settings decide what everyone may see or do (the see-every-location switch among them): staff tied to a
+// location read them but never change them (locationScope.js untiedOnly).
+const tiedNo = untiedOnly('Only an admin or office staff can change settings');
+r.use((req, res, next) => (req.method === 'GET' || req.method === 'HEAD' ? next() : tiedNo(req, res, next)));
 
 r.get('/company', requirePerm('settings', 'view'), h(async (req, res) => {
   ok(res, { ...(await getSetting('company')), invoicePrefix: (await getSetting('invoice')).prefix || 'INV_' });
@@ -60,7 +64,7 @@ r.get('/inventory', h(async (req, res) => {
 }));
 
 // Only the fields sent change; the rest stay as they are.
-r.put('/inventory', requirePerm('settings', 'edit'), untiedOnly('Only an admin or office staff can change inventory settings'), h(async (req, res) => {
+r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
   const b = validate(z.object({
     allowOutOfStockSales: z.boolean().optional(),
     defaultSaleLocation: locationField,
