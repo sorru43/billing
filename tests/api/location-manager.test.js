@@ -529,6 +529,14 @@ describe('other locations seen by someone tied to one', () => {
     expectStatus(await admin.put(`/products/${alertOnly.id}/stock/${spot.id}`, { lowStockAlert: 2 }), 200);
     assert.equal((await mgr.get('/dashboard')).data.products.total, 2);
 
+    // the stock value counts turned-off products' stock too, as the Inventory report does
+    const value = async () => Number((await admin.get('/dashboard')).data.products.stock_value);
+    const before = await value();
+    expectStatus(await admin.patch(`/products/${off.id}/status`, { status: true }), 200);
+    const withOff = await value();
+    expectStatus(await admin.patch(`/products/${off.id}/status`, { status: false }), 200);
+    assert.equal(before, withOff);
+
     const all = (await admin.get('/dashboard')).data.products;
     const active = (await srv.db.query(`SELECT count(*)::int n FROM products WHERE status`)).rows[0].n;
     assert.equal(all.total, active, 'the admin: every active product, none turned off');
@@ -656,6 +664,116 @@ describe('staff tied to a location', () => {
     expectStatus(await save({ description: 'from the shop' }, { S: 4, M: 6 }), 200, 'the stored alerts, unchanged');
     const after = (await admin.get(`/matrices/${m.id}`)).data;
     assert.deepEqual([after.low_stock_alert, after.description, ...after.variants.map((v) => v.low_stock_alert).sort()], [4, 'from the shop', 4, 6]);
+  });
+
+  // the export cut down to the header and the named products' rows
+  const exportRows = async (api, names) => {
+    const lines = (await (await api.get('/products/export')).res.text()).replace(/^﻿/, '').trim().split(/\r?\n/);
+    return [lines[0], ...lines.filter((l) => names.some((n) => l.startsWith(`${n},`)))].join('\n') + '\n';
+  };
+  const importAs = async (api, csv) => {
+    const res = await fetch(`${srv.url}/api/products/import?mode=update`, {
+      method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: api.cookie }, body: csv,
+    });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const counts = async (id) => Object.fromEntries((await srv.db.query(
+    `SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0`, [id])).rows.map((r) => [r.location_id, r.quantity]));
+  const importRights = { import_export: { view: true, create: true }, products: { view: true, create: true, edit: true }, invoices: { create: true } };
+
+  test('an export re-imported unchanged moves no stock; a changed count lands at their own location', async () => {
+    const p = await product([[main, 10], [shop, 3]], { name: `Mgr Round Trip ${seq++}` });
+    const seller = await tied(shop, importRights);
+    const csv = await exportRows(seller, [p.name]);
+    const same = await importAs(seller, csv);
+    assert.equal(same.status, 200, same.message);
+    assert.equal(same.data.failed, 0);
+    assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 3 }, 'every location as it was');
+
+    assert.equal((await importAs(seller, csv.replace(/,3,(?=[^,\n]*,Active)/, ',5,'))).status, 200);
+    assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 5 });
+
+    const fresh = `Mgr Import New ${seq++}`;
+    assert.equal((await importAs(seller, `name,qty\n${fresh},4\n`)).status, 200);
+    const made = (await srv.db.query(`SELECT id FROM products WHERE name = $1`, [fresh])).rows[0].id;
+    assert.deepEqual(await counts(made), { [shop.id]: 4 }, 'opening stock at their own location');
+  });
+
+  test('seeing every location, they may re-import the totals but not change them', async () => {
+    const p = await product([[main, 10], [shop, 3]], { name: `Mgr Import Total ${seq++}` });
+    const seller = await tied(shop, importRights);
+    await seeAll(true);
+    try {
+      const csv = await exportRows(seller, [p.name]);
+      assert.match(csv, /,13,/, 'the file shows the total');
+      const same = await importAs(seller, csv);
+      assert.equal(same.data.failed, 0, JSON.stringify(same.data.errors));
+      const changed = await importAs(seller, csv.replace(',13,', ',20,'));
+      assert.deepEqual(changed.data.errors.map((e) => e.message), ['Quantity is the business total here; change stock with Adjust stock']);
+      assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 3 });
+    } finally {
+      await seeAll(false);
+    }
+  });
+
+  test("a Location Manager's import ignores price columns and adds new products at 0", async () => {
+    const p = await product([[shop, 2]], { name: `Mgr Import Price ${seq++}` });
+    const fresh = `Mgr Import Price New ${seq++}`;
+    const mgr = await fx.locationManager(admin, srv.url, shop, { import_export: { view: true, create: true }, products: { view: true, create: true, edit: true } });
+    try {
+      const r = await importAs(mgr, `name,cost,price,qty\n${p.name},99,99,2\n${fresh},50,60,1\n`);
+      assert.equal(r.status, 200, r.message);
+      assert.equal(r.data.preview[0].cost, undefined, 'no prices in the preview');
+      const prices = async (name) => (await srv.db.query(`SELECT cost::float, selling_price::float FROM products WHERE name = $1`, [name])).rows[0];
+      assert.deepEqual(await prices(p.name), { cost: 5, selling_price: 10 });
+      assert.deepEqual(await prices(fresh), { cost: 0, selling_price: 0 });
+    } finally {
+      await mgr.restore();
+    }
+  });
+
+  test('the product form compares the quantity with what it showed, and saves when their location is off', async () => {
+    const p = await product([[main, 10], [shop, 3]], { name: `Mgr Form Qty ${seq++}` });
+    const seller = await tied(shop, { products: { view: true, edit: true }, invoices: { create: true } });
+    const form = (quantity) => ({ name: p.name, category_id: cat.id, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
+    await seeAll(true);
+    try {
+      expectStatus(await seller.put(`/products/${p.id}`, form(13)), 200, 'the total it showed');
+      assert.equal((await seller.put(`/products/${p.id}`, form(3))).status, 422);
+    } finally {
+      await seeAll(false);
+    }
+    const spot = await location({ name: 'Mgr Form Off', type: 'shop' });
+    const away = await tied(spot, { products: { view: true, edit: true }, invoices: { create: true } });
+    expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+    try {
+      expectStatus(await away.put(`/products/${p.id}`, { ...form(0), description: 'still saves' }), 200);
+    } finally {
+      expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+    }
+  });
+
+  test('the reorder list at one location leaves out products never stocked there', async () => {
+    const spot = await location({ name: 'Mgr Reorder Spot', type: 'shop' });
+    const sold = await product([[spot, 2]], { name: `Mgr Reorder Sold ${seq++}` });
+    expectStatus(await admin.post('/stock/adjust', { productId: sold.id, locationId: spot.id, change: -2, reason: 'Sold off the books' }), 201);
+    const never = await product([[wh1, 1]], { name: `Mgr Reorder Never ${seq++}` });
+    const mgr = await manager(spot);
+    const ids = (await mgr.get('/products/low-stock', { show: 'alert' })).data.products.map((x) => x.id);
+    assert.ok(ids.includes(sold.id), 'an empty shelf still needs reordering');
+    assert.ok(!ids.includes(never.id));
+  });
+
+  test('a purchase order notes the on-hand count at their location', async () => {
+    const p = await product([[main, 10], [shop, 3]], { name: `Mgr PO On Hand ${seq++}` });
+    const vendor = expectStatus(await admin.post('/vendors', { name: `Mgr Vendor ${seq++}` }), 201).data;
+    const buyer = await tied(shop, { receiving: { view: true, create: true }, products: { view: true } });
+    const onHand = async (api) => {
+      const po = expectStatus(await api.post('/purchase-orders', { vendorId: vendor.id, orderDate: today(), items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+      return (await srv.db.query(`SELECT items FROM purchase_orders WHERE id = $1`, [po.id])).rows[0].items[0].onHand;
+    };
+    assert.equal(await onHand(buyer), 3);
+    assert.equal(await onHand(admin), 13);
   });
 
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {

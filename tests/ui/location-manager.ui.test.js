@@ -224,3 +224,43 @@ test('New Transfer: add by matrix grid with what From holds; more than From hold
   assert.equal(await at(id('Mint', 'S'), main.id), 2);
   noProblems();
 });
+
+test('Matrix form: staff tied to a location see the alerts read-only, and Apply to all keeps existing variants\' alerts', async () => {
+  const prices = { cost: 1, selling_price: 2, top_customer_price: 2, jobber_price: 2 };
+  const m = expectStatus(await api.post('/matrices', {
+    name: 'UI Mgr Alert Matrix', category_id: cat.id, attr1_name: 'Size', attr1_values: ['S', 'M'], low_stock_alert: 4, ...prices,
+    variants: [{ option1: 'S', low_stock_alert: 4, ...prices }, { option1: 'M', low_stock_alert: 6, ...prices }],
+  }), 201).data;
+  const seller = await fx.staff(api, srv.url, { products: { view: true, edit: true }, invoices: { create: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, seller.username]);
+  const pg = await newPage(browser);
+  await loginUI(pg, srv.url, seller.username, seller.password);
+  await go(`/admin/matrix/edit/${m.id}`, pg);
+  await pg.locator('#low_stock_alert').waitFor();
+  assert.equal(await pg.locator('#low_stock_alert').getAttribute('readonly'), '');
+  await pg.getByLabel('Low stock alert of M (read-only)').waitFor();
+  assert.ok(await pg.getByLabel('Low stock alert of M (read-only)').isDisabled());
+  await pg.getByRole('button', { name: 'Apply to all variants' }).click();
+  await pg.locator('form button[type="submit"]').click();
+  await toast(pg, /Matrix item updated/);
+  const alerts = (await srv.db.query(`SELECT option1, low_stock_alert FROM products WHERE matrix_id = $1 ORDER BY option1`, [m.id])).rows;
+  assert.deepEqual(alerts.map((v) => [v.option1, v.low_stock_alert]), [['M', 6], ['S', 4]]);
+  noProblems(pg);
+  await pg.close();
+});
+
+test('Stock by Location: staff whose location is turned off are told so', async () => {
+  const spot = await location({ code: 'OFF1', name: 'UI Mgr Off Spot', type: 'shop' });
+  const keeper = await fx.staff(api, srv.url, { stock_locations: { view: true }, products: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [spot.id, keeper.username]);
+  expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: false }), 200);
+  try {
+    const pg = await newPage(browser);
+    await loginUI(pg, srv.url, keeper.username, keeper.password);
+    await go('/admin/stock', pg);
+    await pg.getByText('Your location is turned off').waitFor();
+    await pg.close();
+  } finally {
+    expectStatus(await api.patch(`/locations/${spot.id}/status`, { status: true }), 200);
+  }
+});
