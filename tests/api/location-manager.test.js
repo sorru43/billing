@@ -13,7 +13,6 @@ process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
 process.env.JWT_SECRET ||= 'test-secret-test-secret-test-secret-0123456789';
 process.env.SETTINGS_ENC_KEY ||= '0'.repeat(64);
 const { seesPrices, NO_MONEY, MONEY_MODULES } = await import('../../server/src/locationScope.js');
-const { applyPriceRules } = await import('../../server/src/invoiceLines.js');
 const { pool } = await import('../../server/src/db.js');
 
 let srv;
@@ -281,19 +280,6 @@ describe('a Location Manager must be tied to a location', () => {
 });
 
 describe('prices for a Location Manager', () => {
-  test("a changed price is refused without saying the price to someone who doesn't see prices", async () => {
-    const noDb = { query: () => assert.fail('no database read') };
-    const byId = new Map([['p1', { id: 'p1', name: 'Mgr Rule Widget', selling_price: '12.00' }]]);
-    const refusal = async (user) => {
-      const b = { customerId: null, priceLevel: 'selling', items: [{ productId: 'p1', quantity: 1, rate: 10, discount: 0 }] };
-      return (await applyPriceRules(noDb, { user: { id: 'u', user_type: 2, ...user }, permissions: {} }, b, byId))['items.0.rate'];
-    };
-    const mgr = await refusal({ is_location_manager: true });
-    assert.equal(mgr, `Your role can't change prices on "Mgr Rule Widget". Remove the line and add it again.`);
-    assert.doesNotMatch(mgr, /\d/);
-    assert.match(await refusal({ is_location_manager: false }), /is 12\.00\./, 'other staff are told the price');
-  });
-
   test('no cost or price levels on products, matrix items or the dashboard; billing staff and the admin keep them', async () => {
     const mgr = await manager(shop);
     const p = await product([[shop, 3]], { name: 'Mgr Priced Widget' });

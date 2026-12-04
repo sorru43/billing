@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
-import { REPORT_SLUGS, MONEY_REPORTS, NO_MONEY } from '../modules.js';
+import { REPORT_SLUGS, MONEY_MODULES, NO_MONEY } from '../modules.js';
 import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE, blankUuid, conditions } from '../http.js';
 import { getSetting } from '../settings.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS, REASON_NAMES } from '../stock.js';
@@ -60,11 +60,11 @@ const viewSchema = schema.omit({ to: true });
 
 // Each report has its own role permission (modules.js): View = see it on screen, create = Send by Email.
 // Salary amounts also need Staff view; the profit snapshot is the owner's (admins only).
-// Reports about money (the Price List included) are only for those who see prices (locationScope.js
-// seesPrices): `prices`. A Location Manager gets the stock reports.
-const mayReport = (req, type, action, prices) =>
-  can(req, REPORT_SLUGS[type], action) && (type !== 'salaries' || seesSalaries(req)) && (prices || !MONEY_REPORTS.has(type));
-const refused = (req, type, verb) => (!seesPrices(req) && MONEY_REPORTS.has(type) ? NO_MONEY : `Your role can't ${verb} the ${REPORT_TYPES[type]}`);
+// A Location Manager holds no money report (modules.js MONEY_MODULES, dropped by auth.js loadPermissions),
+// so they get the stock reports, and are told why for the others.
+const mayReport = (req, type, action) => can(req, REPORT_SLUGS[type], action) && (type !== 'salaries' || seesSalaries(req));
+const refused = (req, type, verb) =>
+  (req.user.is_location_manager === true && MONEY_MODULES.includes(REPORT_SLUGS[type]) ? NO_MONEY : `Your role can't ${verb} the ${REPORT_TYPES[type]}`);
 
 const n2 = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -724,9 +724,8 @@ async function build(b, sym, req = null) {
 }
 
 r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
-  const prices = seesPrices(req);
-  const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view', prices)));
-  const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create', prices)]));
+  const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view')));
+  const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create')]));
   // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
   const stockLocation = await stockScope(req);
   // names for the "By" filter of the stock movement and transfer reports
@@ -740,7 +739,7 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
 r.get('/view', requirePerm('reports', 'view'), h(async (req, res) => {
   const b = validate(viewSchema, req.query, res);
   if (!b) return;
-  if (!mayReport(req, b.type, 'view', seesPrices(req))) return fail(res, 403, refused(req, b.type, 'open'));
+  if (!mayReport(req, b.type, 'view')) return fail(res, 403, refused(req, b.type, 'open'));
   const report = await build(b, '$', req);
   ok(res, { title: REPORT_TYPES[b.type], ...report });
 }));
@@ -748,7 +747,7 @@ r.get('/view', requirePerm('reports', 'view'), h(async (req, res) => {
 // Sales report endpoint with total sale value, date filters (today default, 7, month, custom)
 // and permanent sales records retention even when invoices are deleted.
 r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
-  if (!mayReport(req, 'sales', 'view', seesPrices(req))) return fail(res, 403, seesPrices(req) ? "Your role can't open the Sales Report" : NO_MONEY);
+  if (!mayReport(req, 'sales', 'view')) return fail(res, 403, refused(req, 'sales', 'open'));
   const pad = (n) => String(n).padStart(2, '0');
   const fmtDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
@@ -882,7 +881,7 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
 r.post('/send', requirePerm('reports', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
-  if (!mayReport(req, b.type, 'create', seesPrices(req))) return fail(res, 403, refused(req, b.type, 'email'));
+  if (!mayReport(req, b.type, 'create')) return fail(res, 403, refused(req, b.type, 'email'));
   const company = await getSetting('company');
   const report = await build(b, '$', req);
   const title = REPORT_TYPES[b.type];

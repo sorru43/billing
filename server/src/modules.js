@@ -119,8 +119,6 @@ export const MONEY_MODULES = [
   'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff',
   'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',
 ];
-// report types (REPORT_SLUGS keys) about money, refused to anyone who doesn't see prices
-export const MONEY_REPORTS = new Set(['sales', 'unpaid', 'paid', 'price-list', 'cheques', 'overrides', 'expenses', 'salaries', 'profit']);
 export const NO_MONEY = "A Location Manager doesn't see billing or money; ask office staff";
 
 // Invoice rights per status: an invoice with any balance owed (unpaid or part-paid) is "unpaid".

@@ -4,7 +4,7 @@
 import { can } from './auth.js';
 import { query } from './db.js';
 import { autoRates } from './customerPrices.js';
-import { stockScope, ownQtySql, seesPrices, withoutPrices } from './locationScope.js';
+import { stockScope, ownQtySql } from './locationScope.js';
 
 export const PRICE_FIELD = { selling: 'selling_price', top_customer: 'top_customer_price', jobber: 'jobber_price' };
 export const round2 = (n) => Math.round(n * 100) / 100;
@@ -75,9 +75,7 @@ export async function applyPriceRules(client, req, b, byId, saved = null, quoted
     if (agreed.get(it.productId)?.some((a) => a.rate === rate && disc <= round2(a.unit * it.quantity) + 0.001)) return;
     const auto = rateOf(it.productId);
     if (rate !== auto && !kept.get(it.productId)?.has(rate)) {
-      errors[`items.${idx}.rate`] = seesPrices(req)
-        ? `Your role can't change prices: "${p.name}" is ${auto.toFixed(2)}. Remove the line and add it again.`
-        : `Your role can't change prices on "${p.name}". Remove the line and add it again.`;
+      errors[`items.${idx}.rate`] = `Your role can't change prices: "${p.name}" is ${auto.toFixed(2)}. Remove the line and add it again.`;
     } else if (round2(it.discount) > 0) {
       errors[`items.${idx}.rate`] = `Your role can't give discounts on "${p.name}"`;
     }
@@ -107,8 +105,7 @@ export async function editProducts(req, ids) {
        FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
     scope ? [ids, scope.id] : [ids],
   );
-  // a Location Manager given invoice or quotation rights still gets no price levels
-  return seesPrices(req) ? rows.map(editProductOut) : rows.map((p) => withoutPrices(editProductOut(p)));
+  return rows.map(editProductOut);
 }
 
 // A product row for an edit screen (with its matrix, from a query that joins product_matrices as m).
