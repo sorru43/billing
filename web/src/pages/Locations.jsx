@@ -29,6 +29,8 @@ function LocationFormModal({ location, onClose, onSaved }) {
   }, [location, editing]);
   if (!location) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  // Naming a manager does not limit what they see: only a Location Manager tied to this location is.
+  const picked = managers.find((u) => u.id === f.managerUserId);
   const text = (k, label, props = {}) => (
     <Field label={label} htmlFor={`loc-${k}`} error={errors[k]} required={props.required}>
       <input id={`loc-${k}`} value={f[k]} onChange={set(k)} className={inputCls} {...props} />
@@ -85,13 +87,19 @@ function LocationFormModal({ location, onClose, onSaved }) {
           <select id="loc-manager" value={f.managerUserId || ''} onChange={set('managerUserId')} className={`${inputCls} bg-white`}>
             <option value="">No manager</option>
             {managers.map((u) => (
-              <option key={u.id} value={u.id}>{u.name}{u.login ? ` (${u.login})` : ''}{u.roleName ? ` · ${u.roleName}` : ''}</option>
+              <option key={u.id} value={u.id}>{u.name}{u.isLocationManager ? ' · Location Manager' : ''}</option>
             ))}
             {editing && location.managerUserId && !managers.some((u) => u.id === location.managerUserId) && (
               <option value={location.managerUserId}>{location.managerName || 'Current manager'} (disabled)</option>
             )}
           </select>
-          <p className="text-xs text-gray-500 mt-1">Active users. Their login is tied to a location on the Users screen, or use "Create manager login" in the list.</p>
+          {picked && (!picked.isLocationManager || picked.locationId !== location.id) ? (
+            <p className="text-xs text-amber-700 mt-1" data-testid="manager-warning">
+              {picked.name} still sees every location. Tie them to this location on the Users screen.
+            </p>
+          ) : (
+            <p className="text-xs text-gray-500 mt-1">Active users. Their login is tied to a location on the Users screen, or use "Create manager login" in the list.</p>
+          )}
         </Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {text('mapUrl', 'Map link', { maxLength: 500, placeholder: 'https://…' })}
@@ -187,6 +195,8 @@ export default function Locations() {
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [loginFor, setLoginFor] = useState(null);
+  // a location that already has a manager: asked first
+  const [replacing, setReplacing] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const act = async (fn) => {
@@ -211,7 +221,7 @@ export default function Locations() {
     can('locations', 'edit') && !l.isDefault && {
       label: l.status ? 'Turn off' : 'Turn on', icon: <Power size={14} />, onClick: () => act(() => api.patch(`/locations/${l.id}/status`, { status: !l.status })),
     },
-    can('locations', 'edit') && can('users', 'create') && l.status && { label: 'Create manager login', icon: <UserPlus size={14} />, onClick: () => setLoginFor(l) },
+    can('locations', 'edit') && can('users', 'create') && l.status && { label: 'Create manager login', icon: <UserPlus size={14} />, onClick: () => (l.managerUserId ? setReplacing(l) : setLoginFor(l)) },
     can('transfers', 'create') && l.status && { label: 'Transfer from here', icon: <ArrowRightLeft size={14} />, onClick: () => navigate(`/admin/transfers/new?from=${l.id}`) },
     can('locations', 'delete') && !l.isDefault && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting(l) },
   ].filter(Boolean);
@@ -262,6 +272,17 @@ export default function Locations() {
       {can('transfers') && <p className="text-sm"><Link to="/admin/transfers" className="text-purple-600 font-semibold">Stock transfers →</Link></p>}
       <LocationFormModal location={editing} onClose={() => setEditing(null)} onSaved={list.reload} />
       <ManagerLoginModal location={loginFor} onClose={() => setLoginFor(null)} onSaved={list.reload} />
+      <ConfirmModal
+        isOpen={Boolean(replacing)}
+        onClose={() => setReplacing(null)}
+        onConfirm={() => {
+          setLoginFor(replacing);
+          setReplacing(null);
+        }}
+        title={`${replacing?.name} already has a manager`}
+        message={`${replacing?.managerName || 'The current manager'} manages ${replacing?.name} now. The new login becomes its manager; ${replacing?.managerName || 'the current manager'} keeps their own login and location as they are.`}
+        confirmLabel="Create another login"
+      />
       <ConfirmModal
         isOpen={Boolean(deleting)}
         onClose={() => setDeleting(null)}

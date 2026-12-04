@@ -164,7 +164,7 @@ export default function Users() {
                   ))}
                 </select>
               </Field>
-              {locations.length > 1 && (
+              {(locations.length > 1 || errors.locationId) && (
                 <Field label="Location" htmlFor="u-location" error={errors.locationId}>
                   <LocationSelect id="u-location" value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
                   <p className="text-xs text-gray-500 mt-1">Sells from it and moves stock only in or out of it. A Location Manager sees only its stock.</p>
