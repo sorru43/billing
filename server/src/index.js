@@ -34,6 +34,7 @@ import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes }
 import { generateDueExpenses } from './expenses.js';
 import locationRoutes from './routes/locations.js';
 import transferRoutes from './routes/transfers.js';
+import { productStockRoutes, stockAdjustRoutes } from './routes/productStock.js';
 import { stockMismatches } from './stock.js';
 import { query } from './db.js';
 
@@ -92,6 +93,8 @@ api.use('/receivings', receivingRoutes);
 api.use('/purchase-orders', purchaseOrderRoutes);
 api.use('/locations', locationRoutes);
 api.use('/transfers', transferRoutes);
+api.use('/products', productStockRoutes);
+api.use('/stock', stockAdjustRoutes);
 api.use('/returns', returnRoutes);
 api.use('/roles', roleRoutes);
 api.use('/users', userRoutes);
