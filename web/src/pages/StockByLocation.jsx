@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { ListToolbar, PageHeader, Pagination, Table, TableState } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { NO_LOCATION_ID } from '../components/Locations.jsx';
 
 // Products × locations (server routes/stock.js). Low cells are amber, empty ones grey. "Transfer" opens
 // New Transfer with the product, and with the shop and warehouse the refill filter suggests.
@@ -25,7 +26,9 @@ export default function StockByLocation() {
   // the one location this user sees, as the server says (null = every location)
   const own = list.meta.stockLocation || null;
   // the options list only turned-on locations: the user's own missing from it is turned off
-  const ownOff = Boolean(own && locationsLoaded && !allLocations.some((l) => l.id === own.id));
+  // (a Location Manager with no location has none to be turned off: the server names it for them)
+  const noLocation = own?.id === NO_LOCATION_ID;
+  const ownOff = Boolean(own && !noLocation && locationsLoaded && !allLocations.some((l) => l.id === own.id));
 
   useEffect(() => {
     const fail = (set) => () => {
@@ -81,7 +84,7 @@ export default function StockByLocation() {
         </div>
       </ListToolbar>
       {optionsFailed && <p className="text-xs text-red-700" data-testid="stock-options-error">Some filters could not be loaded. Reload the page to try again.</p>}
-      {own && <p className="text-xs text-gray-500">You see {own.name} only.</p>}
+      {own && <p className="text-xs text-gray-500" data-testid="stock-own">{noLocation ? `You see ${own.name}.` : `You see ${own.name} only.`}</p>}
       <Table headers={headers} stickyCol={1}>
         {!list.loading &&
           list.rows.map((p, i) => (

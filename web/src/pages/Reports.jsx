@@ -26,7 +26,7 @@ import {
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { DateInput, Field, Loader, Modal, StatusBadge, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
-import { useLocationOptions } from '../components/Locations.jsx';
+import { NO_LOCATION_ID, useLocationOptions } from '../components/Locations.jsx';
 import { REASON_LABELS } from '../stockReasons.js';
 
 const ICONS = {
@@ -704,7 +704,7 @@ export default function Reports() {
 
               {(STOCK_REPORTS.includes(reportType) || reportType === 'stock-movement') && (stockLocation ? (
                 <Field label="Location" htmlFor="r-loc-own">
-                  <p id="r-loc-own" className="h-[42px] flex items-center text-sm text-gray-950" data-testid="report-own-location">{stockLocation.name} (your location)</p>
+                  <p id="r-loc-own" className="h-[42px] flex items-center text-sm text-gray-950" data-testid="report-own-location">{stockLocation.id === NO_LOCATION_ID ? stockLocation.name : `${stockLocation.name} (your location)`}</p>
                 </Field>
               ) : pick('locationId', 'Location', 'r-loc', 'All locations', locations))}
               {reportType === 'transfers' && (

@@ -10,7 +10,7 @@ import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
-import { stockScope, ownLocation, seesPrices, stockedAtSql } from '../locationScope.js';
+import { stockScope, ownLocation, seesPrices, stockedAtSql, NO_LOCATION } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 import { activeUserOptions } from './users.js';
 
@@ -659,7 +659,9 @@ async function build(b, sym, req = null) {
 
   const extra = { inventory: '', 'price-list': 'AND p.status = true', 'low-stock': `AND ${QTY} > 0 AND ${QTY} <= ${b.threshold == null ? ALERT : b.threshold}`, 'out-of-stock': `AND ${QTY} <= 0` }[b.type];
   const rows = await productRows(extra);
-  const place = atLocation ? (await query(`SELECT name FROM locations WHERE id = $1`, [b.locationId])).rows[0]?.name || 'unknown location' : '';
+  const place = !atLocation ? ''
+    : b.locationId === NO_LOCATION.id ? NO_LOCATION.name
+      : (await query(`SELECT name FROM locations WHERE id = $1`, [b.locationId])).rows[0]?.name || 'unknown location';
 
   if (b.type === 'price-list') {
     return {

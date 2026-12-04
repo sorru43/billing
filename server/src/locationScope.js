@@ -4,7 +4,7 @@ import { getSetting } from './settings.js';
 
 // A Location Manager with no location (the Users screen refuses one; only a database edit makes it)
 // sees nothing rather than everything: a location id that matches no row. requireAuth sets the flag.
-const NO_LOCATION = { id: '00000000-0000-0000-0000-000000000000', name: 'No location' };
+export const NO_LOCATION = { id: '00000000-0000-0000-0000-000000000000', name: 'no location (ask an admin)' };
 const untiedManager = (req) => req.user.user_type !== 1 && !req.user.location_id && req.user.is_location_manager === true;
 
 // Whose stock a user sees (REQ-8.10). Admins and staff not tied to a location see every location.

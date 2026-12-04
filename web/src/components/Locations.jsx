@@ -3,6 +3,9 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { inputCls } from './ui.jsx';
 
+// The id the server gives a Location Manager with no location (locationScope.js NO_LOCATION).
+export const NO_LOCATION_ID = '00000000-0000-0000-0000-000000000000';
+
 // Turned-on warehouses and shops (server routes/locations.js /options), default first.
 export function useLocationOptions() {
   const [locations, setLocations] = useState([]);
@@ -46,5 +49,3 @@ export function OwnLocationNote({ label }) {
   );
 }
 
-// The id the server gives a Location Manager with no location (locationScope.js NO_LOCATION).
-const NO_LOCATION_ID = '00000000-0000-0000-0000-000000000000';
