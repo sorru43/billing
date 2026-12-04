@@ -9,14 +9,16 @@ import { CancelButton, Field, Loader, Modal, Pagination, SubmitButton, Table, Ta
 
 // The product page's stock per location (with each location's own low-stock alert), its movement history
 // and the Adjust action (server routes/productStock.js, routes/stock.js /adjust).
-const REF_PATHS = { invoice: 'invoices', transfer: 'transfers', receiving: 'receiving', return: 'returns' };
+// reference type → [page path, the right that opens it]
+const REF_PATHS = { invoice: ['invoices', 'invoices'], transfer: ['transfers', 'transfers'], receiving: ['receiving', 'receiving'], return: ['returns', 'returns'] };
 const selectCls = 'border border-gray-300 rounded-md px-2 py-1.5 text-sm bg-white';
 const signed = (n) => (n > 0 ? `+${n}` : String(n).replace('-', '−'));
 const lowBadge = <span className="inline-flex px-2 py-0.5 rounded-sm text-xs font-medium bg-amber-100 text-amber-800">Low stock</span>;
 
 function Reference({ m }) {
-  const path = REF_PATHS[m.refType];
-  if (path && m.refId) return <Link to={`/admin/${path}/view/${m.refId}`} className="text-purple-600 font-semibold">{m.refNumber || 'Open'}</Link>;
+  const { can } = useAuth();
+  const [path, slug] = REF_PATHS[m.refType] || [];
+  if (path && m.refId && can(slug, 'view')) return <Link to={`/admin/${path}/view/${m.refId}`} className="text-purple-600 font-semibold">{m.refNumber || 'Open'}</Link>;
   return m.refNumber || '—';
 }
 
