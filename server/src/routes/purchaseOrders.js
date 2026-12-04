@@ -187,11 +187,13 @@ r.post('/vendor-prices', requirePerm('receiving', 'view'), h(async (req, res) =>
       ORDER BY l.product_id, l.cost ASC, l.received_date DESC, c.times DESC`,
     [ids.data],
   );
+  // a Location Manager given these rights gets who sold each product and when, not at what cost
+  const prices = seesPrices(req);
   const out = {};
   for (const x of rows) {
     (out[x.product_id] ||= []).push({
       vendorId: x.vendor_id, vendorName: x.vendor_name, vendorEmail: x.vendor_email || '',
-      cost: Number(x.cost), lastDate: x.received_date, times: x.times,
+      ...(prices ? { cost: Number(x.cost) } : {}), lastDate: x.received_date, times: x.times,
     });
   }
   ok(res, out);

@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { Check, CirclePlus, Mail, RotateCcw, Send, Split, TriangleAlert, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
-import { useMoney, formatDate } from '../auth.jsx';
+import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import EmailPoModal from '../components/EmailPoModal.jsx';
 import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
@@ -288,6 +288,8 @@ function CreatedModal({ pos, onDone, onSent }) {
 }
 
 export default function PurchaseOrderCreate() {
+  // a Location Manager gets vendor names and dates from the history, never a cost (the server sends none)
+  const { seesPrices } = useAuth();
   const navigate = useNavigate();
   const money = useMoney();
   const [params] = useSearchParams();
@@ -336,7 +338,7 @@ export default function PurchaseOrderCreate() {
         const best = prices[r.product.id]?.[0];
         if (!best) return r;
         changed = true;
-        return { ...r, vendorId: best.vendorId, cost: best.cost };
+        return { ...r, vendorId: best.vendorId, cost: best.cost ?? r.cost };
       });
       return changed ? next : rs;
     });
@@ -384,7 +386,7 @@ export default function PurchaseOrderCreate() {
 
   const moveRow = (row, vendorId) => {
     const hist = prices[row.product.id]?.find((v) => v.vendorId === vendorId);
-    setRow(row.key, { vendorId: vendorId || null, manual: Boolean(vendorId), cost: hist ? hist.cost : row.cost });
+    setRow(row.key, { vendorId: vendorId || null, manual: Boolean(vendorId), cost: hist?.cost ?? row.cost });
   };
   const repickAll = () => {
     setRows((rs) => rs.map((r) => ({ ...r, vendorId: null, manual: false })));
@@ -491,10 +493,10 @@ export default function PurchaseOrderCreate() {
       >
         <option value="">{hist === undefined ? 'Checking history…' : 'Choose vendor…'}</option>
         {hist?.length > 0 && (
-          <optgroup label="Bought from before (last cost)">
+          <optgroup label={seesPrices ? 'Bought from before (last cost)' : 'Bought from before'}>
             {hist.map((v, i) => (
               <option key={v.vendorId} value={v.vendorId}>
-                {i === 0 ? '★ ' : ''}{v.vendorName} — {money(v.cost)} ({formatDate(v.lastDate)})
+                {i === 0 ? '★ ' : ''}{v.vendorName}{seesPrices ? ` — ${money(v.cost)}` : ''} ({formatDate(v.lastDate)})
               </option>
             ))}
           </optgroup>
