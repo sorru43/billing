@@ -8,6 +8,8 @@ import { getSetting } from '../settings.js';
 import { moveStock } from '../stock.js';
 import { transferPdf } from '../pdf.js';
 import { loadMatrix } from './matrices.js';
+import { ownLocation } from '../locationScope.js';
+import { activeUserOptions } from './users.js';
 
 // Stock transfers between two locations (Module 8). The stock leaves one location and arrives at the
 // other in the same transaction, never taking the source below zero. Staff tied to a location
@@ -15,7 +17,6 @@ import { loadMatrix } from './matrices.js';
 // puts the stock back, admin only, and only while it is still at the destination.
 const r = Router();
 const isAdmin = (req) => req.user.user_type === 1;
-const ownLocation = (req) => (isAdmin(req) ? null : req.user.location_id || null);
 const notFound = (res) => fail(res, 404, 'Transfer not found');
 
 const schema = z.object({
@@ -85,6 +86,7 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
   if (isUuid(req.query.to)) add('t.to_location_id = $?', req.query.to);
   if (isUuid(req.query.location)) add('(t.from_location_id = $? OR t.to_location_id = $?)', req.query.location);
   if (['completed', 'cancelled'].includes(req.query.status)) add('t.status = $?', req.query.status);
+  if (isUuid(req.query.userId)) add('t.created_by = $?', req.query.userId);
   if (isIsoDate(req.query.dateFrom)) add('t.transfer_date >= $?::date', req.query.dateFrom);
   if (isIsoDate(req.query.dateTo)) add('t.transfer_date <= $?::date', req.query.dateTo);
   if (search) {
@@ -97,12 +99,21 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
   ok(res, { transfers: rows.map(out), pagination: pagination(total, page, limit) });
 }));
 
-// Active matrix items, to add by grid on the transfer screen.
+// Names for the history's "By" filter (the same list as the stock reports).
+r.get('/users', requirePerm('transfers', 'view'), h(async (req, res) => {
+  ok(res, await activeUserOptions());
+}));
+
+// Active matrix items with stock at ?locationId (From), to add by grid on the transfer screen.
 r.get('/matrices', h(async (req, res) => {
   if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
+  if (!isUuid(req.query.locationId)) return fail(res, 422, 'Choose a location');
   const { rows } = await query(
-    `SELECT m.id, m.name FROM product_matrices m WHERE m.status AND EXISTS (SELECT 1 FROM products p WHERE p.matrix_id = m.id AND p.status)
+    `SELECT m.id, m.name FROM product_matrices m
+      WHERE m.status AND EXISTS (SELECT 1 FROM products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1
+                                  WHERE p.matrix_id = m.id AND p.status AND s.quantity > 0)
       ORDER BY lower(m.name) LIMIT 1000`,
+    [req.query.locationId],
   );
   ok(res, rows);
 }));

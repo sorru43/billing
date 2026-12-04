@@ -5,13 +5,14 @@ import { requirePerm, can } from '../auth.js';
 import { REPORT_SLUGS } from '../modules.js';
 import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE } from '../http.js';
 import { getSetting } from '../settings.js';
-import { ALERT_SQL, MOVE_REASONS } from '../stock.js';
+import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS } from '../stock.js';
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay } from '../balance.js';
-import { stockScope } from '../locationScope.js';
+import { stockScope, ownLocation } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
+import { activeUserOptions } from './users.js';
 
 // Reports are generated in memory, emailed as PDF + CSV, and discarded.
 // Nothing about a report (contents, file, or history) is stored.
@@ -93,14 +94,11 @@ async function salesRows(where, params, order) {
 // Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
 const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
-// Staff tied to a location see only the transfers in or out of it, as on the Transfers page.
-const ownLocation = (req) => (req && req.user.user_type !== 1 ? req.user.location_id || null : null);
-
 // Midnight of a day (SQL date expression) in the store's time zone (the server's, like localDay).
 const STORE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dayStart = (expr) => (/^[A-Za-z0-9_/+-]+$/.test(STORE_TZ) ? `((${expr})::timestamp AT TIME ZONE '${STORE_TZ}')` : `(${expr})::timestamptz`);
 
-export const REASON_NAMES = {
+const REASON_NAMES = {
   opening: 'Opening stock',
   invoice: 'Sale',
   invoice_edit: 'Invoice edit',
@@ -255,7 +253,7 @@ async function build(b, sym, req = null) {
   // With a location, the stock reports read that location's quantity and its own alert level, else the product's.
   const atLocation = b.locationId && b.type !== 'price-list';
   const QTY = atLocation ? 'coalesce(s.quantity, 0)' : 'p.quantity';
-  const ALERT = atLocation ? `COALESCE(s.low_stock_alert, ${ALERT_SQL})` : ALERT_SQL;
+  const ALERT = atLocation ? LOCATION_ALERT_SQL : ALERT_SQL;
   const productSql = (extra) =>
     `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
       ${atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = '${b.locationId}'` /* validated uuid */ : ''}
@@ -725,10 +723,10 @@ r.get('/types', requirePerm('reports', 'view'), h(async (req, res) => {
   const types = Object.fromEntries(Object.entries(REPORT_TYPES).filter(([type]) => mayReport(req, type, 'view')));
   const canSend = Object.fromEntries(Object.keys(REPORT_TYPES).map((type) => [type, mayReport(req, type, 'create')]));
   // names for the "By" filter of the stock movement and transfer reports
-  const users = types['stock-movement'] || types.transfers
-    ? (await query(`SELECT id, trim(concat(first_name, ' ', last_name)) AS name FROM users ORDER BY lower(first_name), lower(last_name)`)).rows
-    : [];
-  ok(res, { types, canSend, users, defaultRecipient: req.user.email || '' });
+  const users = types['stock-movement'] || types.transfers ? await activeUserOptions() : [];
+  // the one location whose stock this user's stock reports show, whatever location is picked (null = any)
+  const stockLocation = await stockScope(req);
+  ok(res, { types, canSend, users, stockLocation, defaultRecipient: req.user.email || '' });
 }));
 
 // Any report on screen (the Sales report has its own richer GET /sales).

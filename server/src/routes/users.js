@@ -182,4 +182,12 @@ r.delete('/:id', requirePerm('users', 'delete'), h(async (req, res) => {
   ok(res, null, 'User deleted');
 }));
 
+// Active users (admins too) for the "By" filters of the transfer history and the stock reports.
+export async function activeUserOptions() {
+  const { rows } = await query(
+    `SELECT id, trim(concat(first_name, ' ', last_name)) AS name FROM users WHERE status ORDER BY lower(first_name), lower(last_name)`,
+  );
+  return rows;
+}
+
 export default r;
