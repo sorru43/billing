@@ -79,7 +79,8 @@ const migrate = () => execFileSync(process.execPath, [path.join(ROOT, 'server', 
   stdio: 'pipe',
   env: {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, NODE_ENV: 'test',
-    DATABASE_URL: ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`),
+    // the harness adds _s<slot> to the name under TEST_SLOT
+    DATABASE_URL: ADMIN_URL.replace(/\/[^/]*$/, `/${DB}${process.env.TEST_SLOT ? `_s${process.env.TEST_SLOT}` : ''}`),
     JWT_SECRET: 'test-secret-test-secret-test-secret-0123456789', SETTINGS_ENC_KEY: '0'.repeat(64),
     ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password,
   },
