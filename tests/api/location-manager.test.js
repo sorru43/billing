@@ -1184,6 +1184,8 @@ describe('staff tied to a location', () => {
       assert.equal(list[0].creditLimitType, undefined, 'no credit limit');
       assert.equal(expectStatus(await mgr.get(`/customers/${c.id}`), 200).data.creditLimitValue, undefined);
       await srv.db.query(`UPDATE customers SET credit_limit_type = 'amount', credit_limit_value = 750 WHERE id = $1`, [c.id]);
+      const near = expectStatus(await mgr.get('/customers', { search: c.name, credit: 'near' }), 200).data.customers;
+      assert.deepEqual(near.map((x) => x.id), [c.id], 'credit=near is no filter for them: the normal list');
       const picked = expectStatus(await mgr.get('/customers/options', { search: c.name }), 200).data.find((x) => x.id === c.id);
       assert.equal(picked.creditLimitType, undefined, 'options: no credit limit');
       const made = expectStatus(await mgr.post('/customers', { name: `Mgr New Customer ${seq++}` }), 201).data;

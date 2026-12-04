@@ -112,7 +112,8 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
     params.push(likeEscape(search));
     conds.push('(c.name ILIKE $1 OR c.company ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1)');
   }
-  const near = req.query.credit === 'near';
+  // how near a customer is to their credit limit is money: no filter or order by it without prices
+  const near = req.query.credit === 'near' && seesPrices(req);
   if (near) conds.push(`${CREDIT_USED_SQL} >= ${NEAR_LIMIT_PERCENT}`);
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM customers c ${where}`, params)).rows[0].n;
