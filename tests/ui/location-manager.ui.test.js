@@ -343,9 +343,13 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
     await go('/admin/receiving', pg);
     await row(vendor.name, pg).first().waitFor();
     await noMoney('receivings');
+    const paidWords = /\b(Unpaid|Partial|Paid)\b/;
+    assert.equal(await pg.locator('thead th', { hasText: /^Status$/ }).count(), 0, 'no paid status column');
+    assert.doesNotMatch(await pg.locator('tbody').innerText(), paidWords, 'receivings: no paid status');
     await go(`/admin/receiving/view/${rcv.id}`, pg);
     await pg.getByText('UI Mgr Buy Widget').first().waitFor();
     await noMoney('receiving view');
+    assert.doesNotMatch(await pg.locator('main').innerText(), paidWords, 'receiving view: no paid status');
     await go('/admin/purchase-orders', pg);
     await row(po.poNumber, pg).first().waitFor();
     await noMoney('purchase orders');

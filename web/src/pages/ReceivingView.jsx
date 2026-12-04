@@ -73,7 +73,7 @@ export default function ReceivingView() {
             {seesPrices && <p className="text-xs text-gray-500 mt-1">Price rule: {PRICE_RULES.find((r) => r.value === x.priceRule)?.label}</p>}
           </div>
           <div className="text-right space-y-1">
-            <StatusBadge status={x.status} />
+            {seesPrices && <StatusBadge status={x.status} />}
             {seesPrices && <div className="text-xs text-gray-500 space-y-0.5 mt-1">
               <div>Total: <span className="text-sm font-bold text-gray-950">{money(x.total)}</span></div>
               <div>Paid: <span className="font-semibold text-emerald-600">{money(x.paidAmount || 0)}</span></div>

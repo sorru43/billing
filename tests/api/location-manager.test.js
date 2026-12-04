@@ -1343,7 +1343,10 @@ describe('staff tied to a location', () => {
       const rcvView = expectStatus(await mgr.get(`/receivings/${rcv.id}`), 200).data;
       assert.equal(rcvView.items[0].quantity, 1);
       assert.doesNotMatch(JSON.stringify(rcvView), money, 'receiving');
-      assert.doesNotMatch(JSON.stringify((await mgr.get('/receivings')).data.receivings), money, 'receiving list');
+      assert.equal(rcvView.status, undefined, 'no paid status: vendor money');
+      const rcvList = (await mgr.get('/receivings')).data.receivings;
+      assert.doesNotMatch(JSON.stringify(rcvList), money, 'receiving list');
+      assert.ok(rcvList.length && rcvList.every((x) => x.status === undefined), 'no paid status on the list');
       assert.equal((await mgr.get(`/invoices/${inv.id}/edit`)).status, 403, 'no invoice edit screen at all');
       const prices = expectStatus(await mgr.get(`/customers/${c.id}/prices`), 200).data;
       assert.equal(prices.length, 1);
@@ -1524,6 +1527,7 @@ describe('staff tied to a location', () => {
         }), 201).data;
         assert.equal(r.items[0].quantity, 2);
         assert.doesNotMatch(JSON.stringify(r), MONEY, 'the answer');
+        assert.equal(r.status, undefined, 'no paid status in the answer');
         assert.deepEqual(await stored(p.id), before, 'cost and prices unchanged');
         const row = (await srv.db.query(`SELECT price_rule, items, status, paid_amount FROM receivings WHERE id = $1`, [r.id])).rows[0];
         assert.equal(row.price_rule, 'none');

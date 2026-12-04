@@ -45,7 +45,7 @@ export default function Receivings() {
     ].filter(Boolean);
 
   const canPay = seesPrices && can('receiving', 'edit');
-  const headers = ['#', 'Receiving ID', 'Vendor', 'Received On', ...(seesPrices ? ['Total', 'Paid', 'Owed'] : []), 'Status', ...(canPay ? ['Pay'] : []), 'Actions'];
+  const headers = ['#', 'Receiving ID', 'Vendor', 'Received On', ...(seesPrices ? ['Total', 'Paid', 'Owed', 'Status'] : []), ...(canPay ? ['Pay'] : []), 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader
@@ -85,8 +85,9 @@ export default function Receivings() {
                   <span className={(x.balance ?? (x.total - (x.paidAmount || 0))) > 0 ? 'text-red-600 font-bold' : 'text-gray-500'}>
                     {money(x.balance ?? Math.max(0, x.total - (x.paidAmount || 0)))}
                   </span>,
+                  // paid, part-paid or unpaid is vendor money too
+                  <StatusBadge status={x.status} />,
                 ] : []),
-                <StatusBadge status={x.status} />,
                 ...(canPay
                   ? [x.status !== 'paid' ? (
                       <button

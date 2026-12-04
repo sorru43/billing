@@ -51,6 +51,11 @@ const listOut = (x) => ({
 export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
 
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
+// For someone who doesn't see prices: no cost, and no paid status (unpaid, partial or paid is vendor money).
+const withoutMoney = (x) => {
+  const { status, ...rest } = withoutCosts(x);
+  return rest;
+};
 
 // New price after a cost change. Prices only move up, and only when the cost went up.
 export function raisedPrice(price, oldCost, newCost, rule) {
@@ -82,7 +87,7 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT * FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
-  const shown = seesPrices(req) ? listOut : (x) => withoutCosts(listOut(x));
+  const shown = seesPrices(req) ? listOut : (x) => withoutMoney(listOut(x));
   ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
@@ -92,7 +97,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
   const x = fullOut(rows[0]);
-  ok(res, seesPrices(req) ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }));
+  ok(res, seesPrices(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
@@ -193,7 +198,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   });
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   const x = fullOut(result.receiving);
-  ok(res, seen ? x : withoutCosts({ ...x, items: (x.items || []).map(withoutCosts) }), 'Inventory received', 201);
+  ok(res, seen ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }), 'Inventory received', 201);
 }));
 
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
