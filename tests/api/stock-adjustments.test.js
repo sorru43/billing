@@ -244,6 +244,22 @@ describe("a location's own low-stock alert", () => {
     assert.equal((await editor.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: 1 })).status, 403, 'tied to the shop: not the warehouse');
     expectStatus(await editor.put(`/products/${p.id}/stock/${shop.id}`, { lowStockAlert: 1 }), 200, 'own location');
   });
+
+  test('staff tied to a location set only its alert, even when they may see every location', async () => {
+    const p = await product(4, wh);
+    const seller = await fx.staff(admin, srv.url, { invoices: { view: true, create: true }, products: { view: true, edit: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, seller.username]);
+    expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: true }), 200);
+    try {
+      assert.equal((await seller.get(`/products/${p.id}/stock`)).data.locations.length > 1, true, 'they see every location');
+      const r = await seller.put(`/products/${p.id}/stock/${wh.id}`, { lowStockAlert: 1 });
+      assert.equal(r.status, 403);
+      assert.equal((await srv.db.query(`SELECT low_stock_alert FROM product_stock WHERE product_id = $1 AND location_id = $2`, [p.id, wh.id])).rows[0].low_stock_alert, null);
+      expectStatus(await seller.put(`/products/${p.id}/stock/${shop.id}`, { lowStockAlert: 2 }), 200, 'own location');
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
+    }
+  });
 });
 
 describe('quantity on the product and matrix forms', () => {

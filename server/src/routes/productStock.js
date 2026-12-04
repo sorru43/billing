@@ -2,8 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { h, ok, fail, validate, paging, pagination, isUuid } from '../http.js';
-import { stockScope } from '../locationScope.js';
+import { h, ok, fail, validate, paging, pagination, isUuid, conditions } from '../http.js';
+import { stockScope, ownLocation } from '../locationScope.js';
 import { ALERT_SQL, DEFAULT_ALERT, LOCATION_ALERT_SQL, MOVE_REASONS } from '../stock.js';
 
 // A product's stock per location, its movement history and the per-location low-stock alert (product
@@ -54,7 +54,8 @@ r.put('/:id/stock/:locationId', requirePerm('products', 'edit'), h(async (req, r
   if (!isUuid(req.params.locationId)) return fail(res, 404, 'Location not found');
   const b = validate(alertSchema, req.body, res);
   if (!b) return;
-  const own = (await stockScope(req))?.id ?? null;
+  // staff tied to a location set only its alert, as with adjustments, whatever the location settings say
+  const own = ownLocation(req);
   if (own && own !== req.params.locationId) return fail(res, 403, 'You can only set the alert at your own location');
   const result = await tx(async (client) => {
     // the product first, then its row at the location: the order every stock change locks in
@@ -83,14 +84,12 @@ r.put('/:id/stock/:locationId', requirePerm('products', 'edit'), h(async (req, r
 r.get('/:id/movements', requirePerm('products', 'view'), h(async (req, res) => {
   if (!(await productName(req.params.id))) return fail(res, 404, 'Product not found');
   const { limit, page, offset } = paging(req);
-  const conds = ['m.product_id = $1'];
-  const params = [req.params.id];
-  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
+  const { add, params, where: whereSql } = conditions(['m.product_id = $1'], [req.params.id]);
   const own = (await stockScope(req))?.id ?? null;
   if (own) add('m.location_id = $?', own);
   if (isUuid(req.query.location)) add('m.location_id = $?', req.query.location);
   if (MOVE_REASONS.includes(req.query.reason)) add('m.reason = $?', req.query.reason);
-  const where = `WHERE ${conds.join(' AND ')}`;
+  const where = whereSql();
   const total = (await query(`SELECT count(*)::int n FROM stock_movements m ${where}`, params)).rows[0].n;
   const { rows } = await query(
     `SELECT m.*, l.name AS location_name, trim(concat(u.first_name, ' ', u.last_name)) AS user_name
