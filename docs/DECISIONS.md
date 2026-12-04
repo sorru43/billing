@@ -32,7 +32,7 @@ Choices made where the plan left room. Newest first.
 
 **Who.** A new "Stock adjustments" permission with Create only. No existing role gets it; the admin has it. Staff tied to a location adjust only there, as with transfers. The Adjust button shows only to those who hold it.
 
-**Product page.** The edit page shows every turned-on location (0 where it has none), plus a turned-off one still holding stock, each with its low-stock alert (the location's own level, else the product's, else 5), and the total. Below it, the stock history: 10 per page, newest first, filtered by location and reason, with links to the invoice, transfer, receiving or return. Staff tied to a location see only that location (and no total) when Settings → Inventory "staff see all locations" is off. The history screen of REQ-8.04 is this one; the business-wide report is REQ-8.14.
+**Product page.** The edit page shows every turned-on location (0 where it has none), plus a turned-off one still holding stock, each with its low-stock alert (the location's own level, else the product's, else 5), and the total. Below it, the stock history: 10 per page, newest first, filtered by location and reason, with links to the invoice, transfer, receiving or return. Who sees one location and who sees all follows the Location Manager rule (`stockScope`): someone tied to a location sees only it, with no total. The history screen of REQ-8.04 is this one; the business-wide report is REQ-8.14.
 
 **Routes.** `POST /api/stock/adjust` and `GET /api/products/:id/stock`, `/movements` live in `routes/productStock.js`, apart from `products.js`, so the per-location work on products and the Stock by Location grid can grow beside them.
 

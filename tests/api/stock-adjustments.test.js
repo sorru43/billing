@@ -167,24 +167,34 @@ describe('product stock per location', () => {
     assert.equal((await admin.get('/products/00000000-0000-4000-8000-000000000000/stock')).status, 404);
   });
 
-  test('needs Products view; staff tied to a location see only it when staff may not see all locations', async () => {
+  test('needs Products view; staff tied to a location see only it, billing staff all when the setting allows', async () => {
     const p = await product(8, wh);
     expectStatus(await adjust(admin, p, shop, 5, 'Count'), 201);
     const nobody = await fx.staff(admin, srv.url, { customers: { view: true } });
     assert.equal((await nobody.get(`/products/${p.id}/stock`)).status, 403);
     assert.equal((await nobody.get(`/products/${p.id}/movements`)).status, 403);
-    const viewer = await fx.staff(admin, srv.url, { products: { view: true } });
-    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, viewer.username]);
-    assert.equal((await viewer.get(`/products/${p.id}/stock`)).data.locations.length > 1, true, 'all locations by default');
-    expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
-    try {
-      const s = (await viewer.get(`/products/${p.id}/stock`)).data;
+    const tie = (u) => srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, u.username]);
+    const onlyShop = async (u) => {
+      const s = (await u.get(`/products/${p.id}/stock`)).data;
       assert.deepEqual(s.locations.map((l) => [l.name, l.quantity]), [['Adj Shop', 5]]);
       assert.equal(s.total, null);
-      const seen = (await viewer.get(`/products/${p.id}/movements`, { limit: 100 })).data.movements;
+      const seen = (await u.get(`/products/${p.id}/movements`, { limit: 100 })).data.movements;
       assert.ok(seen.length && seen.every((m) => m.locationId === shop.id));
+    };
+    const viewer = await fx.staff(admin, srv.url, { products: { view: true } });
+    const cashier = await fx.staff(admin, srv.url, { products: { view: true }, invoices: { view: true, create: true } });
+    await tie(viewer);
+    await tie(cashier);
+    await onlyShop(viewer);
+    await onlyShop(cashier);
+    expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: true }), 200);
+    try {
+      await onlyShop(viewer);
+      const s = (await cashier.get(`/products/${p.id}/stock`)).data;
+      assert.ok(s.locations.length > 1, 'billing staff see every location');
+      assert.equal(s.total, 13);
     } finally {
-      expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: true }), 200);
+      expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
     }
   });
 });

@@ -3,22 +3,19 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid } from '../http.js';
-import { getSetting } from '../settings.js';
+import { stockScope } from '../locationScope.js';
 import { ALERT_SQL, MOVE_REASONS, moveStock } from '../stock.js';
 
 // A product's stock per location and its movement history (product page), and stock adjustments
 // (Module 8). An adjustment is a signed change at one location with a reason, never below zero.
 const isAdmin = (req) => req.user.user_type === 1;
 
-// Staff tied to a location see only its stock when Settings → Inventory "staff see all locations" is off.
-async function seenLocation(req) {
-  if (isAdmin(req) || !req.user.location_id) return null;
-  return (await getSetting('inventory'))?.staffSeeAllLocations === false ? req.user.location_id : null;
-}
+// The one location this user's stock views are limited to, or null for all (locationScope.js).
+const seenLocation = async (req) => (await stockScope(req))?.id ?? null;
 
 const productName = async (id) => (isUuid(id) ? (await query(`SELECT name FROM products WHERE id = $1`, [id])).rows[0]?.name : null);
 
-// ---- mounted at /products ---------------------------------------------------------------------------
+// Mounted at /products
 export const productStockRoutes = Router();
 
 // Every turned-on location (0 where it has none), plus a turned-off one still holding stock.
@@ -82,7 +79,7 @@ productStockRoutes.get('/:id/movements', requirePerm('products', 'view'), h(asyn
   });
 }));
 
-// ---- mounted at /stock ------------------------------------------------------------------------------
+// Mounted at /stock
 export const stockAdjustRoutes = Router();
 
 const CHANGE = 'Type how many to add (+) or take off (−)';
