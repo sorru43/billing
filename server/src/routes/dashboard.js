@@ -106,7 +106,11 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
       })),
     };
   }
-  if (can(req, 'users', 'view')) data.users = (await one(`SELECT count(*)::int total FROM users WHERE user_type=2`)).total;
+  if (can(req, 'users', 'view')) {
+    // someone tied to a location counts the staff tied there, as GET /users lists them
+    const own = ownLocation(req);
+    data.users = (await query(`SELECT count(*)::int total FROM users WHERE user_type = 2 ${own ? 'AND location_id = $1' : ''}`, own ? [own] : [])).rows[0].total;
+  }
   ok(res, data);
 }));
 
