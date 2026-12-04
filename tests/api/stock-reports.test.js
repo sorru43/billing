@@ -181,6 +181,36 @@ describe('reports for someone who does not see prices', () => {
     assert.ok((await view({ type: 'inventory', categoryId: cat.id }, clerk)).columns.some((c) => c.key === 'cost'));
   });
 
+  test('a Location Manager given every report gets the stock reports only; each money report is refused on screen and by email', async () => {
+    const NO_MONEY = "A Location Manager doesn't see billing or money; ask office staff";
+    const STOCK = ['inventory', 'low-stock', 'out-of-stock', 'stock-movement', 'transfers'];
+    const MONEY = ['sales', 'unpaid', 'paid', 'price-list', 'cheques', 'overrides', 'expenses'];
+    const rights = { reports: { view: true, create: true }, staff: { view: true } };
+    for (const slug of ['sales', 'unpaid', 'paid', 'inventory', 'low_stock', 'out_of_stock', 'price_list', 'cheques', 'overrides', 'expenses', 'stock_movement', 'transfers']) {
+      rights[`report_${slug}`] = { view: true, create: true };
+    }
+    const keeper = await fx.locationManager(admin, srv.url, shop, rights);
+    try {
+      const types = expectStatus(await keeper.get('/reports/types'), 200).data;
+      assert.deepEqual(Object.keys(types.types).sort(), [...STOCK].sort(), 'only the stock reports are listed');
+      for (const type of MONEY) {
+        assert.equal(types.canSend[type], false, `${type}: not sendable`);
+        const seen = await keeper.get('/reports/view', { type });
+        assert.equal(seen.status, 403, `${type} on screen`);
+        assert.equal(seen.message, NO_MONEY, `${type} on screen`);
+        const sent = await keeper.post('/reports/send', { type, to: 'x@test.local' });
+        assert.equal(sent.status, 403, `${type} by email`);
+        assert.equal(sent.message, NO_MONEY, `${type} by email`);
+      }
+      const sales = await keeper.get('/reports/sales');
+      assert.equal(sales.status, 403);
+      assert.equal(sales.message, NO_MONEY);
+      for (const type of STOCK) expectStatus(await keeper.get('/reports/view', { type }), 200, type);
+    } finally {
+      await keeper.restore();
+    }
+  });
+
   test('the By list of someone tied to a location names only those who moved stock or made a transfer there', async () => {
     const cat = await fx.category(admin);
     const p = await product('Rep By Here', cat, [[wh1, 10]]);
