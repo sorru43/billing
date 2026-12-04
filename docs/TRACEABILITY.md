@@ -166,7 +166,9 @@ Phase A (stock per location) and phase B (the Warehouses & Shops screen and tran
 | REQ-8.08 | Done | `routes/transfers.js` cancel, `pages/Transfers.jsx` | api/transfers "admin only; puts the stock back…"; ui/transfers "cancel as the admin…" |
 | REQ-8.09 | Done | `routes/transfers.js`, `pages/Transfers.jsx` | api/transfers "filters by location, From, To, status, dates and product…"; ui/transfers "history: filter by status and From…" |
 | REQ-8.10 | Partial | `routes/transfers.js` ownLocation | api/transfers "staff tied to a location move stock only in or out of it…". The seeded Location Manager role and own-stock-only product views are not there yet. |
-| REQ-8.11 – REQ-8.14 | Missing | | Next phases. |
+| REQ-8.11 | Done | `routes/stock.js`, `pages/StockByLocation.jsx`, `pages/TransferCreate.jsx` ?product | api/stock-by-location "one column per turned-on location…"; "search by name or barcode, brand filter…"; "pages on the server…"; "low: above zero and at or below…"; "refill: zero at a shop…"; "export: the filtered grid…"; "403 without the Stock by location right…"; "staff tied to a location see only its column…"; "the transfer screen's own stock lookup…"; ui/stock-by-location "Stock by Location: filter the grid, start a pre-filled transfer…"; "the transfer link without the grid…" |
+| REQ-8.12 – REQ-8.13 | Missing | | Next phases. |
+| REQ-8.14 | Done | `routes/reports.js` stockMovementReport, transferReport, location filter; `pages/Reports.jsx` | api/stock-reports "Inventory, Low stock and Out of stock read the picked location's quantities"; "filters by location, product, reason, user and date…"; "filters by From, To, status, user and date…"; "rights per report; staff tied to a location…"; ui/stock-by-location "Reports: the Stock movement report filters…" |
 | REQ-8.15 | Done | `routes/transfers.js` (products then stock rows locked in id order) | api/transfers "two transfers of the last units at the same time…" |
 
 ## 9. Rule check and admin approval
