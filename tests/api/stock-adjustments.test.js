@@ -18,23 +18,27 @@ let seq = 0;
 const location = async (extra = {}) => expectStatus(await admin.post('/locations', {
   code: `A${Date.now().toString(36).slice(-4)}${seq++}`.toUpperCase(), name: `Adj Loc ${seq}`, type: 'warehouse', canSell: true, ...extra,
 }), 201, 'location').data;
+const SETUP = 'Set up for the test';
 // a product with `n` units at `loc`
 const product = async (n, loc, extra = {}) => {
   const name = extra.name || `Adj product ${seq++}`;
   const id = (await fx.product(admin, { name, quantity: 0, categoryId: cat.id })).id;
-  if (n) {
+  if (extra.body) {
     expectStatus(await admin.put(`/products/${id}`, {
-      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: n, location_id: loc.id, ...extra.body,
-    }), 200, 'count');
+      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, ...extra.body,
+    }), 200, 'details');
   }
+  if (n) await fx.countAt(admin, id, loc.id, n, SETUP);
   return { id, name };
 };
 const at = async (p, loc) =>
   (await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [p.id, loc.id])).rows[0]?.quantity ?? 0;
 const total = async (p) => (await srv.db.query(`SELECT quantity FROM products WHERE id = $1`, [p.id])).rows[0].quantity;
 const adjust = (api, p, loc, change, reason = 'Stock count') => api.post('/stock/adjust', { productId: p.id, locationId: loc.id, change, reason });
+// the adjustments a test made, not the count that set the product up
 const adjustments = async (p) => (await srv.db.query(
-  `SELECT location_id, delta, balance_after, note, user_id FROM stock_movements WHERE product_id = $1 AND reason = 'adjustment' AND ref_type = 'adjustment' ORDER BY balance_after`,
+  `SELECT location_id, delta, balance_after, note, user_id FROM stock_movements
+    WHERE product_id = $1 AND reason = 'adjustment' AND ref_type = 'adjustment' AND note <> '${SETUP}' ORDER BY balance_after`,
   [p.id],
 )).rows;
 
@@ -245,43 +249,69 @@ describe("a location's own low-stock alert", () => {
 describe('quantity on the product and matrix forms', () => {
   const body = (p, extra = {}) => ({ name: p.name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, ...extra });
 
-  test('a changed quantity needs Stock adjustments and is noted "Changed on the product form"; the same quantity passes', async () => {
+  const REFUSED = "Change stock with Adjust stock on the product's stock page";
+
+  test('a changed quantity is refused for everyone, the admin included; the same quantity passes; Adjust changes it', async () => {
     const p = await product(6, main);
-    const editor = await fx.staff(admin, srv.url, { products: { view: true, edit: true } });
-    const refused = await editor.put(`/products/${p.id}`, body(p, { quantity: 9, description: 'new text' }));
-    assert.equal(refused.status, 403);
-    assert.equal(refused.message, 'Change stock with Adjust, which needs the Stock adjustments right');
+    const editor = await fx.staff(admin, srv.url, { products: { view: true, edit: true }, stock_adjustments: { create: true } });
+    for (const who of [editor, admin]) {
+      const refused = await who.put(`/products/${p.id}`, body(p, { quantity: 9, description: 'new text' }));
+      assert.equal(refused.status, 422);
+      assert.equal(refused.body.errors.quantity, REFUSED);
+    }
     assert.equal(await total(p), 6);
     assert.equal((await admin.get(`/products/${p.id}`)).data.description, '', 'nothing else was saved either');
     expectStatus(await editor.put(`/products/${p.id}`, body(p, { quantity: 6, description: 'same count' })), 200, 'unchanged quantity');
     expectStatus(await editor.put(`/products/${p.id}`, body(p, { description: 'no quantity' })), 200, 'no quantity');
 
-    const adjuster = await fx.staff(admin, srv.url, { products: { view: true, edit: true }, stock_adjustments: { create: true } });
-    expectStatus(await adjuster.put(`/products/${p.id}`, body(p, { quantity: 9 })), 200, 'with the right');
+    expectStatus(await adjust(editor, p, main, 3, 'Found in the count'), 201);
     assert.equal(await total(p), 9);
     const last = (await srv.db.query(`SELECT reason, delta, note FROM stock_movements WHERE product_id = $1 ORDER BY created_at DESC LIMIT 1`, [p.id])).rows[0];
-    assert.deepEqual(last, { reason: 'adjustment', delta: 3, note: 'Changed on the product form' });
+    assert.deepEqual(last, { reason: 'adjustment', delta: 3, note: 'Found in the count' });
+    assert.equal((await srv.db.query(`SELECT count(*)::int n FROM stock_movements WHERE note = 'Changed on the product form'`)).rows[0].n, 0);
   });
 
-  test('matrix variant quantities follow the same rule; new variants still take opening stock', async () => {
+  test('an existing matrix variant keeps its quantity, the admin included; new variants still take opening stock', async () => {
     const variant = (option1, quantity, id) => ({ id, option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
     const m = { name: `Adj Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 };
     const made = expectStatus(await admin.post('/matrices', { ...m, attr1_values: ['Mint'], variants: [variant('Mint', 4)] }), 201).data;
     const mint = (await admin.get(`/matrices/${made.id}`)).data.variants[0];
-    const editor = await fx.staff(admin, srv.url, { products: { view: true, create: true, edit: true } });
-    const refused = await editor.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 7, mint.id), variant('Lime', 3)] });
-    assert.equal(refused.status, 403);
-    assert.equal(refused.message, 'Change stock with Adjust, which needs the Stock adjustments right');
+    const editor = await fx.staff(admin, srv.url, { products: { view: true, create: true, edit: true }, stock_adjustments: { create: true } });
+    for (const who of [editor, admin]) {
+      const refused = await who.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 7, mint.id), variant('Lime', 3)] });
+      assert.equal(refused.status, 422);
+      assert.equal(refused.body.errors.variants, REFUSED);
+    }
     assert.equal((await admin.get(`/matrices/${made.id}`)).data.variants.length, 1, 'nothing saved');
     expectStatus(await editor.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 4, mint.id), variant('Lime', 3)] }), 200, 'same count, new variant with opening stock');
     const after = Object.fromEntries((await admin.get(`/matrices/${made.id}`)).data.variants.map((v) => [v.option1, v.quantity]));
     assert.deepEqual(after, { Mint: 4, Lime: 3 });
-
-    const adjuster = await fx.staff(admin, srv.url, { products: { view: true, edit: true }, stock_adjustments: { create: true } });
     const lime = (await admin.get(`/matrices/${made.id}`)).data.variants.find((v) => v.option1 === 'Lime');
-    expectStatus(await adjuster.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 7, mint.id), variant('Lime', 3, lime.id)] }), 200, 'with the right');
-    const last = (await srv.db.query(`SELECT delta, note FROM stock_movements WHERE product_id = $1 ORDER BY created_at DESC LIMIT 1`, [mint.id])).rows[0];
-    assert.deepEqual(last, { delta: 3, note: 'Changed on the product form' });
+    assert.equal((await srv.db.query(`SELECT reason FROM stock_movements WHERE product_id = $1`, [lime.id])).rows[0].reason, 'opening');
+  });
+
+  test("staff tied to a location who see every location can't move another location's stock through the matrix form", async () => {
+    const variant = (option1, quantity, id) => ({ id, option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
+    const m = { name: `Adj Tied Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 };
+    const made = expectStatus(await admin.post('/matrices', { ...m, attr1_values: ['Mint'], variants: [variant('Mint', 4)] }), 201).data;
+    const mint = (await admin.get(`/matrices/${made.id}`)).data.variants[0];
+    const tied = await fx.staff(admin, srv.url, {
+      invoices: { view: true, create: true }, products: { view: true, create: true, edit: true }, stock_adjustments: { create: true },
+    });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, tied.username]);
+    expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: true }), 200);
+    try {
+      assert.equal((await tied.get(`/matrices/${made.id}`)).data.variants[0].quantity, 4, 'they see the total');
+      const moved = await tied.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 9, mint.id)] });
+      assert.equal(moved.status, 422);
+      assert.equal(await at(mint, main), 4, 'the default location is untouched');
+      expectStatus(await tied.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', 4, mint.id), variant('Lime', 2)] }), 200);
+      const lime = (await admin.get(`/matrices/${made.id}`)).data.variants.find((v) => v.option1 === 'Lime');
+      assert.equal(await at(lime, shop), 2, 'a new variant opens at their own location');
+      assert.equal(await at(lime, main), 0);
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
+    }
   });
 });
 
@@ -315,7 +345,7 @@ describe('movement history', () => {
     assert.deepEqual([...page1.movements, ...page2.movements].map((m) => m.id), all.movements.slice(0, 4).map((m) => m.id));
 
     const adj = (await admin.get(`/products/${p.id}/movements`, { reason: 'adjustment', limit: 100 })).data.movements;
-    assert.deepEqual(adj.map((m) => [m.note, m.balanceAfter]), [['Broken 3', 7], ['Broken 2', 8], ['Broken 1', 9], ['Changed on the product form', 30]]);
+    assert.deepEqual(adj.map((m) => [m.note, m.balanceAfter]), [['Broken 3', 7], ['Broken 2', 8], ['Broken 1', 9], [SETUP, 30]]);
 
     const atWh = (await admin.get(`/products/${p.id}/movements`, { location: wh.id, limit: 100 })).data.movements;
     assert.deepEqual(atWh.map((m) => [m.reason, m.delta, m.balanceAfter]).sort(), [['adjustment', 30, 30], ['transfer_out', -10, 20]].sort());

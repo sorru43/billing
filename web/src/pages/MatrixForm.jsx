@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { X } from 'lucide-react';
 import { api } from '../api.js';
@@ -76,9 +76,6 @@ export default function MatrixForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { can, seesPrices } = useAuth();
-  // An existing variant's stock changes on the form only with the Stock adjustments right (as on the
-  // product form); new variants take their opening stock here.
-  const mayAdjust = can('stock_adjustments', 'create');
   const [form, setForm] = useState(EMPTY);
   // Variant details keyed by option combination; combinations not in the grid are ignored.
   const [variants, setVariants] = useState({});
@@ -88,8 +85,6 @@ export default function MatrixForm() {
   const [loading, setLoading] = useState(Boolean(id));
   const [saving, setSaving] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
-  // Each variant's stock when the form opened: it is only sent back if it was changed here.
-  const loadedQty = useRef(new Map());
 
   useEffect(() => {
     api.get('/categories/options').then((r) => setCategories(r.data)).catch(() => {});
@@ -99,7 +94,6 @@ export default function MatrixForm() {
       .get(`/matrices/${id}`)
       .then(({ data }) => {
         setForm({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, data[k] ?? EMPTY[k]])), category_id: data.category_id || '', brand_id: data.brand_id || '' });
-        loadedQty.current = new Map(data.variants.map((v) => [v.id, Number(v.quantity)]));
         setVariants(Object.fromEntries(data.variants.map((v) => [keyOf(v.option1, v.option2), { ...v, low_stock_alert: v.low_stock_alert ?? '', include: true }])));
       })
       .catch((e) => toast.error(e.message))
@@ -160,8 +154,8 @@ export default function MatrixForm() {
       attr2_values: two ? form.attr2_values : [],
       variants: included.map(({ include, name, description, ...v }) => {
         const out = priced({ ...v, option2: two ? v.option2 : '' });
-        // An untouched stock number is left out: sending it back would undo sales made since the form opened.
-        if (v.id && (!mayAdjust || Number(v.quantity) === loadedQty.current.get(v.id))) delete out.quantity;
+        // An existing variant's stock changes only with Adjust stock on its stock page; a new one takes its opening stock.
+        if (v.id) delete out.quantity;
         return out;
       }),
     });
@@ -208,7 +202,7 @@ export default function MatrixForm() {
       placeholder={placeholder}
       value={v[k]}
       disabled={!v.include || readOnly}
-      title={readOnly ? 'Change stock with Adjust on the product page' : rowError(v, k)}
+      title={readOnly ? "Change stock with Adjust stock on the variant's stock page" : rowError(v, k)}
       aria-label={readOnly ? `Quantity of ${[v.option1, v.option2].filter(Boolean).join(' ')} (read-only)` : undefined}
       onChange={(e) => setVariant(keyOf(v.option1, v.option2), { [k]: e.target.value })}
       className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''} ${readOnly ? 'bg-gray-50 text-gray-500' : ''}`}
@@ -384,7 +378,14 @@ export default function MatrixForm() {
                             </button>
                           </div>
                         </td>
-                        <td className="px-2 py-1.5">{num(v, 'quantity', '1', '', true, Boolean(v.id) && !mayAdjust)}</td>
+                        <td className="px-2 py-1.5">
+                          {num(v, 'quantity', '1', '', true, Boolean(v.id))}
+                          {v.id && (
+                            <Link to={`/admin/products/stock/${v.id}`} className="block text-[11px] font-semibold text-purple-600 hover:underline" aria-label={`Stock of ${[c.option1, c.option2].filter(Boolean).join(' ')}`}>
+                              Stock
+                            </Link>
+                          )}
+                        </td>
                         {seesPrices && (
                           <>
                             <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>

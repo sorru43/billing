@@ -27,9 +27,7 @@ before(async () => {
   main = (await api.get('/locations/options')).data.find((l) => l.isDefault);
   wh = expectStatus(await api.post('/locations', { code: 'UIWH', name: 'UI Adj Warehouse', type: 'warehouse' }), 201).data;
   productId = (await fx.product(api, { name: 'UI Adj Widget', quantity: 0, categoryId: cat.id })).id;
-  expectStatus(await api.put(`/products/${productId}`, {
-    name: 'UI Adj Widget', cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: 12, location_id: wh.id,
-  }), 200, 'count');
+  await fx.countAt(api, productId, wh.id, 12);
   browser = await launch();
   page = await newPage(browser);
   await loginUI(page, srv.url, ADMIN.email, ADMIN.password);

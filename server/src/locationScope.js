@@ -30,6 +30,10 @@ export async function seesPrices(req, scope) {
 // The price fields of a product, matrix item or variant, left out for those who don't see prices.
 export const PRICE_FIELDS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
 export const withoutPrices = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_FIELDS.includes(k)));
+// The price fields of a stored row, to keep them when its editor doesn't see prices; 0 without a row.
+export const storedPrices = (row) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, row ? row[k] : 0]));
+// For zod .omit(): a form schema without the price fields.
+export const OMIT_PRICES = Object.fromEntries(PRICE_FIELDS.map((k) => [k, true]));
 
 // What the location in the bind parameter `param` holds of product row `p` (0 when it never had any).
 export const ownQtySql = (param) =>

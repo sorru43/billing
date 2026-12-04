@@ -22,11 +22,7 @@ const at = async (productId, locationId) =>
   (await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [productId, locationId])).rows[0]?.quantity ?? 0;
 const product = async (name, counts) => {
   const id = (await fx.product(api, { name, quantity: 0, categoryId: cat.id })).id;
-  for (const [loc, n] of counts) {
-    expectStatus(await api.put(`/products/${id}`, {
-      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: n, location_id: loc.id,
-    }), 200, 'count');
-  }
+  for (const [loc, n] of counts) await fx.countAt(api, id, loc.id, n);
   return id;
 };
 

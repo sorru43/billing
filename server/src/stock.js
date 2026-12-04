@@ -44,24 +44,23 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
 }
 
 // Sets a location's stock to a counted number: the difference is recorded as an adjustment.
-export async function setStockAt(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment', note = '' }) {
+export async function setStockAt(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
   if (!(await client.query(`SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows.length) return null;
   const current = await stockAt(client, productId, locationId);
-  return moveStock(client, { productId, locationId, delta: quantity - current, reason, ref, userId, allowNegative: true, note });
+  return moveStock(client, { productId, locationId, delta: quantity - current, reason, ref, userId, allowNegative: true });
 }
 
 // Sets the product's total (all locations) to a number, the way the product form, the matrix grid and
 // the import show it: the difference goes to one location. A new product's total is simply its count there.
-export async function setTotalStock(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment', note = '' }) {
+export async function setTotalStock(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
   const product = (await client.query(`SELECT quantity FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
   if (!product) return null;
-  return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true, note });
+  return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true });
 }
 
-// A quantity typed on the product or matrix form for an existing product changes stock without an
-// adjustment's reason, so it needs the Stock adjustments right (REQ-8.13). The movement says where it came from.
-export const FORM_CHANGE_NOTE = 'Changed on the product form';
-export const FORM_CHANGE_REFUSED = 'Change stock with Adjust, which needs the Stock adjustments right';
+// The product and matrix forms never change an existing product's stock: an adjustment is a signed
+// change with a reason (REQ-8.13).
+export const FORM_CHANGE_REFUSED = "Change stock with Adjust stock on the product's stock page";
 
 // ---- which location ---------------------------------------------------------------------------------
 export async function defaultLocationId(client) {

@@ -23,11 +23,7 @@ const location = async (extra = {}) => expectStatus(await admin.post('/locations
 const product = async (n, loc, extra = {}) => {
   const name = extra.name || `Trf product ${seq++}`;
   const id = (await fx.product(admin, { name, quantity: 0, categoryId: extra.categoryId || cat.id })).id;
-  if (n) {
-    expectStatus(await admin.put(`/products/${id}`, {
-      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: extra.categoryId || cat.id, quantity: n, location_id: loc.id,
-    }), 200, 'count');
-  }
+  if (n) await fx.countAt(admin, id, loc.id, n);
   return { id, name };
 };
 const at = async (p, loc) =>

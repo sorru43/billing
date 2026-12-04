@@ -5,12 +5,12 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import {
-  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_NOTE, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId,
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId,
 } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, PRICE_FIELDS } from '../locationScope.js';
+import { stockScope, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 const r = Router();
 
@@ -46,8 +46,7 @@ const schema = z.object({
 
 // Someone who doesn't see prices (locationScope.js seesPrices) sends none: a new product starts at 0,
 // an edit keeps what is stored.
-const schemaWithoutPrices = schema.omit(Object.fromEntries(PRICE_FIELDS.map((k) => [k, true])));
-const NO_PRICES = Object.fromEntries(PRICE_FIELDS.map((k) => [k, 0]));
+const schemaWithoutPrices = schema.omit(OMIT_PRICES);
 
 const COLS = `p.*, c.name AS category_name, b.name AS brand_name, m.name AS matrix_name, m.status AS matrix_status`;
 const FROM = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
@@ -772,7 +771,7 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   const prices = await seesPrices(req, scope);
   const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
-  if (!prices) Object.assign(b, NO_PRICES);
+  if (!prices) Object.assign(b, storedPrices(null));
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   // Someone who sees one location's stock types that location's count.
@@ -811,34 +810,24 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
     const out = await tx(async (client) => {
       const stored = (await client.query(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
       if (!stored) return { notFound: true };
-      if (!prices) PRICE_FIELDS.forEach((k) => { b[k] = stored[k]; });
-      // A quantity with a location is the count there; without one it is the product's total (what the
-      // form shows), and the difference goes to the default receive location. Checked before anything is
-      // written, so a refusal changes nothing.
-      let stock = null;
+      if (!prices) Object.assign(b, storedPrices(stored));
+      // The form never changes stock: an adjustment is a signed change with a reason (Adjust stock).
+      // The same count passes, so an older form that still sends it saves.
       if (b.quantity !== undefined) {
         const loc = await receiveLocation(client, b.location_id);
         if (loc.error) return { error: loc.error };
         const current = b.location_id ? await stockAt(client, stored.id, loc.id) : stored.quantity;
-        if (b.quantity !== current) {
-          if (!can(req, 'stock_adjustments', 'create')) return { status: 403, message: FORM_CHANGE_REFUSED };
-          const own = ownLocation(req);
-          if (own && own !== loc.id) return { status: 403, message: 'You can only adjust stock at your own location' };
-          stock = { loc, set: b.location_id ? setStockAt : setTotalStock };
-        }
+        if (b.quantity !== current) return { quantity: FORM_CHANGE_REFUSED };
       }
       await client.query(
         `UPDATE products SET name=$1,cost=$2,selling_price=$3,top_customer_price=$4,jobber_price=$5,barcode=$6,
                 description=$7,category_id=$8,status=$9,low_stock_alert=$10,brand_id=$11,updated_at=now() WHERE id=$12`,
         [b.name, b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.barcode || null, b.description, b.category_id, b.status, b.low_stock_alert, b.brand_id, req.params.id],
       );
-      if (stock) {
-        await stock.set(client, { productId: stored.id, locationId: stock.loc.id, quantity: b.quantity, userId: req.user.id, note: FORM_CHANGE_NOTE });
-      }
       return {};
     });
     if (out.notFound) return fail(res, 404, 'Product not found');
-    if (out.status) return fail(res, out.status, out.message);
+    if (out.quantity) return fail(res, 422, out.quantity, { quantity: out.quantity });
     if (out.error) return fail(res, 422, out.error, { location_id: out.error });
     ok(res, null, 'Product updated');
   } catch (e) {

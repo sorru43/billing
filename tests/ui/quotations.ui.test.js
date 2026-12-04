@@ -151,10 +151,7 @@ test('the quotation page: Mark as sent, Edit, Approve with a note straight on to
 test('with two shops, converting asks where to sell from and takes the stock there', async () => {
   const shop = expectStatus(await api.post('/locations', { code: 'QUISHOP', name: 'QUI Shop', type: 'shop' }), 201, 'location').data;
   const gear = (await fx.product(api, { name: 'QUI Shop Gear', price: 12, quantity: 0 })).id;
-  const cat = (await api.get(`/products/${gear}`)).data.category_id;
-  expectStatus(await api.put(`/products/${gear}`, {
-    name: 'QUI Shop Gear', cost: 5, selling_price: 12, top_customer_price: 12, jobber_price: 12, category_id: cat, quantity: 5, location_id: shop.id,
-  }), 200, 'count at the shop');
+  await fx.countAt(api, gear, shop.id, 5);
   const q = await apiQuote(quoteBody(null, [[{ id: gear }, 3, 12]]));
   expectStatus(await api.post(`/quotations/${q.id}/status`, { status: 'approved' }), 200);
   await go(`/admin/invoices/create-invoice?fromQuote=${q.id}`);

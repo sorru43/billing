@@ -23,11 +23,7 @@ const location = async (extra = {}) => expectStatus(await admin.post('/locations
 const product = async (counts, extra = {}) => {
   const name = extra.name || `Mgr product ${seq++}`;
   const id = (await fx.product(admin, { name, quantity: 0, categoryId: cat.id })).id;
-  for (const [loc, n] of counts) {
-    expectStatus(await admin.put(`/products/${id}`, {
-      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: n, location_id: loc.id,
-    }), 200, 'count');
-  }
+  for (const [loc, n] of counts) await fx.countAt(admin, id, loc.id, n);
   return { id, name };
 };
 const move = (api, from, to, lines) => api.post('/transfers', {
@@ -382,7 +378,7 @@ describe('own stock', () => {
     assert.ok((await admin.get('/dashboard')).data.recentTransfers.some((t) => t.id === other.id));
   });
 
-  test('a manager who may edit products counts at their own location; the other locations stay', async () => {
+  test("a manager who may edit products can't change the count on the form; with Stock adjustments they adjust only their own location", async () => {
     const role = await managerRole();
     const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
     const p = await product([[wh1, 40], [shop, 5]]);
@@ -390,11 +386,14 @@ describe('own stock', () => {
     try {
       expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, products: { view: true, create: false, edit: true, delete: false } } }), 200);
       const body = { name: p.name, category_id: cat.id, quantity: 8 };
-      assert.equal((await mgr.put(`/products/${p.id}`, body)).status, 403, 'a new count needs Stock adjustments');
+      assert.equal((await mgr.put(`/products/${p.id}`, body)).status, 422, 'the form never changes stock');
+      expectStatus(await mgr.put(`/products/${p.id}`, { ...body, quantity: 5 }), 200, 'their own count, unchanged, passes');
       expectStatus(await admin.put(`/roles/${role.id}/permissions`, {
         permissions: { ...perms, products: { view: true, create: false, edit: true, delete: false }, stock_adjustments: { view: false, create: true, edit: false, delete: false } },
       }), 200);
-      expectStatus(await mgr.put(`/products/${p.id}`, body), 200);
+      assert.equal((await mgr.put(`/products/${p.id}`, body)).status, 422, 'not with the right either');
+      expectStatus(await mgr.post('/stock/adjust', { productId: p.id, locationId: shop.id, change: 3, reason: 'Found in the back' }), 201);
+      assert.equal((await mgr.post('/stock/adjust', { productId: p.id, locationId: wh1.id, change: -1, reason: 'Lost' })).status, 403);
       const rows = (await srv.db.query(`SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0 ORDER BY quantity`, [p.id])).rows;
       assert.deepEqual(rows, [{ location_id: shop.id, quantity: 8 }, { location_id: wh1.id, quantity: 40 }]);
     } finally {

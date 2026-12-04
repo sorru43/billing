@@ -20,11 +20,10 @@ const location = async (name, type) => expectStatus(await admin.post('/locations
 // a product with the given units per location ([[loc, n], ...]) in category `cat`
 const product = async (name, cat, counts = [], extra = {}) => {
   const p = await fx.product(admin, { name, quantity: 0, categoryId: cat.id });
-  for (const [loc, n] of counts) {
-    expectStatus(await admin.put(`/products/${p.id}`, {
-      name, cost: 4, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: n, location_id: loc.id, ...extra,
-    }), 200, 'count');
-  }
+  expectStatus(await admin.put(`/products/${p.id}`, {
+    name, cost: 4, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, ...extra,
+  }), 200, 'details');
+  for (const [loc, n] of counts) await fx.countAt(admin, p.id, loc.id, n);
   return { id: p.id, name };
 };
 const grid = async (api, q) => expectStatus(await api.get('/stock', { limit: 100, ...q }), 200, 'grid').data;
@@ -143,8 +142,10 @@ describe('the grid', () => {
 
   test('export: a count below zero stays a number; text that starts like a formula is still quoted', async () => {
     const cat = await fx.category(admin);
-    // below zero: sold at the shop before the stock was received
-    await product('-Grid Oversold', cat, [[shop, -2], [wh1, 5]]);
+    // below zero: sold at the shop before the stock was received (an adjustment can't go below zero)
+    const p = await product('-Grid Oversold', cat, [[wh1, 5]]);
+    await srv.db.query(`INSERT INTO product_stock (product_id, location_id, quantity) VALUES ($1, $2, -2)`, [p.id, shop.id]);
+    await srv.db.query(`UPDATE products SET quantity = quantity - 2 WHERE id = $1`, [p.id]);
     const lines = (await csvOf(await admin.get('/stock/export', { category: cat.id }))).slice(1).split('\n');
     assert.match(lines[1], /^'-Grid Oversold,,[^,]+,,0,-2,5,0,3$/);
   });

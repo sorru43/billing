@@ -4,8 +4,8 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
-import { setTotalStock, setStockAt, stockAt, receiveLocation, FORM_CHANGE_NOTE, FORM_CHANGE_REFUSED } from '../stock.js';
-import { stockScope, ownQtySql, seesPrices, withoutPrices, PRICE_FIELDS } from '../locationScope.js';
+import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED } from '../stock.js';
+import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
 // variant is stored as an ordinary product row (matrix_id, option1, option2), so
@@ -40,8 +40,7 @@ const variantSchema = z.object({
 });
 
 // Someone who doesn't see prices (locationScope.js seesPrices) sends none: see pricesFor below.
-const noPrices = Object.fromEntries(PRICE_FIELDS.map((k) => [k, true]));
-const variantWithoutPrices = variantSchema.omit(noPrices);
+const variantWithoutPrices = variantSchema.omit(OMIT_PRICES);
 
 const matrixFields = {
   name: z.string().trim().min(1, 'Name is required').max(150),
@@ -93,7 +92,7 @@ const checkMatrix = (b, ctx) => {
 const schema = z.object(matrixFields).superRefine(checkMatrix);
 const schemaWithoutPrices = z
   .object({ ...matrixFields, variants: z.array(variantWithoutPrices).min(1, 'Add at least one variant').max(MAX_VARIANTS) })
-  .omit(noPrices)
+  .omit(OMIT_PRICES)
   .superRefine(checkMatrix);
 
 const outMatrix = (m) => ({
@@ -206,25 +205,25 @@ function pgError(e, res) {
 // Prices for someone who doesn't see them: an edit keeps what is stored (a new variant takes the matrix
 // item's own prices), a new matrix item starts at 0. Locks the matrix row first.
 async function pricesFor(client, b, id) {
-  const zero = Object.fromEntries(PRICE_FIELDS.map((k) => [k, 0]));
   const stored = id ? (await client.query(`SELECT * FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0] : null;
   if (id && !stored) return false;
-  const base = stored ? Object.fromEntries(PRICE_FIELDS.map((k) => [k, stored[k]])) : zero;
+  const base = storedPrices(stored);
   const variants = id
     ? new Map((await client.query(`SELECT * FROM products WHERE matrix_id = $1 ORDER BY id`, [id])).rows.map((v) => [v.id, v]))
     : new Map();
   Object.assign(b, base);
   for (const v of b.variants) {
     const was = v.id && variants.get(v.id);
-    Object.assign(v, was ? Object.fromEntries(PRICE_FIELDS.map((k) => [k, was[k]])) : base);
+    Object.assign(v, was ? storedPrices(was) : base);
   }
   return true;
 }
 
 // Create or update the matrix row and sync its variants in one transaction.
-// ownLocation: the variant quantities typed are that location's counts (a user who sees one location).
-// mayAdjust: a changed quantity on an existing variant needs the Stock adjustments right, like the product form.
-async function save(client, b, id, isAdmin, userId, ownLocation = null, mayAdjust = false) {
+// An existing variant's quantity never changes here (Adjust stock does that); the same count passes.
+// shownAt: the one location whose counts the form showed (stockScope), else the form showed totals.
+// own: a tied user's location, where a new variant's opening stock goes, else the default receive location.
+async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null } = {}) {
   const vals = [b.name, b.category_id, b.description, b.status, b.attr1_name, JSON.stringify(b.attr1_values), b.attr2_name,
     JSON.stringify(b.attr2_values), b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.brand_id, b.low_stock_alert];
   let matrixId = id;
@@ -250,15 +249,13 @@ async function save(client, b, id, isAdmin, userId, ownLocation = null, mayAdjus
   const existingIds = new Set(existing.map((p) => p.id));
   for (const v of b.variants) if (v.id && !existingIds.has(v.id)) return { badVariant: true };
 
-  // Variant quantities are totals: the difference goes to the default receive location.
-  const stockLoc = b.variants.some((v) => v.quantity !== undefined) ? ownLocation || (await receiveLocation(client, null)).id : null;
-  const setStock = ownLocation ? setStockAt : setTotalStock;
   const totals = new Map(existing.map((p) => [p.id, p.quantity]));
   for (const v of b.variants) {
-    if (!v.id || v.quantity === undefined || v.quantity === null || !stockLoc) continue;
-    const current = ownLocation ? await stockAt(client, v.id, ownLocation) : totals.get(v.id);
-    if (v.quantity !== current && !mayAdjust) return { stockRefused: true };
+    if (!v.id || v.quantity === undefined || v.quantity === null) continue;
+    const current = shownAt ? await stockAt(client, v.id, shownAt) : totals.get(v.id);
+    if (v.quantity !== current) return { quantityRefused: true };
   }
+  const opening = b.variants.some((v) => !v.id && v.quantity) ? own || (await receiveLocation(client, null)).id : null;
 
   const keep = new Set(b.variants.filter((v) => v.id).map((v) => v.id));
   const removed = [...existingIds].filter((pid) => !keep.has(pid));
@@ -286,10 +283,8 @@ async function save(client, b, id, isAdmin, userId, ownLocation = null, mayAdjus
         params,
       )).rows[0].id;
     }
-    if (v.quantity !== undefined && v.quantity !== null && stockLoc) {
-      await setStock(client, {
-        productId, locationId: stockLoc, quantity: v.quantity, reason: v.id ? 'adjustment' : 'opening', userId, note: v.id ? FORM_CHANGE_NOTE : '',
-      });
+    if (!v.id && v.quantity && opening) {
+      await setStockAt(client, { productId, locationId: opening, quantity: v.quantity, reason: 'opening', userId });
     }
   }
   return { id: matrixId };
@@ -308,7 +303,7 @@ async function handleSave(req, res, id) {
   try {
     result = await tx(async (client) => {
       if (!prices && !(await pricesFor(client, b, id))) throw Object.assign(new Error('abort'), { result: { notFound: true } });
-      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, scope?.id, can(req, 'stock_adjustments', 'create'));
+      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, { shownAt: scope?.id, own: ownLocation(req) });
       if (!out.id) throw Object.assign(new Error('abort'), { result: out });
       return out;
     });
@@ -320,7 +315,7 @@ async function handleSave(req, res, id) {
   if (result.notFound) return fail(res, 404, 'Matrix item not found');
   if (result.badVariant) return fail(res, 422, 'A variant does not belong to this matrix item — reload and try again');
   if (result.forbidden) return fail(res, 403, 'Removing variants needs product delete permission');
-  if (result.stockRefused) return fail(res, 403, FORM_CHANGE_REFUSED);
+  if (result.quantityRefused) return fail(res, 422, FORM_CHANGE_REFUSED, { variants: FORM_CHANGE_REFUSED });
   ok(res, { id: result.id }, id ? 'Matrix item updated' : 'Matrix item created', id ? 200 : 201);
 }
 

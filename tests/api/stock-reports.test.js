@@ -20,11 +20,10 @@ const location = async (name, type) => expectStatus(await admin.post('/locations
 // a product with the given units per location ([[loc, n], ...]) in category `cat`
 const product = async (name, cat, counts = [], extra = {}) => {
   const p = await fx.product(admin, { name, quantity: 0, categoryId: cat.id });
-  for (const [loc, n] of counts) {
-    expectStatus(await admin.put(`/products/${p.id}`, {
-      name, cost: 4, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, quantity: n, location_id: loc.id, ...extra,
-    }), 200, 'count');
-  }
+  expectStatus(await admin.put(`/products/${p.id}`, {
+    name, cost: 4, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, ...extra,
+  }), 200, 'details');
+  for (const [loc, n] of counts) await fx.countAt(admin, p.id, loc.id, n);
   return { id: p.id, name };
 };
 const view = async (q, api = admin) => expectStatus(await api.get('/reports/view', q), 200, `report ${q.type}`).data;
