@@ -228,6 +228,11 @@ r.delete('/:id', requirePerm('locations', 'delete'), h(async (req, res) => {
     const loc = (await client.query(`SELECT is_default FROM locations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!loc) return { status: 404, message: 'Location not found' };
     if (loc.is_default) return { status: 422, message: 'The default location cannot be deleted' };
+    // Deleting would untie them and they would see every location's stock.
+    const tied = (await client.query(`SELECT count(*)::int n FROM users WHERE location_id = $1`, [req.params.id])).rows[0].n;
+    if (tied) {
+      return { status: 422, message: `${tied} user${tied === 1 ? ' is' : 's are'} tied to this location. Move them to another location on the Users screen first.` };
+    }
     const used = (await client.query(
       `SELECT EXISTS (SELECT 1 FROM stock_movements WHERE location_id = $1)
            OR EXISTS (SELECT 1 FROM invoices WHERE location_id = $1)
@@ -242,7 +247,6 @@ r.delete('/:id', requirePerm('locations', 'delete'), h(async (req, res) => {
     )).rows[0].used;
     if (used) return { status: 422, message: 'This location has history (stock, documents, staff or expenses). Turn it off instead of deleting it.' };
     await client.query(`DELETE FROM product_stock WHERE location_id = $1`, [req.params.id]);
-    await client.query(`UPDATE users SET location_id = NULL WHERE location_id = $1`, [req.params.id]);
     await client.query(`DELETE FROM locations WHERE id = $1`, [req.params.id]);
     return {};
   });

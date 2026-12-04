@@ -838,7 +838,7 @@ ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS cancel_reason text NOT NULL
 CREATE INDEX IF NOT EXISTS stock_transfers_from_idx ON stock_transfers(from_location_id);
 CREATE INDEX IF NOT EXISTS stock_transfers_to_idx ON stock_transfers(to_location_id);
 
-ALTER TABLE users           ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id) ON DELETE SET NULL;
+ALTER TABLE users           ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id) ON DELETE RESTRICT;
 ALTER TABLE invoices        ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
 ALTER TABLE receivings      ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
 ALTER TABLE returns         ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
@@ -886,6 +886,15 @@ DO $$ BEGIN
       FROM role_permissions WHERE module_slug = 'products' AND (can_view OR can_create OR can_edit OR can_delete)
     ON CONFLICT DO NOTHING;
     INSERT INTO settings (key, value) VALUES ('perm_locations_2026_12_03', 'true');
+  END IF;
+END $$;
+
+-- 2026-12-04: a location with users tied to it can't be deleted (routes/locations.js refuses first). The
+-- database refuses too, instead of quietly untying them, which would let them see every location.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_location_id_fkey' AND confdeltype = 'n') THEN
+    ALTER TABLE users DROP CONSTRAINT users_location_id_fkey;
+    ALTER TABLE users ADD CONSTRAINT users_location_id_fkey FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT;
   END IF;
 END $$;
 
