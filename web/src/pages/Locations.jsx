@@ -188,7 +188,7 @@ function ManagerLoginModal({ location, onClose, onSaved }) {
 }
 
 export default function Locations() {
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const navigate = useNavigate();
   const money = useMoney();
   const list = useList('/locations', 'locations', ['type', 'status']);
@@ -226,7 +226,9 @@ export default function Locations() {
     can('locations', 'delete') && !l.isDefault && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting(l) },
   ].filter(Boolean);
 
-  const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Manager', 'Products in stock', 'Units', 'Stock value', 'Status', 'Actions'];
+  const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Manager', 'Products in stock', 'Units', ...(seesPrices ? ['Stock value'] : []), 'Status', 'Actions'];
+  // null: another location's figures, which someone tied to one location does not see
+  const figure = (v, show = (x) => x) => (v === null || v === undefined ? '—' : show(v));
   return (
     <div className="space-y-4">
       <PageHeader title="Warehouses & Shops" actionLabel={can('locations', 'create') && 'Add Location'} onAction={() => setEditing({})} />
@@ -258,9 +260,9 @@ export default function Locations() {
                 <span>{l.type === 'shop' ? 'Shop' : 'Warehouse'}{l.type === 'warehouse' && l.canSell && <span className="block text-[11px] text-gray-400">sells</span>}</span>,
                 l.city || '—',
                 l.managerName || '—',
-                l.productCount,
-                l.unitCount,
-                money(l.stockValue),
+                figure(l.productCount),
+                figure(l.unitCount),
+                ...(seesPrices ? [figure(l.stockValue, money)] : []),
                 <span className={`text-xs font-medium ${l.status ? 'text-green-700' : 'text-gray-400'}`}>{l.status ? 'On' : 'Off'}</span>,
               ]}
               actions={actions(l)}

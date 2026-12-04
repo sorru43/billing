@@ -4,6 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
+import { stockScope, seesPrices } from '../locationScope.js';
 import { loginSchema, insertUser, taken } from './users.js';
 
 // Warehouses and shops (Module 8). One location is the default: it takes stock when nothing else is
@@ -44,6 +45,19 @@ const out = (x) => ({
   createdAt: x.created_at, updatedAt: x.updated_at,
 });
 
+// Someone who sees one location (stockScope) gets the stock figures of that one only, and no stock
+// value at all when they don't see prices.
+async function outFor(req) {
+  const scope = await stockScope(req);
+  const prices = await seesPrices(req, scope);
+  return (x) => {
+    const o = out(x);
+    if (scope && x.id !== scope.id) Object.assign(o, { productCount: null, unitCount: null, stockValue: null });
+    if (!prices) delete o.stockValue;
+    return o;
+  };
+}
+
 const SELECT = `
   SELECT l.*, trim(u.first_name || ' ' || u.last_name) AS manager_name,
          (SELECT count(*) FROM product_stock s WHERE s.location_id = l.id AND s.quantity <> 0)::int AS product_count,
@@ -72,7 +86,7 @@ r.get('/', requirePerm('locations', 'view'), h(async (req, res) => {
     `${SELECT} ${where} ORDER BY l.is_default DESC, lower(l.name) LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { locations: rows.map(out), pagination: pagination(total, page, limit) });
+  ok(res, { locations: rows.map(await outFor(req)), pagination: pagination(total, page, limit) });
 }));
 
 // Turned-on locations for pickers (invoice, receiving, returns, purchase orders, product form).
@@ -106,7 +120,7 @@ r.get('/:id', requirePerm('locations', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
   const { rows } = await query(`${SELECT} WHERE l.id = $1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Location not found');
-  ok(res, out(rows[0]));
+  ok(res, (await outFor(req))(rows[0]));
 }));
 
 const dup = (e, res) => {
@@ -139,7 +153,7 @@ r.post('/', requirePerm('locations', 'create'), h(async (req, res) => {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
       values(b),
     );
-    ok(res, out((await query(`${SELECT} WHERE l.id = $1`, [rows[0].id])).rows[0]), 'Location created', 201);
+    ok(res, (await outFor(req))((await query(`${SELECT} WHERE l.id = $1`, [rows[0].id])).rows[0]), 'Location created', 201);
   } catch (e) {
     if (!dup(e, res)) throw e;
   }
@@ -166,7 +180,7 @@ r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
       [...v, req.params.id],
     );
     if (!rowCount) return fail(res, 422, 'The default location must stay turned on and selling');
-    ok(res, out((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), 'Location updated');
+    ok(res, (await outFor(req))((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), 'Location updated');
   } catch (e) {
     if (!dup(e, res)) throw e;
   }
@@ -191,7 +205,7 @@ r.post('/:id/manager-login', requirePerm('locations', 'edit'), requirePerm('user
       return { name: loc.name, login: user.username || user.email };
     });
     if (result.status) return fail(res, result.status, result.message);
-    ok(res, out((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), `Manager login created for ${result.name}: they sign in as ${result.login}`, 201);
+    ok(res, (await outFor(req))((await query(`${SELECT} WHERE l.id = $1`, [req.params.id])).rows[0]), `Manager login created for ${result.name}: they sign in as ${result.login}`, 201);
   } catch (e) {
     if (!taken(e, res)) throw e;
   }

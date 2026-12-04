@@ -484,3 +484,45 @@ describe('matrix grid on New Transfer', () => {
     assert.equal((await viewer.get('/transfers/stock', { locationId: main.id, matrixId: m.id })).status, 403);
   });
 });
+
+describe('other locations seen by someone tied to one', () => {
+  test("Warehouses & Shops gives only their own location's counts; the stock value only with prices", async () => {
+    await product([[wh1, 7], [shop, 2]]);
+    const cashier = await fx.staff(admin, srv.url, { locations: { view: true }, invoices: { create: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, cashier.username]);
+    assert.equal((await admin.get('/settings/inventory')).data.staffSeeAllLocations, false);
+    const rows = Object.fromEntries((await cashier.get('/locations', { limit: 100 })).data.locations.map((l) => [l.id, l]));
+    assert.ok(rows[shop.id].unitCount >= 2 && rows[shop.id].productCount >= 1 && typeof rows[shop.id].stockValue === 'number', 'their own');
+    assert.deepEqual([rows[wh1.id].unitCount, rows[wh1.id].productCount, rows[wh1.id].stockValue], [null, null, null], 'another');
+    const one = (await cashier.get(`/locations/${wh1.id}`)).data;
+    assert.deepEqual([one.unitCount, one.productCount, one.stockValue], [null, null, null]);
+    assert.equal(rows[wh1.id].name, 'Mgr WH1', 'the location itself is still listed');
+
+    const keeper = await fx.staff(admin, srv.url, { locations: { view: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, keeper.username]);
+    const kept = (await keeper.get('/locations', { limit: 100 })).data.locations;
+    assert.ok(kept.every((l) => !('stockValue' in l)), 'no stock value without prices');
+    assert.ok(kept.find((l) => l.id === shop.id).unitCount >= 2);
+
+    const all = (await admin.get(`/locations/${wh1.id}`)).data;
+    assert.ok(all.unitCount >= 7 && all.stockValue > 0, 'the admin sees every location');
+  });
+
+  test("the dashboard counts active products only; a manager's counts are the products stocked at their location", async () => {
+    const spot = await location({ name: 'Mgr Count Spot', type: 'shop' });
+    await product([[spot, 3]], { name: 'Mgr Count Low' });
+    const out = await product([[spot, 4]], { name: 'Mgr Count Out' });
+    expectStatus(await admin.post('/stock/adjust', { productId: out.id, locationId: spot.id, change: -4, reason: 'Sold off the books' }), 201);
+    const off = await product([[spot, 9]], { name: 'Mgr Count Off' });
+    expectStatus(await admin.patch(`/products/${off.id}/status`, { status: false }), 200);
+    await product([[wh1, 8]], { name: 'Mgr Count Elsewhere' });
+
+    const mgr = await manager(spot);
+    const counts = (await mgr.get('/dashboard')).data.products;
+    assert.deepEqual([counts.total, counts.out_of_stock, counts.low_stock], [2, 1, 1]);
+
+    const all = (await admin.get('/dashboard')).data.products;
+    const active = (await srv.db.query(`SELECT count(*)::int n FROM products WHERE status`)).rows[0].n;
+    assert.equal(all.total, active, 'the admin: every active product, none turned off');
+  });
+});
