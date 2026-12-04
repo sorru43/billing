@@ -124,8 +124,12 @@ export default function MatrixForm() {
   const applyPrices = () => {
     setVariants((vs) => {
       const next = { ...vs };
-      for (const c of combos)
-        next[c.key] = { ...rowOf(c), ...Object.fromEntries(PRICE_KEYS.map((k) => [k, form[k] === '' ? 0 : form[k]])), low_stock_alert: form.low_stock_alert };
+      for (const c of combos) {
+        const row = rowOf(c);
+        // a tied user's existing variants keep their alert: the server refuses a change
+        const alert = ownAlertOnly && row.id ? row.low_stock_alert : form.low_stock_alert;
+        next[c.key] = { ...row, ...Object.fromEntries(PRICE_KEYS.map((k) => [k, form[k] === '' ? 0 : form[k]])), low_stock_alert: alert };
+      }
       return next;
     });
     toast.success('Default prices and alert level applied to every variant');
