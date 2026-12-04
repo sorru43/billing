@@ -91,15 +91,10 @@ r.get('/', requirePerm('users', 'view'), h(async (req, res) => {
   }
   const total = (await query(`SELECT count(*)::int n FROM users u ${where}`, params)).rows[0].n;
   const { rows } = await query(`${SELECT} ${where} ORDER BY u.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  // mayChange: whether this user may edit, reset or delete the row (tiedRefusal, worked out once for the page)
+  // mayChange: whether this user may edit, reset or delete the row (the rule tiedRefusal applies)
   const mine = own ? await assignableRoleIds(req) : null;
   const manager = own ? await getSetting('location_manager_role') : null;
-  const mayChange = (u) => {
-    if (managerOnOthers(req, u.id)) return false;
-    if (!own) return true;
-    if ((u.location_id ?? null) !== own) return false;
-    return u.id === req.user.id || (u.role_id !== manager && mine.has(u.role_id));
-  };
+  const mayChange = (u) => !managerOnOthers(req, u.id) && !tiedRule(req, own, u, mine, manager);
   ok(res, { users: rows.map((u) => ({ ...publicUser(u), mayChange: mayChange(u) })), pagination: pagination(total, page, limit) });
 }));
 
@@ -166,13 +161,20 @@ r.post('/', requirePerm('users', 'create'), h(async (req, res) => {
 // Whether a tied editor may change this stored user at all (row `u`: id, location_id, role_id). Only
 // staff at their own location, and (anyone but themselves) only staff whose role they could give: never a
 // Location Manager, nor someone holding a right their own role lacks. null = allowed.
-async function tiedRefusal(req, u) {
-  const own = ownLocation(req);
+// The one rule for staff tied to location `own` changing user `u`: null when they may, else why not.
+// mine: the role ids they may give; manager: the Location Manager role (looked up by the caller, once).
+function tiedRule(req, own, u, mine, manager) {
   if (!own) return null;
   if ((u.location_id ?? null) !== own) return OWN_STAFF_ONLY;
   if (u.id === req.user.id) return null;
-  if (await isManagerRole(u.role_id)) return 'Only an admin can change a Location Manager';
-  return (await assignableRoleIds(req)).has(u.role_id) ? null : STRONGER_STAFF;
+  if (u.role_id === manager) return 'Only an admin can change a Location Manager';
+  return mine.has(u.role_id) ? null : STRONGER_STAFF;
+}
+
+async function tiedRefusal(req, u) {
+  const own = ownLocation(req);
+  if (!own) return null;
+  return tiedRule(req, own, u, await assignableRoleIds(req), await getSetting('location_manager_role'));
 }
 
 // The stored user, locked until the change commits, so the checks hold for the row that changes.
