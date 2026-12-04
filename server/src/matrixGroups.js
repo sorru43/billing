@@ -162,14 +162,17 @@ const pushValue = (list, v) => {
  * ctx: { matrices: Map lower(name) → saved matrix row, byBarcode, byName (Map → { id, name, matrix_id }),
  *        categoryOf(item), brandOf(item), defaultCategoryId, errors, canMove (false: leave flat products alone) }
  */
-export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null }) {
-  // Quantities in the file are product totals: the difference goes to the default receive location.
+export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null, stock = null }) {
+  // stock: the caller's { check(productId | null, quantity) → message | null, apply(productId, quantity, reason) }.
+  // Without it, quantities are product totals and the difference goes to the default receive location.
   let stockLoc;
   const setStock = async (productId, quantity, reason) => {
     if (quantity === null || quantity === undefined) return;
+    if (stock) return stock.apply(productId, quantity, reason);
     stockLoc ||= (await receiveLocation(db, null)).id;
     await setTotalStock(db, { productId, locationId: stockLoc, quantity, reason, ref: { type: 'import', number: 'Import' }, userId });
   };
+  const stockError = async (productId, quantity) => (stock && quantity !== null && quantity !== undefined ? stock.check(productId, quantity) : null);
   const out = { created: 0, updated: 0, skipped: 0, moved: 0, matricesCreated: 0, matricesUpdated: 0 };
   const used = new Set();
   const fail = (item, message) => errors.push({ row: item.row, name: item.name, message });
@@ -219,6 +222,11 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
           out.skipped++;
           continue;
         }
+        const refused = await stockError(variant.id, quantity);
+        if (refused) {
+          fail(item, refused);
+          continue;
+        }
         await db.query(
           `UPDATE products SET cost=COALESCE($1, cost), selling_price=COALESCE($2, selling_price),
                   top_customer_price=COALESCE($3, top_customer_price), jobber_price=COALESCE($4, jobber_price),
@@ -247,6 +255,11 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
       if (flat && !canMove) {
         // Moving an existing product renames it: that needs product edit permission.
         out.skipped++;
+        continue;
+      }
+      const refused = flat ? (mode === 'update' ? await stockError(flat.id, quantity) : null) : await stockError(null, item.quantity);
+      if (refused) {
+        fail(item, refused);
         continue;
       }
 

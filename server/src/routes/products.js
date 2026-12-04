@@ -308,6 +308,8 @@ r.get('/export', requirePerm('import_export', 'view'), requirePerm('products', '
   res.send('\ufeff' + csv);
 }));
 
+const IMPORT_TOTAL_REFUSED = 'Quantity is the business total here; change stock with Adjust stock';
+
 const importBody = express.text({ type: () => true, limit: '3mb' });
 
 // Thrown to roll back a preview run of the import; carries its counts out of the transaction.
@@ -449,6 +451,20 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     });
   });
 
+  // Someone tied to a location takes stock at that location only. When they see its stock, the file's
+  // Quantity (from the export) is its count; when the Settings show them every location, it is the
+  // total, which they can't change here. Without prices the price columns are ignored and new products
+  // start at 0, as on the product form.
+  const own = ownLocation(req);
+  const scope = await stockScope(req);
+  const prices = await seesPrices(req);
+  if (!prices) {
+    for (const item of valid) {
+      Object.assign(item, { cost: 0, sellingPrice: 0, topCustomerPrice: 0, jobberPrice: 0 });
+      Object.assign(item.given, { cost: false, sellingPrice: false, topCustomerPrice: false, jobberPrice: false });
+    }
+  }
+
   // Matrix items found in the file (filled in by run), for the preview.
   const grouped = new Map();
   let matrixItems = [];
@@ -467,6 +483,29 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
       return importLoc;
     };
     const importRef = { type: 'import', number: 'Import' };
+    // How a row's Quantity reaches stock. check() runs before the row writes anything; a message refuses it.
+    let ownLoc;
+    const stock = {
+      async check(productId, quantity) {
+        if (quantity === null || quantity === undefined || !own) return null;
+        if (!productId) {
+          if (!quantity) return null;
+          ownLoc ||= await receiveLocation(client, own);
+          return ownLoc.error || null;
+        }
+        if (scope) return null;
+        const total = (await client.query(`SELECT quantity FROM products WHERE id = $1`, [productId])).rows[0]?.quantity;
+        return quantity === total ? null : IMPORT_TOTAL_REFUSED;
+      },
+      async apply(productId, quantity, reason = 'adjustment') {
+        if (quantity === null || quantity === undefined) return;
+        const at = { productId, quantity, reason, ref: importRef, userId: req.user.id };
+        if (!own) return setTotalStock(client, { ...at, locationId: await importLocation() });
+        if (reason === 'opening') return quantity ? setStockAt(client, { ...at, locationId: ownLoc.id }) : undefined;
+        // a total that check() let through is unchanged: nothing moves
+        if (scope) return setStockAt(client, { ...at, locationId: own });
+      },
+    };
     errors.length = checkedErrors;
     grouped.clear();
     // 0. Rows named "BASE (FLAVOR)" become matrix items when 2+ rows share BASE or a matrix item
@@ -551,6 +590,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
       brandOf: (i) => (i.brandName ? brandByName.get(i.brandName.toLowerCase()) : null),
       defaultCategoryId: defaultCatId,
       errors,
+      stock,
     });
     let { created, updated, skipped } = mx;
 
@@ -580,6 +620,11 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
           }
         }
 
+        const stockError = item.given.quantity ? await stock.check(match.id, item.quantity) : null;
+        if (stockError) {
+          errors.push({ row: item.row, name: item.name, message: stockError });
+          continue;
+        }
         updated++;
         await client.query(
           // A matrix variant keeps its "Item - Flavor" name, category, brand and description (they
@@ -612,9 +657,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
             brandId,
           ]
         );
-        if (item.given.quantity) {
-          await setTotalStock(client, { productId: match.id, locationId: await importLocation(), quantity: item.quantity, ref: importRef, userId: req.user.id });
-        }
+        if (item.given.quantity) await stock.apply(match.id, item.quantity);
       } else {
         if (item.barcodeKey) {
           const barcodeOwner = byBarcode.get(item.barcodeKey);
@@ -628,6 +671,11 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
           }
         }
 
+        const stockError = await stock.check(null, item.quantity);
+        if (stockError) {
+          errors.push({ row: item.row, name: item.name, message: stockError });
+          continue;
+        }
         created++;
         const { rows: inserted } = await client.query(
           `INSERT INTO products (name, cost, selling_price, top_customer_price, jobber_price, quantity, barcode, description, category_id, status, brand_id)
@@ -647,7 +695,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
           ]
         );
 
-        await setTotalStock(client, { productId: inserted[0].id, locationId: await importLocation(), quantity: item.quantity, reason: 'opening', ref: importRef, userId: req.user.id });
+        await stock.apply(inserted[0].id, item.quantity, 'opening');
         const newEntry = { id: inserted[0].id, name: item.name, lname: item.nameKey, lbarcode: item.barcodeKey, category_id: categoryId };
         if (item.barcodeKey) byBarcode.set(item.barcodeKey, newEntry);
         byName.set(item.nameKey, newEntry);
@@ -685,8 +733,9 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     errors: errors.slice(0, 200),
     columns,
     ignoredColumns: ignored,
-    preview: valid.slice(0, 5).map(({ row, barcodeKey, nameKey, given, ...p }) => ({
+    preview: valid.slice(0, 5).map(({ row, barcodeKey, nameKey, given, cost, sellingPrice, topCustomerPrice, jobberPrice, ...p }) => ({
       ...p,
+      ...(prices ? { cost, sellingPrice, topCustomerPrice, jobberPrice } : {}),
       category: p.categoryName || 'General',
       brand: p.brandName || '',
       matrix: grouped.get(row)?.matrix || '',
