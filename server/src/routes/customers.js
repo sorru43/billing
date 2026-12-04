@@ -141,7 +141,7 @@ r.get('/options', h(async (req, res) => {
       ORDER BY name LIMIT 20`,
     params,
   );
-  ok(res, rows.map(out));
+  ok(res, rows.map(seesPrices(req) ? out : (c) => withoutCredit(out(c))));
 }));
 
 const LEVEL_LABELS = {
@@ -459,7 +459,7 @@ r.post('/', requirePerm('customers', 'create'), h(async (req, res) => {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, limit.type, limit.value],
     );
-    ok(res, out(rows[0]), 'Customer created', 201);
+    ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])), 'Customer created', 201);
   } catch (e) {
     if (e.code === '23505') return dupEmail(res);
     throw e;
@@ -482,7 +482,7 @@ r.put('/:id', requirePerm('customers', 'edit'), h(async (req, res) => {
       [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id, limit ? limit.type : null, limit ? limit.value : null],
     );
     if (!rows.length) return fail(res, 404, 'Customer not found');
-    ok(res, out(rows[0]), 'Customer updated');
+    ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])), 'Customer updated');
   } catch (e) {
     if (e.code === '23505') return dupEmail(res);
     throw e;
@@ -511,6 +511,8 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
     [req.params.id],
   )).rows[0];
   if (open && (open.n > 0 || Number(open.credit_balance) > 0 || Number(open.adj) > 0 || open.pending > 0)) {
+    // someone who doesn't see prices is told why, without the amounts (as on a vendor delete)
+    if (!seesPrices(req)) return fail(res, 409, 'This customer still has unpaid invoices or money on account. Ask office staff, or turn the customer off instead of deleting.');
     const parts = [];
     if (open.n > 0) parts.push(`still owes ${Number(open.owed).toFixed(2)} on ${open.n} invoice${open.n === 1 ? '' : 's'}`);
     if (Number(open.adj) > 0) parts.push(`owes ${Number(open.adj).toFixed(2)} in balance adjustments`);

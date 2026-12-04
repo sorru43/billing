@@ -1192,6 +1192,19 @@ describe('staff tied to a location', () => {
       assert.equal(list[0].totals, undefined, 'no balances on the customer list');
       assert.equal(list[0].creditLimitType, undefined, 'no credit limit');
       assert.equal(expectStatus(await mgr.get(`/customers/${c.id}`), 200).data.creditLimitValue, undefined);
+      await srv.db.query(`UPDATE customers SET credit_limit_type = 'amount', credit_limit_value = 750 WHERE id = $1`, [c.id]);
+      const picked = expectStatus(await mgr.get('/customers/options', { search: c.name }), 200).data.find((x) => x.id === c.id);
+      assert.equal(picked.creditLimitType, undefined, 'options: no credit limit');
+      const made = expectStatus(await mgr.post('/customers', { name: `Mgr New Customer ${seq++}` }), 201).data;
+      assert.equal(made.creditLimitType, undefined, 'create: no credit limit');
+      const changed = expectStatus(await mgr.put(`/customers/${c.id}`, { name: c.name, priceLevel: 'selling' }), 200).data;
+      assert.equal(changed.creditLimitValue, undefined, 'update: no credit limit');
+      assert.equal(Number((await srv.db.query(`SELECT credit_limit_value FROM customers WHERE id = $1`, [c.id])).rows[0].credit_limit_value), 750, 'the limit is kept');
+      expectStatus(await admin.post('/invoices', { ...sale(p, 2), customerId: c.id, customerName: c.name, locationId: shop.id }), 201);
+      const gone = await mgr.del(`/customers/${c.id}`);
+      assert.equal(gone.status, 409);
+      assert.equal(gone.message, 'This customer still has unpaid invoices or money on account. Ask office staff, or turn the customer off instead of deleting.');
+      assert.match((await admin.del(`/customers/${c.id}`)).message, /still owes \d/, 'the admin is told the amount');
     } finally {
       await mgr.restore();
     }
