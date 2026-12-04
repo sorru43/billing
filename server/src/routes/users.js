@@ -61,7 +61,6 @@ const updateSchema = z
 const SELECT = `SELECT u.*, r.role_name, l.name AS location_name FROM users u LEFT JOIN roles r ON r.id = u.role_id
   LEFT JOIN locations l ON l.id = u.location_id`;
 
-// A username or email someone else already has.
 // A unique login already used, or (23503) the location being tied to was deleted after it was checked.
 export function taken(e, res) {
   if (e.code === '23503' && e.constraint === 'users_location_id_fkey') {
@@ -147,6 +146,8 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
   const b = validate(updateSchema, req.body, res);
   if (!b) return;
+  const stored = (await query(`SELECT location_id, role_id FROM users WHERE id = $1 AND user_type = 2`, [req.params.id])).rows[0];
+  if (!stored) return fail(res, 404, 'User not found');
   if (!(await roleExists(b.roleId))) return fail(res, 422, 'Invalid role', { roleId: 'Role not found' });
   const params = [b.firstName, b.lastName, b.username, b.email, b.phone, b.roleId, b.status, req.params.id];
   let more = '';
@@ -154,11 +155,10 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
     params.push(await bcrypt.hash(b.password, 12));
     more = `, password_hash = $${params.length}`;
   }
-  const stored = (await query(`SELECT location_id, role_id FROM users WHERE id = $1`, [req.params.id])).rows[0];
-  const current = stored?.location_id ?? null;
+  const current = stored.location_id ?? null;
   // staff can't move, untie or re-role themselves: that would widen what they see
   if (req.params.id === req.user.id && req.user.user_type !== 1
-      && ((b.locationId !== undefined && b.locationId !== current) || b.roleId !== stored?.role_id)) {
+      && ((b.locationId !== undefined && b.locationId !== current) || b.roleId !== stored.role_id)) {
     return fail(res, 403, 'Ask an admin to change your own location or role');
   }
   const locationAfter = b.locationId === undefined ? current : b.locationId;
