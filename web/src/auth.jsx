@@ -47,9 +47,12 @@ export function AuthProvider({ children }) {
     [state.user, state.permissions],
   );
 
+  // The location a staff user is tied to (server locationScope.js ownLocation): where they adjust stock
+  // and set alerts, whatever the location settings let them see.
+  const ownLocation = state.user && state.user.user_type !== 1 ? state.user.locationId || null : null;
   const value = useMemo(
-    () => ({ ...state, refresh, logout, can, logos, refreshLogos }),
-    [state, refresh, logout, can, logos, refreshLogos],
+    () => ({ ...state, refresh, logout, can, logos, refreshLogos, ownLocation }),
+    [state, refresh, logout, can, logos, refreshLogos, ownLocation],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

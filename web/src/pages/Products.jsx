@@ -65,7 +65,7 @@ const btnCls =
 
 export default function Products() {
   const navigate = useNavigate();
-  const { can, seesPrices } = useAuth();
+  const { can, seesPrices, ownLocation } = useAuth();
   const money = useMoney();
   const list = useList('/products', 'products');
   const [toDelete, setToDelete] = useState(null);
@@ -159,7 +159,7 @@ export default function Products() {
                 <p>{p.brand?.name || '-'}</p>,
                 ...(seesPrices ? [money(p.cost), money(p.selling_price), money(p.top_customer_price), money(p.jobber_price)] : []),
                 <span className={p.quantity <= 0 ? 'text-red-600 font-semibold' : p.quantity <= p.alertLevel ? 'text-yellow-700 font-semibold' : ''}>{p.quantity}</span>,
-                <AlertCell product={p} canEdit={can('products', 'edit')} onSaved={list.reload} />,
+                <AlertCell product={p} canEdit={can('products', 'edit') && !ownLocation} onSaved={list.reload} />,
                 <Toggle name={`status-${p.id}`} checked={p.status} onChange={(v) => toggleStatus(p, v)} disabled={!can('products', 'edit')} />,
               ]}
               actions={actions}

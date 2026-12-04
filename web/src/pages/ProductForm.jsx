@@ -24,7 +24,9 @@ export default function ProductForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { can, seesPrices } = useAuth();
+  const { can, seesPrices, ownLocation } = useAuth();
+  // staff tied to a location set its alert on the stock block below, not the product's
+  const ownAlertOnly = Boolean(id && ownLocation);
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState({});
   const [categories, setCategories] = useState([]);
@@ -209,9 +211,14 @@ export default function ProductForm() {
                 placeholder="5"
                 value={form.low_stock_alert}
                 onChange={set('low_stock_alert')}
-                className={inputCls}
+                readOnly={ownAlertOnly}
+                className={`${inputCls} ${ownAlertOnly ? 'bg-gray-50 text-gray-500' : ''}`}
               />
-              <p className="text-xs text-gray-500 mt-1">Alert when stock drops to this many. Set it higher for top sellers and items that take long to arrive.</p>
+              <p className="text-xs text-gray-500 mt-1">
+                {ownAlertOnly
+                  ? "Set your location's alert in the stock table below."
+                  : 'Alert when stock drops to this many. Set it higher for top sellers and items that take long to arrive.'}
+              </p>
             </Field>
             {seesPrices && (
               <>

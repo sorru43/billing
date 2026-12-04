@@ -134,8 +134,7 @@ function AdjustModal({ productId, locations, own, onClose, onDone }) {
 // adjustRequest: a number that opens the Adjust box each time it goes up (the product form's link).
 // onQuantity: told the quantity this user sees (the total, or their one location's count) after each load.
 export default function ProductStock({ productId, onQuantity, adjustRequest = 0 }) {
-  const { can, user } = useAuth();
-  const own = user?.user_type !== 1 ? user?.locationId || null : null;
+  const { can, ownLocation: own } = useAuth();
   const [stock, setStock] = useState(null);
   const [stockError, setStockError] = useState('');
   const [moves, setMoves] = useState({ movements: [], pagination: {} });
@@ -208,7 +207,7 @@ export default function ProductStock({ productId, onQuantity, adjustRequest = 0 
                 {!l.status && <span className="ml-1 text-xs text-gray-500">(turned off)</span>}
               </td>
               <td className="px-4 py-2 font-semibold" data-testid="stock-qty">{l.quantity}</td>
-              <td className="px-4 py-2"><AlertCell productId={productId} row={l} canEdit={can('products', 'edit')} onSaved={loadStock} /></td>
+              <td className="px-4 py-2"><AlertCell productId={productId} row={l} canEdit={can('products', 'edit') && (!own || l.locationId === own)} onSaved={loadStock} /></td>
               <td className="px-4 py-2">{l.low && lowBadge}</td>
             </tr>
           ))}
