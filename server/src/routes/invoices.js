@@ -184,7 +184,6 @@ const fullOut = (i) => ({
   taxTotal: i.tax_total,
   notes: i.notes,
   editedAt: i.edited_at || null,
-  quotationId: i.quotation_id || null,
   locationId: i.location_id || null,
 });
 
@@ -388,9 +387,7 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   const extras = await invoicePrintExtras(rows[0]);
   const out = fullOut(rows[0]);
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
-  if (rows[0].quotation_id) {
-    out.quotationNumber = (await query(`SELECT quote_number FROM quotations WHERE id = $1`, [rows[0].quotation_id])).rows[0]?.quote_number || null;
-  }
+  out.quotationNumber = rows[0].quotation_number || null;
   ok(res, {
     ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
     ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
@@ -536,12 +533,9 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       }
     }
     if (quote) {
-      await client.query(`UPDATE invoices SET quotation_id = $1 WHERE id = $2`, [quote.id, invoiceId]);
-      await client.query(
-        `UPDATE quotations SET status = 'converted', converted_invoice_id = $1, converted_invoice_number = $2, converted_at = now(), updated_at = now()
-          WHERE id = $3`,
-        [invoiceId, number, quote.id],
-      );
+      // The quotation is done: the invoice keeps its number, and it leaves Quotations.
+      await client.query(`UPDATE invoices SET quotation_id = $1, quotation_number = $2 WHERE id = $3`, [quote.id, quote.quote_number, invoiceId]);
+      await client.query(`DELETE FROM quotations WHERE id = $1`, [quote.id]);
     }
     rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
     await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });

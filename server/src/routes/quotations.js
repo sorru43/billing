@@ -52,9 +52,7 @@ const schema = z.object({
   items: z.array(itemSchema).min(1, 'Add at least one product').max(200),
 }).refine((b) => !b.validUntil || b.validUntil >= b.quoteDate, { message: "Valid until can't be before the quote date", path: ['validUntil'] });
 
-// converted_invoice_gone: the invoice it became was deleted (or archived) since
-const SELECT = `SELECT q.*, trim(concat(u.first_name, ' ', u.last_name)) AS created_by_name,
-    (q.converted_invoice_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invoices ci WHERE ci.id = q.converted_invoice_id)) AS converted_invoice_gone
+const SELECT = `SELECT q.*, trim(concat(u.first_name, ' ', u.last_name)) AS created_by_name
   FROM quotations q LEFT JOIN users u ON u.id = q.created_by`;
 const notFound = (res) => fail(res, 404, 'Quotation not found');
 
@@ -121,7 +119,7 @@ r.get('/', requirePerm('quotations', 'view'), h(async (req, res) => {
   if (search) {
     params.push(likeEscape(search));
     const n = `$${params.length}`;
-    conds.push(`(q.quote_number ILIKE ${n} OR q.customer_name ILIKE ${n} OR q.customer_email ILIKE ${n} OR coalesce(q.converted_invoice_number, '') ILIKE ${n})`);
+    conds.push(`(q.quote_number ILIKE ${n} OR q.customer_name ILIKE ${n} OR q.customer_email ILIKE ${n})`);
   }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM quotations q ${where}`, params)).rows[0].n;
@@ -234,8 +232,9 @@ r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
 
 // ---- status, extend, duplicate, delete ---------------------------------------------------------------
 
-// sent (from draft), approved / rejected (from draft or sent), with an optional note (the customer told
-// the shop). Locked ones (approved, rejected, expired, converted) don't change here.
+// sent (from draft), approved (from draft or sent, with an optional note: what the customer told the
+// shop), or rejected. Rejecting deletes the quotation, so it needs the Delete right too, and works from
+// any status: an approved one whose invoice never came, or an expired one, can be cleared the same way.
 r.post('/:id/status', requirePerm('quotations', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return notFound(res);
   const b = validate(z.object({
@@ -243,9 +242,14 @@ r.post('/:id/status', requirePerm('quotations', 'edit'), h(async (req, res) => {
     note: z.string().trim().max(1000).default(''),
   }), req.body, res);
   if (!b) return;
+  if (b.status === 'rejected' && !can(req, 'quotations', 'delete')) return fail(res, 403, 'Rejecting deletes the quotation, so it needs the Delete right');
   const result = await tx(async (client) => {
     const q = (await client.query(`SELECT * FROM quotations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!q) return { status: 404, message: 'Quotation not found' };
+    if (b.status === 'rejected') {
+      await client.query(`DELETE FROM quotations WHERE id = $1`, [q.id]);
+      return { ok: true, number: q.quote_number };
+    }
     if (isPastValidity(q)) {
       await client.query(`UPDATE quotations SET status = 'expired', updated_at = now() WHERE id = $1`, [q.id]);
       return { status: 422, message: `Quotation ${q.quote_number} has expired. An admin can extend it.` };
@@ -257,17 +261,14 @@ r.post('/:id/status', requirePerm('quotations', 'edit'), h(async (req, res) => {
     if (b.status === 'sent') {
       await client.query(`UPDATE quotations SET status = 'sent', sent_at = coalesce(sent_at, now()), updated_at = now() WHERE id = $1`, [q.id]);
     } else {
-      await client.query(
-        `UPDATE quotations SET status = $1, decided_at = now(), decision_note = $2, updated_at = now() WHERE id = $3`,
-        [b.status, b.note, q.id],
-      );
+      await client.query(`UPDATE quotations SET status = 'approved', decided_at = now(), decision_note = $1, updated_at = now() WHERE id = $2`, [b.note, q.id]);
     }
-    return { ok: true };
+    return { ok: true, number: q.quote_number };
   });
   if (!result.ok) return fail(res, result.status, result.message);
+  if (b.status === 'rejected') return ok(res, null, `Quotation ${result.number} rejected and removed`);
   const q = await loadQuote(req.params.id);
-  const word = { sent: 'marked as sent', approved: 'approved', rejected: 'rejected' }[b.status];
-  ok(res, quoteOut(q), `Quotation ${q.quote_number} ${word}`);
+  ok(res, quoteOut(q), `Quotation ${q.quote_number} ${b.status === 'sent' ? 'marked as sent' : 'approved'}`);
 }));
 
 // Admin: a new valid-until date (today or later). An expired quotation opens again (sent, or draft if it
@@ -348,14 +349,8 @@ r.delete('/:id', requirePerm('quotations', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return notFound(res);
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
-  if (q.status === 'converted') return fail(res, 409, `Quotation ${q.quote_number} became invoice ${q.converted_invoice_number}, so it is kept`);
-  // a conversion may hold the row right now: the delete then waits, and finds it converted
-  const gone = (await query(`DELETE FROM quotations WHERE id = $1 AND status <> 'converted'`, [q.id])).rowCount;
-  if (!gone) {
-    const now = await loadQuote(q.id);
-    if (!now) return notFound(res);
-    return fail(res, 409, `Quotation ${now.quote_number} became invoice ${now.converted_invoice_number}, so it is kept`);
-  }
+  // a conversion may hold the row right now: the delete then waits, and finds it already gone
+  if (!(await query(`DELETE FROM quotations WHERE id = $1`, [q.id])).rowCount) return notFound(res);
   ok(res, null, `Quotation ${q.quote_number} deleted`);
 }));
 

@@ -2,6 +2,18 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-04 · Decided quotations leave (REQ-6.13)
+
+**Asked for:** an approved or rejected quotation should not stay on the Quotations page; an approved one lives on as its invoice.
+
+**Reject** deletes the quotation there and then, after a warning that it can't be undone. No note is asked for, since nothing would keep it. Because it deletes, it needs the Delete right as well as Edit, and it works at any status: an approved quotation whose invoice never came (the customer backed out, the save was refused) or an expired one is cleared the same way.
+
+**Approved** waits on the page until its invoice is saved, because Convert to Invoice works from it. Approving now goes straight on to the pre-filled New Invoice for anyone who may convert. When the invoice is saved, the quotation is deleted in the same transaction and the invoice keeps its number ("From quotation QUO_000012", plain text). Not chosen: deleting at approval, which would lose the lines before the invoice exists.
+
+**Already in the database:** the migration deletes the rejected and converted quotations there now, after copying each converted one's number onto its invoice. On the client's server this runs with the next release, which waits for their go.
+
+**Gone with them:** the Rejected and Converted tabs, search by invoice number, and the "(no longer in the app)" note. A second save of the same conversion, or a delete racing it, now gets 404. The invoice keeps `quotation_id` only to count invoices per quotation; it is no longer sent to the screen. Deleting an invoice made from a quotation does not bring the quotation back: its terms and valid-until are gone with it.
+
 ## 2026-12-03 · Stock transfers (Module 8, phase B)
 
 **One step, no "in transit".** A transfer takes the stock out of From and puts it into To in the same transaction (the plan leaves in-transit transfers out). The same product on two lines is one line.

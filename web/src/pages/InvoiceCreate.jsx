@@ -1501,7 +1501,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
           {quoteInfo && (
             <div className="rounded-md border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900" data-testid="from-quote">
               Made from quotation <Link to={`/admin/quotations/view/${quoteInfo.id}`} className="font-semibold underline">{quoteInfo.number}</Link>: its prices
-              stand as quoted. Saving this invoice marks the quotation converted.
+              stand as quoted. Once this invoice is saved, the quotation leaves the Quotations page.
             </div>
           )}
           {onItems && (

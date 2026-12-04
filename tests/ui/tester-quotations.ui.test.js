@@ -185,8 +185,8 @@ test('the quotation page: buttons per status (admin)', async () => {
   await page.reload();
   await page.getByTestId('quote-status').getByText('Approved', { exact: true }).waitFor();
   b = await buttons(page);
-  for (const gone of ['Mark as sent', 'Approve', 'Reject', 'Edit', 'Extend']) assert.ok(!b.includes(gone), `approved: no ${gone} (${b})`);
-  for (const want of ['Convert to Invoice', 'Duplicate', 'Delete']) assert.ok(b.includes(want), `approved: ${want}`);
+  for (const gone of ['Mark as sent', 'Approve', 'Edit', 'Extend']) assert.ok(!b.includes(gone), `approved: no ${gone} (${b})`);
+  for (const want of ['Convert to Invoice', 'Reject', 'Duplicate', 'Delete']) assert.ok(b.includes(want), `approved: ${want}`);
   // sent: convert only with the setting
   const s = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
   await setStatus(s, 'sent');
@@ -225,7 +225,7 @@ test('the quotation page: buttons per role', async () => {
   await go(`/admin/quotations/view/${ap.id}`, P.seller);
   await P.seller.getByTestId('quote-state').waitFor();
   b = await buttons(P.seller);
-  assert.ok(!b.includes('Convert to Invoice') && !b.includes('Delete'), `seller on approved: ${b}`);
+  assert.ok(!b.includes('Convert to Invoice') && !b.includes('Delete') && !b.includes('Reject'), `seller on approved (no Delete right): ${b}`);
   // converter sees convert on approved
   await go(`/admin/quotations/view/${ap.id}`, P.converter);
   await P.converter.getByTestId('quote-state').waitFor();
@@ -240,19 +240,20 @@ test('the quotation page: buttons per role', async () => {
   for (const k of ['viewer', 'seller', 'converter']) noProblems(P[k]);
 });
 
-test('Approve / Reject modals: Cancel changes nothing; a note is kept', async () => {
+test('Approve / Reject modals: Cancel changes nothing; Reject deletes it and goes back to the list', async () => {
   const q = await apiQuote(quoteBody(null, [[widget, 1, 10]]));
   await go(`/admin/quotations/view/${q.id}`);
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('dialog').waitFor({ state: 'detached' });
-  assert.equal((await getQ(q)).status, 'draft');
-  await page.getByRole('button', { name: 'Reject' }).click();
-  await page.getByLabel('Decision note').fill('Went elsewhere');
-  await page.getByRole('dialog').getByRole('button', { name: 'Reject' }).click();
-  await toast(page, /rejected/);
-  await page.getByText('Went elsewhere').waitFor();
-  assert.match(await page.getByTestId('quote-state').innerText(), /Rejected/);
+  for (const name of ['Approve', 'Reject']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    assert.equal((await getQ(q)).status, 'draft', `${name} cancelled`);
+  }
+  await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Reject and Delete' }).click();
+  await toast(page, /rejected and removed/);
+  await page.waitForURL(/\/admin\/quotations$/);
+  assert.equal((await api.get(`/quotations/${q.id}`)).status, 404);
   noProblems();
 });
 
@@ -293,34 +294,40 @@ test('Duplicate and Delete from the quotation page and the list', async () => {
   noProblems();
 });
 
-test('the list: tabs, date filters, search by converted invoice number, links', async () => {
+test('the list: tabs, date filters; converted and rejected quotations are not on it', async () => {
   const c = await fx.customer(api, { name: 'QAU List Co' });
   const old = await apiQuote(quoteBody(c, [[widget, 1, 10]], { quoteDate: daysAgo(6) }));
+  const waiting = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
+  await setStatus(waiting, 'approved');
   const conv = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
   await setStatus(conv, 'approved');
-  const inv = expectStatus(await api.post('/invoices', {
+  expectStatus(await api.post('/invoices', {
     invoiceDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling', quotationId: conv.id,
     items: [{ productId: widget.id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
-  }), 201).data;
+  }), 201);
+  const rej = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
+  await setStatus(rej, 'rejected');
   await go('/admin/quotations');
+  const tabs = await page.getByRole('tab').allInnerTexts();
+  assert.deepEqual(tabs, ['All', 'Draft', 'Sent', 'Approved', 'Expired']);
   await page.getByPlaceholder(/Search by quotation/).fill('QAU List Co');
-  await page.locator('tbody tr', { hasText: old.quoteNumber }).waitFor();
-  await page.getByRole('tab', { name: 'Converted' }).click();
+  // only what the search finds: the old draft and the approved one waiting for its invoice
+  await page.waitForFunction(([a, b]) => {
+    const rows = [...document.querySelectorAll('tbody tr')].map((tr) => tr.innerText);
+    return rows.length === 2 && rows.some((t) => t.includes(a)) && rows.some((t) => t.includes(b));
+  }, [old.quoteNumber, waiting.quoteNumber]);
+  await page.getByRole('tab', { name: 'Approved' }).click();
   await page.waitForFunction((n) => ![...document.querySelectorAll('tbody tr')].some((tr) => tr.innerText.includes(n)), old.quoteNumber);
-  const row = page.locator('tbody tr', { hasText: conv.quoteNumber });
-  await row.getByRole('link', { name: inv.invoiceNumber }).waitFor();
+  await page.locator('tbody tr', { hasText: waiting.quoteNumber }).waitFor();
   await page.getByRole('tab', { name: 'All' }).click();
   await page.getByLabel('To date').fill(daysAgo(3));
-  await page.waitForFunction((n) => ![...document.querySelectorAll('tbody tr')].some((tr) => tr.innerText.includes(n)), conv.quoteNumber);
+  await page.waitForFunction((n) => ![...document.querySelectorAll('tbody tr')].some((tr) => tr.innerText.includes(n)), waiting.quoteNumber);
   await page.locator('tbody tr', { hasText: old.quoteNumber }).waitFor();
-  await page.getByLabel('To date').fill('');
-  await page.getByPlaceholder(/Search by quotation/).fill(inv.invoiceNumber);
-  await page.locator('tbody tr', { hasText: conv.quoteNumber }).waitFor();
   await shot(page, 'qa-quo-list');
   noProblems();
 });
 
-test('Convert: banner, customer locked, quoted price kept for staff; quantity changed; Next → payment → Done; links both ways', async () => {
+test('Convert: banner, customer locked, quoted price kept for staff; quantity changed; Next → payment → Done; the invoice keeps the number', async () => {
   const c = await fx.customer(api, { name: 'QAU Convert Co' });
   const q = await apiQuote(quoteBody(c, [[widget, 4, 7.5], [gadget, 1, 18]], { notes: 'Deliver Monday' }));
   await setStatus(q, 'approved');
@@ -341,13 +348,10 @@ test('Convert: banner, customer locked, quoted price kept for staff; quantity ch
   await pg.getByRole('button', { name: /^Done/ }).click();
   await pg.waitForURL(/\/admin\/invoices\/view\//);
   assert.equal(await stockOf(widget), before - 6);
-  const after = await getQ(q);
-  assert.equal(after.status, 'converted');
-  const inv = (await api.get(`/invoices/${after.convertedInvoiceId}`)).data;
+  assert.equal((await api.get(`/quotations/${q.id}`)).status, 404, 'the quotation became the invoice');
+  const inv = (await api.get(`/invoices/${pg.url().split('/').pop()}`)).data;
   assert.equal(Number(inv.total), 63);
-  await pg.getByTestId('from-quotation').getByRole('link', { name: q.quoteNumber }).click();
-  await pg.waitForURL(/\/admin\/quotations\/view\//);
-  assert.match(await pg.getByTestId('quote-state').innerText(), new RegExp(`Converted to invoice ${inv.invoiceNumber}`));
+  assert.equal(await pg.getByTestId('from-quotation').innerText(), `From quotation ${q.quoteNumber}`);
   noProblems(pg);
 });
 
@@ -394,7 +398,7 @@ test('Convert by URL for a quotation that cannot convert: a clear message and a 
   noProblems();
 });
 
-test('the invoice page: "From quotation" is a link only for those who can open quotations', async () => {
+test('the invoice page: "From quotation" is plain text (the quotation is gone), never printed', async () => {
   const q = await apiQuote(quoteBody(null, [[widget, 1, 10]]));
   await setStatus(q, 'approved');
   const inv = expectStatus(await api.post('/invoices', {
@@ -579,7 +583,7 @@ test('R2: what a carried-over discount does on save (admin: saved on the other p
   const qa = await mk();
   await swapAndSave(page, qa);
   await page.waitForURL(/\/admin\/invoices\/view\//);
-  const inv = (await api.get(`/invoices/${(await getQ(qa)).convertedInvoiceId}`)).data;
+  const inv = (await api.get(`/invoices/${page.url().split('/').pop()}`)).data;
   const line = inv.items[0];
   const res = { product: line.name, discount: Number(line.discount), taxRate: Number(line.taxRate), total: Number(inv.total) };
   const qs = await mk();
@@ -648,22 +652,12 @@ test('R2: Extend on a quotation dated ahead starts at, and cannot go before, the
   noProblems();
 });
 
-test('R2: view-only users get no Email button; a converted quote whose invoice is gone says so', async () => {
+test('R2: view-only users get no Email button', async () => {
   const q = await apiQuote(quoteBody(null, [[widget, 1, 10]]));
   await go(`/admin/quotations/view/${q.id}`, P.viewer);
   await P.viewer.getByTestId('quote-state').waitFor();
   assert.ok(!(await buttons(P.viewer)).includes('Email'), 'viewer: no Email');
-  await setStatus(q, 'approved');
-  const inv = expectStatus(await api.post('/invoices', {
-    invoiceDate: today(), customerName: 'QAU Walk-in', priceLevel: 'selling', quotationId: q.id,
-    items: [{ productId: widget.id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
-  }), 201).data;
-  expectStatus(await api.del(`/invoices/${inv.id}`), 200);
-  await go(`/admin/quotations/view/${q.id}`);
-  const state = page.getByTestId('quote-state');
-  await state.getByText(/no longer in the app/).waitFor();
-  assert.equal(await state.getByRole('link', { name: inv.invoiceNumber }).count(), 0, 'no dead link on the page');
-  noProblems();
+  noProblems(P.viewer);
 });
 
 // ---- round 3 -------------------------------------------------------------------------------------------
@@ -705,23 +699,6 @@ test('R3: swapping the product on a saved discounted / taxed line — Edit Invoi
   const qa = await getQ(q);
   assert.deepEqual(qa.items.map((it) => [it.name, Number(it.discount), Number(it.taxRate)]), [['QAU Rare', 0, 0], ['QAU Gadget', 2, 0]]);
   assert.equal(qa.total, 178); // 4*40 + 20 - 2
-  noProblems();
-});
-
-test('R3: the Quotations list shows a deleted invoice as "(no longer in the app)" without a link', async () => {
-  const c = await fx.customer(api, { name: 'QAU R3 Gone List Co' });
-  const q = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
-  await setStatus(q, 'approved');
-  const inv = expectStatus(await api.post('/invoices', {
-    invoiceDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling', quotationId: q.id,
-    items: [{ productId: widget.id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
-  }), 201).data;
-  expectStatus(await api.del(`/invoices/${inv.id}`), 200);
-  await go('/admin/quotations');
-  await page.getByPlaceholder(/Search by quotation/).fill('QAU R3 Gone List Co');
-  const row = page.locator('tbody tr', { hasText: q.quoteNumber });
-  await row.getByText(`${inv.invoiceNumber} (no longer in the app)`).waitFor();
-  assert.equal(await row.getByRole('link', { name: inv.invoiceNumber }).count(), 0);
   noProblems();
 });
 

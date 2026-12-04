@@ -1,11 +1,12 @@
 // Quotations (Module 6): settings, numbers, the expiry pass, and how a quotation row is sent out.
 // A quotation never touches stock, balances, payments or the credit limit; it becomes an invoice only
-// through "Convert to Invoice" (routes/invoices.js POST with quotationId).
+// through "Convert to Invoice" (routes/invoices.js POST with quotationId). Once rejected, or once its
+// invoice is saved, it is deleted: the invoice keeps its number.
 import { query } from './db.js';
 import { getSetting } from './settings.js';
 import { localDay } from './balance.js';
 
-export const QUOTE_STATUSES = ['draft', 'sent', 'approved', 'rejected', 'expired', 'converted'];
+export const QUOTE_STATUSES = ['draft', 'sent', 'approved', 'expired'];
 // what can still change on a quotation: only these are edited, or expire
 export const OPEN_STATUSES = ['draft', 'sent'];
 
@@ -65,14 +66,12 @@ export const isPastValidity = (q, today = localDay()) => OPEN_STATUSES.includes(
 // Why this quotation can't become an invoice now, or null when it can. Approved ones can (they no longer
 // expire); sent ones only when Settings → Quotations allows it.
 export function convertProblem(q, settings, today = localDay()) {
-  if (!q) return 'Quotation not found';
+  if (!q) return 'Quotation not found: it was rejected, deleted or has already become an invoice';
   const n = q.quote_number;
-  if (q.status === 'converted' || q.converted_invoice_id) return `Quotation ${n} was already converted to invoice ${q.converted_invoice_number || ''}`.trim();
   if (q.status === 'expired' || isPastValidity(q, today)) return `Quotation ${n} has expired. Extend it first.`;
   if (q.status === 'approved') return null;
   if (q.status === 'sent' && settings.allowConvertWhenSent) return null;
-  if (q.status === 'sent' || q.status === 'draft') return `Quotation ${n} has to be approved before it becomes an invoice`;
-  return `Quotation ${n} is ${q.status}: only an approved quotation becomes an invoice`;
+  return `Quotation ${n} has to be approved before it becomes an invoice`;
 }
 export const quoteOut = (q) => ({
   id: q.id,
@@ -96,10 +95,6 @@ export const quoteOut = (q) => ({
   sentAt: q.sent_at,
   decidedAt: q.decided_at,
   decisionNote: q.decision_note,
-  convertedInvoiceId: q.converted_invoice_id,
-  convertedInvoiceNumber: q.converted_invoice_number,
-  convertedInvoiceGone: q.converted_invoice_gone === true,
-  convertedAt: q.converted_at,
   createdBy: q.created_by,
   createdByName: q.created_by_name || '',
   createdAt: q.created_at,

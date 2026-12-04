@@ -7,13 +7,12 @@ import { Avatar, DateInput, ListToolbar, PageHeader, Pagination, Row, Table, Tab
 import { useList } from '../components/useList.js';
 
 // Quotations (Module 6, server routes/quotations.js): made like an invoice, they change no stock or balance.
+// A rejected one is deleted, and so is one whose invoice is saved: the invoice keeps its number.
 export const QUOTE_STATUS = {
   draft: { label: 'Draft', cls: 'bg-gray-100 text-gray-700' },
   sent: { label: 'Sent', cls: 'bg-blue-100 text-blue-800' },
   approved: { label: 'Approved', cls: 'bg-green-100 text-green-800' },
-  rejected: { label: 'Rejected', cls: 'bg-red-100 text-red-700' },
   expired: { label: 'Expired', cls: 'bg-amber-100 text-amber-800' },
-  converted: { label: 'Converted', cls: 'bg-purple-100 text-purple-800' },
 };
 export const OPEN_QUOTE = ['draft', 'sent'];
 
@@ -53,14 +52,14 @@ export default function Quotations() {
     { label: 'View', icon: <Eye size={14} />, onClick: () => navigate(`/admin/quotations/view/${q.id}`) },
     can('quotations', 'edit') && OPEN_QUOTE.includes(q.status) && { label: 'Edit', icon: <Pencil size={14} />, onClick: () => navigate(`/admin/quotations/edit/${q.id}`) },
     can('quotations', 'create') && { label: 'Duplicate', icon: <Copy size={14} />, onClick: () => duplicate(q) },
-    can('quotations', 'delete') && q.status !== 'converted' && { label: 'Delete', icon: <Trash2 size={14} className="text-red-500" />, onClick: () => remove(q) },
+    can('quotations', 'delete') && { label: 'Delete', icon: <Trash2 size={14} className="text-red-500" />, onClick: () => remove(q) },
   ].filter(Boolean);
 
   const headers = ['#', 'Quotation', 'Date', 'Customer', 'Total', 'Valid until', 'Status', 'Created by', 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader title="Quotations" actionLabel={can('quotations', 'create') && 'New Quotation'} onAction={() => navigate('/admin/quotations/create')} />
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by quotation, customer or invoice..." limit={list.limit} onLimit={list.setLimit}>
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by quotation or customer..." limit={list.limit} onLimit={list.setLimit}>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex max-w-full rounded-md border border-gray-300 overflow-x-auto self-start" role="tablist" aria-label="Quotation status">
             {tabs.map((tab) => (
@@ -99,14 +98,7 @@ export default function Quotations() {
                 <Avatar name={q.customerName} sub={q.customerEmail} />,
                 <span className="text-gray-950">{money(q.total)}</span>,
                 q.validUntil ? formatDate(q.validUntil) : <span className="text-gray-400">No expiry</span>,
-                <span className="flex flex-col items-start gap-1">
-                  <QuoteStatusBadge status={q.status} />
-                  {q.convertedInvoiceNumber && (q.convertedInvoiceGone ? (
-                    <span className="text-[11px] text-gray-500">{q.convertedInvoiceNumber} (no longer in the app)</span>
-                  ) : (
-                    <Link to={`/admin/invoices/view/${q.convertedInvoiceId}`} className="text-[11px] text-purple-700 underline">{q.convertedInvoiceNumber}</Link>
-                  ))}
-                </span>,
+                <QuoteStatusBadge status={q.status} />,
                 <span className="text-gray-600">{q.createdByName || '—'}</span>,
               ]}
               actions={actions(q)}

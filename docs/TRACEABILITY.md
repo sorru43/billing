@@ -132,6 +132,7 @@ Last checked: 2026-12-03.
 | REQ-6.10 | Done | `pdf.js` | api/quotations "PDF: QUOTATION, valid until, terms, no balance due" |
 | REQ-6.11 | Done | `routes/quotations.js` email | api/tester-quotations "email: … marks a draft sent…" |
 | REQ-6.12 | Done | `modules.js` | api/tester-quotations "rights: convert needs quotation_convert AND New invoices" |
+| REQ-6.13 | Done | `routes/quotations.js` status, `routes/invoices.js` convert, `migrate.js` | api/quotations "reject from draft or sent deletes the quotation"; api/tester-quotations "the list holds only open and approved quotations…", "migration clears quotations decided before…"; ui/quotations "the quotation page: … Approve with a note straight on to the invoice…" |
 
 ## 7. Compact wholesale print
 
