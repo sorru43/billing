@@ -4,6 +4,9 @@ import { useI18n } from './i18n.jsx';
 
 const AuthContext = createContext(null);
 
+// Modules that tied staff never open (see can below).
+const ADMIN_ONLY = new Set(['settings', 'roles']);
+
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {}, seesPrices: true });
   // Logo versions are public (the login page needs them), so they're tracked outside the session state.
@@ -41,10 +44,12 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  // Mirrors the server check. The server is the real gate; this only hides UI.
+  // Mirrors the server check. The server is the real gate; this only hides UI. Settings and Roles are
+  // never for staff tied to a location (server locationScope.js untiedOnly), whatever their role holds.
   const can = useCallback(
-    (slug, action = 'view') => state.user?.user_type === 1 || Boolean(state.permissions?.[slug]?.[action]),
-    [state.user, state.permissions],
+    (slug, action = 'view') => state.user?.user_type === 1
+      || (!(state.ownLocation && ADMIN_ONLY.has(slug)) && Boolean(state.permissions?.[slug]?.[action])),
+    [state.user, state.permissions, state.ownLocation],
   );
 
   // The location a staff user is tied to, as the server holds it (locationScope.js ownLocation, sent by
