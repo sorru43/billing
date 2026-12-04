@@ -106,7 +106,7 @@ r.get('/options', h(async (req, res) => {
 
 // Active staff for the manager picker on the location form: only what the picker needs (no logins,
 // emails or role names), with whether each holds the Location Manager role and where they are tied.
-r.get('/managers', h(async (req, res) => {
+r.get('/managers', untiedOnly("Only an admin or office staff can change a location's manager"), h(async (req, res) => {
   if (!can(req, 'locations', 'create') && !can(req, 'locations', 'edit')) return fail(res, 403, 'You do not have permission to do this');
   const managerRole = await getSetting('location_manager_role');
   const { rows } = await query(

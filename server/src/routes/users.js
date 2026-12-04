@@ -83,6 +83,12 @@ r.get('/', requirePerm('users', 'view'), h(async (req, res) => {
     params.push(likeEscape(search));
     where += ` AND (u.first_name ILIKE $1 OR u.last_name ILIKE $1 OR u.email ILIKE $1 OR u.username ILIKE $1 OR u.phone ILIKE $1)`;
   }
+  // someone tied to a location lists only the staff tied there, the ones they may change
+  const own = ownLocation(req);
+  if (own) {
+    params.push(own);
+    where += ` AND u.location_id = $${params.length}`;
+  }
   const total = (await query(`SELECT count(*)::int n FROM users u ${where}`, params)).rows[0].n;
   const { rows } = await query(`${SELECT} ${where} ORDER BY u.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   ok(res, { users: rows.map(publicUser), pagination: pagination(total, page, limit) });
