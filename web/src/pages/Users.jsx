@@ -42,6 +42,12 @@ export default function Users() {
     can('users', 'edit') && { label: 'Change Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
     can('users', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
+  // staff tied to a location change only staff whose role they may give, never a Location Manager (server users.js)
+  const mayChange = (u) => {
+    if (!ownLocation) return true;
+    const role = roles.find((r) => r.id === u.roleId);
+    return Boolean(role && role.assignable !== false && !role.locationManager);
+  };
   const headers = ['#', 'Name', 'Login', 'Phone', 'Role', 'Status', 'Created On'];
   if (actions.length) headers.push('Actions');
 
@@ -118,7 +124,7 @@ export default function Users() {
                 <span className={`text-xs font-semibold ${u.status ? 'text-emerald-700' : 'text-gray-500'}`}>{u.status ? 'Active' : 'Disabled'}</span>,
                 formatDate(u.createdAt),
               ]}
-              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id))}
+              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id) && (u.id === me?.id || mayChange(u)))}
             />
           ))}
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No Users Found" />

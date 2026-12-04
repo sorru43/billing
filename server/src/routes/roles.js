@@ -55,7 +55,8 @@ r.get('/options', h(async (req, res) => {
   const { rows } = await query(`SELECT id, role_name FROM roles WHERE status = true ORDER BY role_name`);
   // assignable: whether this user may give the role on the Users screen
   const mine = await assignableRoleIds(req);
-  ok(res, rows.map((x) => ({ id: x.id, roleName: x.role_name, assignable: !mine || mine.has(x.id) })));
+  const lm = await getSetting('location_manager_role');
+  ok(res, rows.map((x) => ({ id: x.id, roleName: x.role_name, assignable: !mine || mine.has(x.id), locationManager: x.id === lm })));
 }));
 
 r.get('/modules', requirePerm('roles', 'view'), (req, res) => ok(res, MODULE_GROUPS));

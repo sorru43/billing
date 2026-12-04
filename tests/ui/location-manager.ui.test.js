@@ -506,6 +506,29 @@ test("a cashier tied to a shop gets no Delete on an invoice sold elsewhere, in t
   }
 });
 
+test('a tied clerk managing users gets no row actions on a Location Manager or on staff whose role they may not give', async () => {
+  const clerk = await fx.staff(api, srv.url, { users: { view: true, create: true, edit: true, delete: true }, products: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, clerk.username]);
+  const plain = await fx.staff(api, srv.url, { products: { view: true } });
+  const strong = await fx.staff(api, srv.url, { products: { view: true, edit: true }, settings: { view: true } });
+  await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = ANY($2)`, [shop.id, [plain.username, strong.username]]);
+  const mgr = await fx.locationManager(api, srv.url, shop);
+  const pg = await newPage(browser);
+  try {
+    await loginUI(pg, srv.url, clerk.username, clerk.password);
+    await go('/admin/users', pg);
+    const actions = (name) => row(name, pg).getByRole('button', { name: 'Actions' });
+    await row(plain.username, pg).waitFor();
+    assert.equal(await actions(plain.username).count(), 1, 'staff whose role they may give');
+    assert.equal(await actions(mgr.username).count(), 0, 'not the Location Manager');
+    assert.equal(await actions(strong.username).count(), 0, 'not stronger staff');
+    assert.equal(await actions(clerk.username).count(), 1, 'their own row');
+  } finally {
+    await pg.close();
+    await mgr.restore();
+  }
+});
+
 test('staff without the Dashboard but with Stock by Location land on it', async () => {
   const s = await fx.staff(api, srv.url, { stock_locations: { view: true } });
   const pg = await newPage(browser);
