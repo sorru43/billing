@@ -1031,6 +1031,172 @@ describe('staff tied to a location', () => {
     assert.equal((await admin.get(`/invoices/${inv.id}`)).data.locationId, main.id);
   });
 
+  test('tied staff with Settings edit cannot change the inventory settings', async () => {
+    const s = await tied(shop, { settings: { view: true, edit: true }, invoices: { create: true }, products: { view: true } });
+    const r = await s.put('/settings/inventory', { staffSeeAllLocations: true });
+    assert.equal(r.status, 403);
+    assert.equal(r.message, 'Only an admin or office staff can change inventory settings');
+    assert.equal((await admin.get('/settings/inventory')).data.staffSeeAllLocations, false);
+  });
+
+  test('tied staff with Roles rights cannot create, rename, delete or re-permission a role, their own included', async () => {
+    const s = await tied(shop, { roles: { view: true, create: true, edit: true, delete: true }, products: { view: true } });
+    const me = (await s.get('/auth/me')).data.user;
+    const spare = expectStatus(await admin.post('/roles', { roleName: `Mgr Spare ${seq++}`, status: true }), 201).data;
+    const calls = [
+      s.put(`/roles/${me.roleId}/permissions`, { permissions: { settings: { view: true, edit: true, create: false, delete: false } } }),
+      s.post('/roles', { roleName: `Mgr New ${seq++}`, status: true }),
+      s.put(`/roles/${spare.id}`, { roleName: `Mgr Renamed ${seq++}`, status: true }),
+      s.del(`/roles/${spare.id}`),
+    ];
+    for (const r of await Promise.all(calls)) {
+      assert.equal(r.status, 403);
+      assert.equal(r.message, 'Only an admin or office staff can change roles');
+    }
+    assert.equal((await s.get('/auth/me')).data.permissions.settings, undefined, 'no right gained');
+  });
+
+  test('a tied user gives only roles within their own rights, and never signs in as stronger staff', async () => {
+    const userRights = { users: { view: true, create: true, edit: true } };
+    const strong = expectStatus(await admin.post('/roles', { roleName: `Mgr Office ${seq++}`, status: true }), 201).data;
+    expectStatus(await admin.put(`/roles/${strong.id}/permissions`, { permissions: { settings: { view: true, edit: true, create: false, delete: false }, users: { view: true, create: true, edit: true, delete: false } } }), 200);
+    const weak = expectStatus(await admin.post('/roles', { roleName: `Mgr Viewer ${seq++}`, status: true }), 201).data;
+    expectStatus(await admin.put(`/roles/${weak.id}/permissions`, { permissions: { users: { view: true, create: false, edit: false, delete: false } } }), 200);
+    const s = await tied(shop, userRights);
+    const add = (roleId) => s.post('/users', { firstName: 'Puppet', username: `mgrpup${seq++}`, password: 'Puppet-Test-12345', roleId, status: true, locationId: shop.id });
+    const puppet = await add(strong.id);
+    assert.equal(puppet.status, 403);
+    assert.equal(puppet.message, 'You can only give a role with rights you have yourself');
+    const ok = expectStatus(await add(weak.id), 201, 'a role within their rights').data;
+    const options = (await s.get('/roles/options')).data;
+    assert.equal(options.find((r) => r.id === strong.id).assignable, false);
+    assert.equal(options.find((r) => r.id === weak.id).assignable, true);
+    assert.equal(options.find((r) => r.roleName === 'Location Manager').assignable, false);
+    assert.ok((await admin.get('/roles/options')).data.every((r) => r.assignable), 'the admin gives any role');
+
+    const edit = (u, extra) => s.put(`/users/${u.id}`, { firstName: u.firstName, username: u.username, roleId: u.roleId, status: true, ...extra });
+    assert.equal((await edit(ok, { roleId: strong.id })).status, 403, 'raised to a stronger role');
+    const stronger = expectStatus(await admin.post('/users', { firstName: 'Boss', username: `mgrboss${seq++}`, password: 'Boss-Test-12345', roleId: strong.id, status: true, locationId: shop.id }), 201).data;
+    const taken = await edit(stronger, { password: 'Taken-Over-12345' });
+    assert.equal(taken.status, 403);
+    assert.equal(taken.message, 'You can only change staff whose rights you have yourself');
+    assert.equal((await s.put(`/users/${stronger.id}/password`, { password: 'Taken-Over-12345' })).status, 403);
+    await assert.rejects(new Api(srv.url).login(stronger.username, 'Taken-Over-12345'), 'the password is unchanged');
+
+    const mgr = await manager(shop);
+    const mgrUser = (await mgr.get('/auth/me')).data.user;
+    const moved = await edit(mgrUser, { roleId: weak.id });
+    assert.equal(moved.status, 403);
+    assert.equal(moved.message, "Only an admin can change a Location Manager's role");
+  });
+
+  test("a tied user edits only their own location's details, never its manager, status or selling", async () => {
+    const s = await tied(shop, { locations: { view: true, create: true, edit: true, delete: true } });
+    const loc = (await s.get(`/locations/${shop2.id}`)).data;
+    const someone = (await admin.get('/locations/managers')).data[0];
+    const elsewhere = await s.put(`/locations/${shop2.id}`, { ...loc, managerUserId: someone.id });
+    assert.equal(elsewhere.status, 403);
+    assert.equal(elsewhere.message, 'You can only edit your own location');
+    const spare = await location({ name: `Mgr Spare Loc ${seq++}` });
+    const refused = [
+      await s.patch(`/locations/${shop2.id}/status`, { status: false }),
+      await s.patch(`/locations/${shop.id}/status`, { status: false }),
+      await s.post(`/locations/${shop.id}/default`),
+      await s.del(`/locations/${spare.id}`),
+      await s.post('/locations', { code: `MX${seq++}`, name: `Mgr Tied New ${seq}`, type: 'shop' }),
+    ];
+    for (const r of refused) {
+      assert.equal(r.status, 403);
+      assert.equal(r.message, 'Only an admin or office staff can add, delete, turn on or off, or set the default location');
+    }
+    assert.equal((await admin.get(`/locations/${shop2.id}`)).data.status, true);
+
+    const mine = (await s.get(`/locations/${shop.id}`)).data;
+    const manager = await s.put(`/locations/${shop.id}`, { ...mine, managerUserId: someone.id });
+    assert.equal(manager.status, 403);
+    assert.equal(manager.message, "Only an admin or office staff can change a location's manager");
+    assert.equal((await s.put(`/locations/${shop.id}`, { ...mine, status: false })).status, 403);
+    assert.equal((await s.put(`/locations/${shop.id}`, { ...mine, type: 'warehouse', canSell: false })).status, 403);
+    const saved = expectStatus(await s.put(`/locations/${shop.id}`, { ...mine, phone: '555-0101', managerUserId: undefined }), 200, 'its own details').data;
+    assert.equal(saved.phone, '555-0101');
+    assert.equal(saved.managerUserId, mine.managerUserId);
+  });
+
+  test('the transfer stock lookups refuse a turned-off location to a tied user', async () => {
+    const p = await product([[shop2, 9]], { name: `Mgr Lookup ${seq++}` });
+    const mover = await tied(shop, { transfers: { view: true, create: true }, products: { view: true } });
+    const other = await mover.get('/transfers/stock', { locationId: shop2.id, ids: p.id });
+    assert.equal(expectStatus(other, 200, 'the other end of a transfer, turned on').data[p.id], 9);
+    const off = await location({ name: `Mgr Lookup Off ${seq++}` });
+    await fx.countAt(admin, p.id, off.id, 3);
+    expectStatus(await admin.patch(`/locations/${off.id}/status`, { status: false }), 200);
+    for (const r of [await mover.get('/transfers/stock', { locationId: off.id, ids: p.id }), await mover.get('/transfers/matrices', { locationId: off.id })]) {
+      assert.equal(r.status, 422);
+      assert.equal(r.message, 'That location is turned off');
+    }
+    assert.equal(expectStatus(await admin.get('/transfers/stock', { locationId: off.id, ids: p.id }), 200).data[p.id], 3, 'the admin still reads it');
+  });
+
+  test('a Location Manager given purchasing, invoice and customer rights still sees no cost or prices', async () => {
+    const p = await product([[shop, 5]], { name: `Mgr No Prices ${seq++}` });
+    const v = expectStatus(await admin.post('/vendors', { name: `Mgr Price Vendor ${seq++}` }), 201).data;
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: shop.id, items: [{ productId: p.id, quantity: 2 }] }), 201).data;
+    const rcv = expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: shop.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    const inv = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
+    const c = await fx.customer(admin);
+    expectStatus(await admin.put(`/customers/${c.id}/prices`, { productId: p.id, price: 8 }), 200);
+    const mgr = await fx.locationManager(admin, srv.url, shop, {
+      receiving: { view: true }, invoices: { create: true }, invoices_unpaid: { view: true, edit: true }, invoice_history: { view: true }, customers: { view: true },
+    });
+    const money = /"(cost|oldCost|amount|total|paidAmount|balance|selling_price|top_customer_price|jobber_price|price|givenPrice|costBasis|levelPrices|oldPrices|newPrices)"/;
+    try {
+      const poView = expectStatus(await mgr.get(`/purchase-orders/${po.id}`), 200).data;
+      assert.equal(poView.items[0].quantity, 2);
+      assert.doesNotMatch(JSON.stringify(poView), money, 'purchase order');
+      assert.doesNotMatch(JSON.stringify((await mgr.get('/purchase-orders')).data.purchaseOrders), money, 'purchase order list');
+      const rcvView = expectStatus(await mgr.get(`/receivings/${rcv.id}`), 200).data;
+      assert.equal(rcvView.items[0].quantity, 1);
+      assert.doesNotMatch(JSON.stringify(rcvView), money, 'receiving');
+      assert.doesNotMatch(JSON.stringify((await mgr.get('/receivings')).data.receivings), money, 'receiving list');
+      const screen = expectStatus(await mgr.get(`/invoices/${inv.id}/edit`), 200).data;
+      assert.doesNotMatch(JSON.stringify(screen.products), money, 'invoice edit screen products');
+      const prices = expectStatus(await mgr.get(`/customers/${c.id}/prices`), 200).data;
+      assert.equal(prices.length, 1);
+      assert.doesNotMatch(JSON.stringify(prices), money, 'customer prices');
+      assert.equal(expectStatus(await admin.get(`/purchase-orders/${po.id}`), 200).data.items[0].cost, 5, 'the admin keeps them');
+    } finally {
+      await mgr.restore();
+    }
+  });
+
+  test('deleting an invoice made at another location is refused to tied staff', async () => {
+    const p = await product([[main, 5], [shop, 5]], { name: `Mgr Delete Inv ${seq++}` });
+    const away = expectStatus(await admin.post('/invoices', sale(p, 1)), 201).data;
+    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
+    const s = await tied(shop, { invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
+    const r = await s.del(`/invoices/${away.id}`);
+    assert.equal(r.status, 403);
+    assert.equal(r.message, `This invoice was made at ${main.name}; only staff there or an admin can change it`);
+    expectStatus(await admin.get(`/invoices/${away.id}`), 200, 'still there');
+    expectStatus(await s.del(`/invoices/${here.id}`), 200, 'their own location');
+  });
+
+  test("/auth/me sends the server's own location, an id matching none for a manager with no location", async () => {
+    assert.equal((await admin.get('/auth/me')).data.ownLocation, null);
+    assert.equal((await (await tied(shop, { products: { view: true } })).get('/auth/me')).data.ownLocation, shop.id);
+    const mgr = await manager(shop);
+    await srv.db.query(`UPDATE users SET location_id = NULL WHERE username = $1`, [mgr.username]);
+    assert.equal((await mgr.get('/auth/me')).data.ownLocation, '00000000-0000-0000-0000-000000000000');
+  });
+
+  test('editing a user who does not exist is not found, for tied staff too', async () => {
+    const s = await tied(shop, { users: { view: true, edit: true } });
+    const r = await s.put('/users/00000000-0000-4000-8000-000000000001', { firstName: 'Ghost', username: `mgrghost${seq++}`, roleId: (await managerRole()).id, status: true });
+    assert.equal(r.status, 404);
+  });
+
   test("a new matrix variant's opening stock is refused when their own location is turned off", async () => {
     const spot = await location({ name: 'Mgr Off Spot', type: 'shop' });
     const maker = await tied(spot, { products: { view: true, create: true }, invoices: { create: true } });
