@@ -2,6 +2,28 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-04 · Module 8 review: who is tied where, prices, the form's quantity (REQ-8.04, 8.10, 8.11, 8.12, 8.13)
+
+**A location with users tied to it can't be deleted.** The delete says how many users are tied to it and asks to move them on the Users screen first; it no longer unties them. The database refuses it too (the tie is `ON DELETE RESTRICT`). Should the row go anyway, a user still tied to it sees nothing rather than every location, and moves stock nowhere.
+
+**A Location Manager must be tied to a location.** Saving a user in the Location Manager role (the one kept in settings) without a location is refused on the location field, on create and on edit, and so is untying a manager. A manager with no location would see every location, the opposite of the role.
+
+**No prices for a Location Manager.** Someone who sees one location and can't make invoices gets no cost and no price levels: not in products, search, scan, low stock, matrix items and their variants, the product's stock, or the dashboard's stock value. The fields are left out of the answer, not blanked, and the screens hide those columns and inputs. A manager who may edit products keeps the stored prices when saving; one who may add products adds them at 0 for the office to price. Customer prices were never on these routes.
+
+**The product form doesn't change stock.** On edit, Quantity is read-only, with an "Adjust stock" link to the Adjust box for those who hold Stock adjustments. A save that changes the quantity without that right is refused ("Change stock with Adjust, which needs the Stock adjustments right"); with it, the movement reads "Changed on the product form". The matrix form follows the same rule for existing variants. Unchanged: the quantity typed when a product or a new variant is created (its opening stock) and Import / Export in update mode, which needs its own right and counts as a stock take.
+
+**Adjust takes numbers only.** The change must be a whole number, or a string of one (from a form); true, "3.5" or "" are refused.
+
+**Low is the same everywhere:** above zero and at or below the alert, on the product page, the grid, the dashboard and the reports. Zero is out of stock. The one exception is the reorder list (`/products/low-stock?show=alert`), which keeps zero on it because an empty shelf needs reordering most.
+
+**Each location's alert can be set.** On the product's stock, someone with Products edit sets a location's own alert, or clears it to go back to the product's level. Staff tied to a location set only theirs. The grid, the product page, the reports, and the dashboard and low-stock list of someone who sees one location, all read the location's own level first.
+
+**A read-only stock page.** `/admin/products/stock/:id` shows a product's name, barcode, category, stock per location and history, for anyone with Products view. Product names link to it for those who can't edit, and every product row has a Stock action. The edit page keeps the same block.
+
+**Transfers by who made them.** The Transfers page filters by the user who made the transfer, picked from active users only, the same list as the reports' By filter. The New Transfer matrix list shows only matrix items with stock at From.
+
+**The manager picker.** It sends only each user's name, location and whether they are a Location Manager. Picking someone who is not a Location Manager tied to this location warns that they still see every location. "Create manager login" on a location that has a manager asks first; the current manager keeps their login and location.
+
 ## 2026-12-04 · Location Manager (REQ-8.10, REQ-8.01, REQ-8.07)
 
 **The role.** Seeded once as "Location Manager": Dashboard, Products (view), Stock by location (view), Transfers (view, create). No invoices, quotations, payments, customers, returns or receiving, so those routes refuse a manager like any other role without the right. The admin may change the role afterwards; the migration never puts rights back or makes a second one. A role of that name made by hand before is used as it is. Its id is kept in settings, so the shortcut still finds it after a rename.
@@ -12,7 +34,7 @@ Choices made where the plan left room. Newest first.
 
 **What "own stock" covers.** The product list, product view, product search and scan, low stock, matrix items and the dashboard give the location's count in the quantity field; the product total is not sent at all. A scoped user who may edit products types their location's count, not the total, so the other locations stay as they are. The Excel export still writes totals: it needs Import / Export, which a manager does not have.
 
-**Transfers.** Unchanged from phase B: anyone tied to a location moves stock only in or out of it and sees only those transfers (Shop ↔ WH1 yes, WH1 → another shop no). The New Transfer screen still shows what From holds for the lines on it, also when From is another location, because a manager pulling stock in needs to know what is there.
+**Transfers.** Unchanged from phase B: anyone tied to a location moves stock only in or out of it and sees only those transfers (Shop ↔ WH1 yes, WH1 → another shop no). The New Transfer screen still shows what From holds for the lines on it, also when From is another location, because a manager pulling stock in needs to know what is there. A manager also sees what the other end holds on the transfer's stock lookup; that is accepted, since a transfer is agreed between the two ends. A warehouse manager's refill suggestion may name a shop at zero; also accepted, as that is the shop the stock should go to.
 
 **Dashboard.** The Inventory card and Low Stock use the user's location when they see one. Recent Transfers (last five) shows for anyone with Transfers view, scoped like the history.
 
@@ -20,7 +42,7 @@ Choices made where the plan left room. Newest first.
 
 **Matrix grid on New Transfer.** A matrix item is picked from a list beside the category / brand adder; its grid shows each variant's count at From, with no prices. A cell can't take more than From holds and empty cells are greyed out. A variant already on the list has the quantity added to its line.
 
-**Open questions 5 and 6, answered with the plan's defaults.** 5: stock adjustments stay admin only; a Location Manager cannot adjust stock. 6: cashiers tied to a shop sell from that shop's stock and cannot pick another location (as phase A built it).
+**Open questions 5 and 6, answered with the plan's defaults.** 5: no existing role gets Stock adjustments, so a Location Manager cannot adjust stock unless the admin gives the role that right. 6: cashiers tied to a shop sell from that shop's stock and cannot pick another location (as phase A built it).
 
 ## 2026-12-04 · Stock adjustments and the product page's stock (REQ-8.04, 8.12, 8.13)
 
@@ -34,7 +56,7 @@ Choices made where the plan left room. Newest first.
 
 **Product page.** The edit page shows every turned-on location (0 where it has none), plus a turned-off one still holding stock, each with its low-stock alert (the location's own level, else the product's, else 5), and the total. Below it, the stock history: 10 per page, newest first, filtered by location and reason, with links to the invoice, transfer, receiving or return. Who sees one location and who sees all follows the Location Manager rule (`stockScope`): someone tied to a location sees only it, with no total. The history screen of REQ-8.04 is this one; the business-wide report is REQ-8.14.
 
-**Routes.** `POST /api/stock/adjust` and `GET /api/products/:id/stock`, `/movements` live in `routes/productStock.js`, apart from `products.js`, so the per-location work on products and the Stock by Location grid can grow beside them.
+**Routes.** `POST /api/stock/adjust` lives with the grid in `routes/stock.js` (one router on `/stock`). `GET /api/products/:id/stock`, `/movements` and the alert editor `PUT /api/products/:id/stock/:locationId` live in `routes/productStock.js`, apart from `products.js`.
 
 ## 2026-12-04 · Stock by Location and the stock reports (REQ-8.11, REQ-8.14)
 
