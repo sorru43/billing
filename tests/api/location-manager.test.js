@@ -83,6 +83,13 @@ describe('the Location Manager role', () => {
     expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
   });
 
+  test('the role permissions say which role is the Location Manager one, for the note on billing rights', async () => {
+    const role = await managerRole();
+    assert.equal(expectStatus(await admin.get(`/roles/${role.id}/permissions`), 200).data.locationManager, true);
+    const other = expectStatus(await admin.post('/roles', { roleName: `Mgr Other Role ${seq++}`, status: true }), 201).data;
+    assert.equal(expectStatus(await admin.get(`/roles/${other.id}/permissions`), 200).data.locationManager, false);
+  });
+
   test('a manager is refused by the invoice, quotation, payment and customer routes', async () => {
     const mgr = await manager(shop);
     const p = await product([[shop, 5]]);

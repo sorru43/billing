@@ -68,7 +68,9 @@ r.get('/:id/permissions', requirePerm('roles', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM role_permissions WHERE role_id=$1`, [req.params.id]);
   const permissions = {};
   for (const p of rows) permissions[p.module_slug] = { view: p.can_view, create: p.can_create, edit: p.can_edit, delete: p.can_delete };
-  ok(res, { role: out(role), modules: MODULE_GROUPS, permissions });
+  // the Location Manager role's billing rights are view-only, whatever is ticked (locationScope.js notManager)
+  const locationManager = role.id === (await getSetting('location_manager_role'));
+  ok(res, { role: out(role), modules: MODULE_GROUPS, permissions, locationManager });
 }));
 
 const permSchema = z.record(
