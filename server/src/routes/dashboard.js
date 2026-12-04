@@ -14,19 +14,23 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   const one = async (sql) => (await query(sql)).rows[0];
   const data = {};
   // Active products only. A user who sees one location (locationScope.js) gets the products stocked
-  // there (a row at the location, even at zero), with its count and its own alert level, else the product's.
+  // there, with its count and its own alert level, else the product's. Stocked: it holds some (or is
+  // below zero), or stock has moved there; a row that only carries a location's alert is not stock.
   const scope = await stockScope(req);
   const qty = scope ? 's.quantity' : 'p.quantity';
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
   const from = scope ? 'products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
   const scopeParams = scope ? [scope.id] : [];
+  const stocked = scope
+    ? ` AND (s.quantity <> 0 OR EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.product_id = p.id AND sm.location_id = $1))`
+    : '';
   if (can(req, 'products', 'view')) {
     data.stockLocation = scope;
     const counts = (await query(`SELECT count(*)::int total,
         count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
         count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock,
         COALESCE(sum(GREATEST(${qty},0) * p.cost),0) stock_value
-      FROM ${from} WHERE p.status`, scopeParams)).rows[0];
+      FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
     // stock value is at cost: not for those who don't see prices
     if (!(await seesPrices(req))) delete counts.stock_value;
     data.products = counts;
