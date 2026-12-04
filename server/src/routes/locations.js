@@ -249,17 +249,19 @@ r.post('/:id/default', requirePerm('locations', 'edit'), TIED_NO, h(async (req, 
   ok(res, null, `${result.name} is now the default location`);
 }));
 
+const TIED_HERE = (n) => `${n} user${n === 1 ? ' is' : 's are'} tied to this location. Move them to another location on the Users screen first.`;
+
 r.delete('/:id', requirePerm('locations', 'delete'), TIED_NO, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Location not found');
+  // A user tied here after the count below (the Users screen does not lock the location) makes the delete
+  // fail on the users' foreign key: the same answer as the count.
   const result = await tx(async (client) => {
     const loc = (await client.query(`SELECT is_default FROM locations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!loc) return { status: 404, message: 'Location not found' };
     if (loc.is_default) return { status: 422, message: 'The default location cannot be deleted' };
     // Deleting would untie them and they would see every location's stock.
     const tied = (await client.query(`SELECT count(*)::int n FROM users WHERE location_id = $1`, [req.params.id])).rows[0].n;
-    if (tied) {
-      return { status: 422, message: `${tied} user${tied === 1 ? ' is' : 's are'} tied to this location. Move them to another location on the Users screen first.` };
-    }
+    if (tied) return { status: 422, message: TIED_HERE(tied) };
     const used = (await client.query(
       `SELECT EXISTS (SELECT 1 FROM stock_movements WHERE location_id = $1)
            OR EXISTS (SELECT 1 FROM invoices WHERE location_id = $1)
@@ -276,6 +278,10 @@ r.delete('/:id', requirePerm('locations', 'delete'), TIED_NO, h(async (req, res)
     await client.query(`DELETE FROM product_stock WHERE location_id = $1`, [req.params.id]);
     await client.query(`DELETE FROM locations WHERE id = $1`, [req.params.id]);
     return {};
+  }).catch(async (e) => {
+    if (e.code !== '23503' || e.constraint !== 'users_location_id_fkey') throw e;
+    const n = (await query(`SELECT count(*)::int n FROM users WHERE location_id = $1`, [req.params.id])).rows[0].n;
+    return { status: 422, message: TIED_HERE(n || 1) };
   });
   if (result.status) return fail(res, result.status, result.message);
   ok(res, null, 'Location deleted');
