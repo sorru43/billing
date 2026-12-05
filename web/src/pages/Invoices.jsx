@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'react-toastify';
-import { Check, CircleCheckBig, Eye, KeyRound, Lock, Mail, Trash2, Undo2, X } from 'lucide-react';
+import { Ban, Check, CircleCheckBig, Eye, KeyRound, Lock, Mail, Trash2, Undo2, X } from 'lucide-react';
 import { api } from '../api.js';
 import { RuleApprovalRequests } from '../components/SalesRules.jsx';
 import { confirmUnpaidInvoice, localToday } from '../unpaid.js';
@@ -12,6 +12,7 @@ import EmailInvoiceModal from './EmailInvoiceModal.jsx';
 import MarkPaidModal from '../components/MarkPaidModal.jsx';
 import { InvoicePaymentBadge } from '../components/PaymentMethods.jsx';
 import { useI18n } from '../i18n.jsx';
+import { CancelInvoiceModal, useCancelWindows } from '../components/CancelInvoice.jsx';
 
 const ACCESS_NOTE = { requested: 'Access requested', declined: 'Request declined' };
 
@@ -102,11 +103,15 @@ export default function Invoices() {
     can('invoices_unpaid') && { value: 'unpaid', label: t('status.unpaid', 'Unpaid') },
     can('invoices_unpaid') && { value: 'partial', label: t('status.partial', 'Partial') },
     can('invoices_paid') && { value: 'paid', label: t('status.paid', 'Paid') },
+    // kept for the record; they were unpaid when cancelled
+    can('invoices_unpaid') && { value: 'cancelled', label: t('status.cancelled', 'Cancelled') },
     // cheques / wires not cleared yet
     { value: 'pending', label: t('pay.has_pending', 'Has pending payment') },
   ].filter(Boolean);
   const [emailing, setEmailing] = useState(null);
   const [payingInvoice, setPayingInvoice] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const mayCancel = useCancelWindows(list.rows);
 
   const isAdmin = user?.user_type === 1;
 
@@ -144,22 +149,29 @@ export default function Invoices() {
     }
   };
 
-  const actions = (inv) =>
-    inv.locked
-      ? [{ label: inv.accessRequest === 'requested' ? 'Ask again' : 'Request access', icon: <KeyRound size={14} />, onClick: () => requestAccess(inv) }]
-      : [
-          { label: 'View', icon: <Eye size={14} />, onClick: () => navigate(`/admin/invoices/view/${inv.id}`) },
-          { label: 'Email to Customer', icon: <Mail size={14} />, onClick: () => setEmailing(inv) },
-          can(slugOf(inv.status), 'edit') &&
-            (inv.status === 'paid'
-              ? (isAdmin && { label: 'Mark Unpaid (Admin)', icon: <Undo2 size={14} />, onClick: () => setStatus(inv, 'unpaid') })
-              : { label: 'Mark Paid', icon: <CircleCheckBig size={14} />, onClick: () => setPayingInvoice(inv) }),
-          can(slugOf(inv.status), 'delete') && !madeElsewhere(inv) && {
-            label: 'Delete Invoice',
-            icon: <Trash2 size={14} className="text-red-500" />,
-            onClick: () => deleteInvoice(inv),
-          },
-        ].filter(Boolean);
+  // A cancelled invoice is only looked at. Delete is for paid invoices; an unpaid one made by mistake is
+  // cancelled while its 5 minutes last (the server says for which, and refuses the rest).
+  const actions = (inv) => {
+    if (inv.locked) {
+      return [{ label: inv.accessRequest === 'requested' ? 'Ask again' : 'Request access', icon: <KeyRound size={14} />, onClick: () => requestAccess(inv) }];
+    }
+    const view = { label: 'View', icon: <Eye size={14} />, onClick: () => navigate(`/admin/invoices/view/${inv.id}`) };
+    if (inv.status === 'cancelled') return [view];
+    return [
+      view,
+      { label: 'Email to Customer', icon: <Mail size={14} />, onClick: () => setEmailing(inv) },
+      can(slugOf(inv.status), 'edit') &&
+        (inv.status === 'paid'
+          ? (isAdmin && { label: 'Mark Unpaid (Admin)', icon: <Undo2 size={14} />, onClick: () => setStatus(inv, 'unpaid') })
+          : { label: 'Mark Paid', icon: <CircleCheckBig size={14} />, onClick: () => setPayingInvoice(inv) }),
+      mayCancel(inv) && { label: 'Cancel invoice', icon: <Ban size={14} className="text-red-500" />, onClick: () => setCancelling(inv) },
+      inv.status === 'paid' && can('invoices_paid', 'delete') && !madeElsewhere(inv) && {
+        label: 'Delete Invoice',
+        icon: <Trash2 size={14} className="text-red-500" />,
+        onClick: () => deleteInvoice(inv),
+      },
+    ].filter(Boolean);
+  };
 
   const headers = ['#', 'Invoice ID', 'Customer', 'Amount', 'Status', 'Created On', 'Actions'];
   return (
@@ -237,6 +249,7 @@ export default function Invoices() {
       </Table>
       <Pagination pagination={list.pagination} onPage={list.setPage} />
       <EmailInvoiceModal invoice={emailing} onClose={() => setEmailing(null)} />
+      <CancelInvoiceModal invoice={cancelling} onClose={() => setCancelling(null)} onDone={list.reload} />
       <MarkPaidModal
         isOpen={Boolean(payingInvoice)}
         invoice={payingInvoice}

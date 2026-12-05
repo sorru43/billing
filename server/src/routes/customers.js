@@ -50,12 +50,13 @@ const out = (c) => ({
   creditLimitType: c.credit_limit_type || 'none', creditLimitValue: c.credit_limit_value == null ? null : Number(c.credit_limit_value),
 });
 
-// Combined invoice totals per customer. Credit returns reduce what the customer owes.
+// Combined invoice totals per customer. Credit returns reduce what the customer owes; a cancelled
+// invoice is not a sale and counts nowhere.
 const TOTALS_SQL = `
-  (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id) AS inv_count,
-  (SELECT coalesce(sum(total), 0) FROM invoices i WHERE i.customer_id = c.id) AS inv_total,
-  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN i.total ELSE coalesce(i.paid_amount, 0) END), 0) FROM invoices i WHERE i.customer_id = c.id) AS inv_paid,
-  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN 0 ELSE (i.total - coalesce(i.paid_amount, 0)) END), 0) FROM invoices i WHERE i.customer_id = c.id) AS inv_unpaid,
+  (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_count,
+  (SELECT coalesce(sum(total), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_total,
+  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN i.total ELSE coalesce(i.paid_amount, 0) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_paid,
+  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN 0 ELSE (i.total - coalesce(i.paid_amount, 0)) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_unpaid,
   -- Only older credit returns: newer ones are already applied to invoices / credit_balance.
   (SELECT coalesce(sum(total), 0) FROM returns rt WHERE rt.customer_id = c.id AND rt.settlement = 'credit' AND NOT rt.applied) AS credits,
   -- Owed outside invoices (a bounced cheque whose invoice was archived, bounce charges).
@@ -504,8 +505,8 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
   // (or has money on account) would lose that balance. Those are refused; turning them off keeps it.
   const open = (await query(
     `SELECT c.credit_balance,
-            (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid') AS n,
-            (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'paid') AS owed,
+            (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS n,
+            (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS owed,
             (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj,
             (SELECT count(*)::int FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending
        FROM customers c WHERE c.id = $1`,

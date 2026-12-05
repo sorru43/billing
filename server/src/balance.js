@@ -92,7 +92,7 @@ async function settle(client, side, ownerId, amount, firstBillId, onlyFirst = fa
   const { rows: bills } = await client.query(
     `SELECT id, ${s.number} AS number, total, coalesce(paid_amount, 0) AS paid_amount, ${s.date} AS d, created_at
        FROM ${s.bills}
-      WHERE ${s.ownerCol} = $1 AND status <> 'paid' ${onlyFirst ? 'AND id = $2' : ''}
+      WHERE ${s.ownerCol} = $1 AND status IN ('unpaid', 'partial') ${onlyFirst ? 'AND id = $2' : ''}
       ORDER BY (id = $2) DESC, ${s.date} ASC, created_at ASC
       FOR UPDATE`,
     [ownerId, first],
@@ -194,8 +194,9 @@ export async function receiveCustomerPayment(client, {
   if (!customer) return { error: 'Customer not found', status: 404 };
   if (invoiceId) {
     // Only one of this customer's own invoices: a walk-in's or someone else's would show it as pending there.
-    const own = (await client.query(`SELECT customer_id FROM invoices WHERE id = $1`, [invoiceId])).rows[0];
+    const own = (await client.query(`SELECT customer_id, status, invoice_number FROM invoices WHERE id = $1`, [invoiceId])).rows[0];
     if (!own || own.customer_id !== customer.id) return { error: "That invoice isn't one of this customer's invoices", status: 422 };
+    if (own.status === 'cancelled') return { error: `Invoice ${own.invoice_number} was cancelled, so it can't be paid`, status: 422 };
   }
   const m = normalizeMethod(method);
   const st = status || (await statusForMethod(m, client));

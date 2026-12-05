@@ -276,6 +276,7 @@ export function ConfirmModal({
   message = 'Are you sure you want to proceed? This action cannot be undone.',
   isDeleting = false,
   confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
 }) {
   if (!isOpen) return null;
   return (
@@ -305,7 +306,7 @@ export function ConfirmModal({
               disabled={isDeleting}
               className="w-full rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-400 cursor-pointer"
             >
-              Cancel
+              {cancelLabel}
             </button>
             <button
               type="button"

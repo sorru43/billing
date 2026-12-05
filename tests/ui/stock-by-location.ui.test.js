@@ -114,6 +114,72 @@ test('Reports: the Stock movement report filters by location and product, with u
   noProblems();
 });
 
+test('Returns and receivings name their location on the list and the view', async () => {
+  const id = await product('UI Named Item', [[main, 4]]);
+  const today = new Date().toISOString().slice(0, 10);
+  const inv = expectStatus(await api.post('/invoices', {
+    invoiceDate: today, customerName: 'Walk-in', customerId: null, priceLevel: 'selling', items: [{ productId: id, quantity: 2, rate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  const ret = expectStatus(await api.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: wh.id, items: [{ productId: id, quantity: 1 }] }), 201).data;
+  const v = expectStatus(await api.post('/vendors', { name: 'UI Named Vendor' }), 201).data;
+  const rcv = expectStatus(await api.post('/receivings', {
+    vendorId: v.id, vendorName: v.name, receivedDate: today, priceRule: 'none', locationId: wh.id, items: [{ productId: id, quantity: 1, cost: 5 }],
+  }), 201).data;
+  await page.goto(`${srv.url}/admin/returns`);
+  await page.locator('tbody tr', { hasText: ret.returnNumber }).getByText('Grid UI Warehouse').waitFor();
+  await page.goto(`${srv.url}/admin/returns/view/${ret.id}`);
+  await page.getByTestId('return-location').getByText('Grid UI Warehouse').waitFor();
+  await page.goto(`${srv.url}/admin/receiving`);
+  await page.locator('tbody tr', { hasText: rcv.receivingNumber }).getByText('Grid UI Warehouse').waitFor();
+  await page.goto(`${srv.url}/admin/receiving/view/${rcv.id}`);
+  await page.getByTestId('receiving-location').getByText('Grid UI Warehouse').waitFor();
+  noProblems();
+});
+
+test('New Invoice sells below zero only when the setting allows it, at the location it sells from', async () => {
+  const id = await product('UI Oversell Item', [[main, 1]]);
+  const quote = async () => {
+    const q = expectStatus(await api.post('/quotations', {
+      quoteDate: new Date().toISOString().slice(0, 10), customerName: 'UI Oversell', customerId: null, priceLevel: 'selling',
+      items: [{ productId: id, quantity: 3, rate: 10 }],
+    }), 201).data;
+    expectStatus(await api.post(`/quotations/${q.id}/status`, { status: 'approved' }), 200);
+    await page.goto(`${srv.url}/admin/invoices/create-invoice?fromQuote=${q.id}`);
+    await page.getByTestId('from-quote').waitFor();
+  };
+  await quote();
+  await page.getByText('not enough stock', { exact: false }).waitFor();
+  expectStatus(await api.put('/settings/inventory', { allowOutOfStockSales: true }), 200);
+  try {
+    await quote();
+    await page.getByText('selling more than in stock', { exact: false }).waitFor();
+    await page.getByRole('button', { name: /^Next/ }).click();
+    await page.getByRole('button', { name: /^Not Paid/ }).first().click();
+    await page.getByRole('button', { name: /^Done/ }).click();
+    await page.waitForURL(/\/admin\/invoices\/view\//);
+    assert.equal(await at(id, main.id), -2);
+  } finally {
+    expectStatus(await api.put('/settings/inventory', { allowOutOfStockSales: false }), 200);
+  }
+  noProblems();
+});
+
+test("a deleted paid invoice's sale reads as plain text in the product's history", async () => {
+  const id = await product('UI Deleted Sale', [[main, 5]]);
+  const inv = expectStatus(await api.post('/invoices', {
+    invoiceDate: new Date().toISOString().slice(0, 10), customerName: 'Walk-in', customerId: null, priceLevel: 'selling',
+    items: [{ productId: id, quantity: 2, rate: 10 }], payment: { cash: 20 },
+  }), 201).data;
+  expectStatus(await api.del(`/invoices/${inv.id}`), 200);
+  assert.equal(await at(id, main.id), 3, 'a paid delete moves no stock');
+  await page.goto(`${srv.url}/admin/products/stock/${id}`);
+  const sold = page.getByTestId('movement-row').filter({ hasText: inv.invoiceNumber });
+  await sold.waitFor();
+  assert.equal(await sold.count(), 1, 'the sale only');
+  assert.equal(await sold.getByRole('link').count(), 0, 'plain text, no link to a missing invoice');
+  noProblems();
+});
+
 test('Stock by Location at 390 px: the product column stays put while the locations scroll, filters wrap, the page never scrolls sideways', async () => {
   for (const [code, name] of [['GPH1', 'Grid Phone North'], ['GPH2', 'Grid Phone South'], ['GPH3', 'Grid Phone East']]) {
     expectStatus(await api.post('/locations', { code, name, type: 'shop', canSell: true }), 201);

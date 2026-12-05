@@ -270,6 +270,70 @@ describe('stock at a location', () => {
     assert.equal(late.locationId, main.id);
   });
 
+  test('returns and receivings name their location in the list and the view', async () => {
+    const wh = await location({ name: `Loc Named ${seq++}` });
+    const p = await product(5);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 2)), 201).data;
+    const ret = expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: wh.id, items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    assert.equal((await admin.get(`/returns/${ret.id}`)).data.locationName, wh.name);
+    assert.equal((await admin.get('/returns', { search: ret.returnNumber })).data.returns[0].locationName, wh.name);
+    const v = expectStatus(await admin.post('/vendors', { name: `Loc Named Vendor ${seq++}` }), 201).data;
+    const rcv = expectStatus(await admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', locationId: wh.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
+    }), 201).data;
+    assert.equal((await admin.get(`/receivings/${rcv.id}`)).data.locationName, wh.name);
+    assert.equal((await admin.get('/receivings', { search: rcv.receivingNumber })).data.receivings[0].locationName, wh.name);
+  });
+
+  test('only a paid invoice can be deleted, and deleting it moves no stock', async () => {
+    const wh = await location();
+    const p = await product(0);
+    await fx.countAt(admin, p.id, wh.id, 9);
+    const unpaid = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: wh.id })), 201).data;
+    const part = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: wh.id, payment: { cash: 5 } })), 201).data;
+    assert.equal(part.status, 'partial');
+    for (const inv of [unpaid, part]) {
+      const refused = await admin.del(`/invoices/${inv.id}`);
+      assert.equal(refused.status, 422, inv.status);
+      assert.equal(refused.message, 'Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return.');
+      expectStatus(await admin.get(`/invoices/${inv.id}`), 200, 'still there');
+    }
+    const paid = expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: wh.id, payment: { cash: 30 } })), 201).data;
+    assert.equal(paid.status, 'paid');
+    const before = (await movements(p.id)).length;
+    expectStatus(await admin.del(`/invoices/${paid.id}`), 200, 'a paid one');
+    assert.deepEqual(await stock(p.id), { [wh.id]: 2 }, 'the goods were sold: nothing comes back');
+    assert.equal((await movements(p.id)).length, before, 'no movement');
+    assert.equal((await admin.del(`/invoices/${paid.id}`)).status, 404);
+  });
+
+  test('selling below zero is for sales only: transfers, adjustments and transfer cancels still stop at zero', async () => {
+    const wh = await location();
+    const shop = await location({ type: 'shop' });
+    const p = await product(0);
+    await fx.countAt(admin, p.id, wh.id, 2);
+    const move = (from, to, quantity) => admin.post('/transfers', { fromLocationId: from.id, toLocationId: to.id, items: [{ productId: p.id, quantity }] });
+    expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: true }), 200);
+    try {
+      assert.equal((await move(wh, shop, 3)).status, 422, 'a transfer of more than it holds');
+      assert.equal((await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change: -3, reason: 'Count' })).status, 422, 'an adjustment below zero');
+      const inv = expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: wh.id })), 201, 'a sale may').data;
+      expectStatus(await admin.put(`/invoices/${inv.id}`, sale(p, 4)), 200, 'and its edit');
+      assert.deepEqual(await stock(p.id), { [wh.id]: -2 });
+      assert.equal((await move(wh, shop, 1)).status, 422, 'nothing to move from below zero');
+
+      // a transfer whose stock was sold since at the other end can't be cancelled into minus
+      await fx.countAt(admin, p.id, wh.id, 2);
+      const t = expectStatus(await move(wh, shop, 2), 201).data;
+      expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: shop.id })), 201);
+      assert.equal((await admin.post(`/transfers/${t.id}/cancel`, { reason: 'test' })).status, 422);
+      assert.deepEqual(await stock(p.id), { [wh.id]: 0, [shop.id]: -1 });
+      assert.deepEqual(await mismatches(), []);
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: false }), 200);
+    }
+  });
+
   test('receiving: into the location chosen, else the purchase order\'s deliver-to, else the default receive location', async () => {
     const v = expectStatus(await admin.post('/vendors', { name: `Loc Vendor ${seq++}` }), 201).data;
     const wh = await location({ canSell: false });

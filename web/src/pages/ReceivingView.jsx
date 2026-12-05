@@ -69,6 +69,7 @@ export default function ReceivingView() {
           <div>
             <h1 className="text-2xl font-bold text-gray-950">{x.receivingNumber}</h1>
             <p className="text-sm text-gray-600">Received {formatDate(x.receivedDate)} from <b>{x.vendorName}</b></p>
+            {x.locationName && <p className="text-sm text-gray-600" data-testid="receiving-location">Into <b>{x.locationName}</b></p>}
             {x.vendorInvoiceNo && <p className="text-sm text-gray-600">Vendor invoice # {x.vendorInvoiceNo}</p>}
             {seesPrices && <p className="text-xs text-gray-500 mt-1">Price rule: {PRICE_RULES.find((r) => r.value === x.priceRule)?.label}</p>}
           </div>

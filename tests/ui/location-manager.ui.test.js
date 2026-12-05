@@ -490,11 +490,12 @@ test("a cashier tied to a shop gets no Delete on an invoice sold elsewhere, in t
   const id = await product('UI Mgr Inv Widget', [[shop, 5], [main, 5]]);
   const sell = async (loc) => expectStatus(await api.post('/invoices', {
     invoiceDate: new Date().toISOString().slice(0, 10), customerName: 'Walk-in', customerId: null, priceLevel: 'selling', locationId: loc.id,
-    items: [{ productId: id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
+    items: [{ productId: id, quantity: 1, rate: 10 }], payment: { cash: 10 },
   }), 201).data;
+  // paid: only a paid invoice has Delete at all
   const away = await sell(main);
   const here = await sell(shop);
-  const cashier = await fx.staff(api, srv.url, { invoices: { view: true }, invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
+  const cashier = await fx.staff(api, srv.url, { invoices: { view: true }, invoices_paid: { view: true, delete: true }, invoice_history: { view: true } });
   await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, cashier.username]);
   const pg = await newPage(browser);
   try {

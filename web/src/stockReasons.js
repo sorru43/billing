@@ -4,6 +4,7 @@ export const REASON_LABELS = {
   opening: 'Opening stock',
   invoice: 'Sale',
   invoice_edit: 'Invoice edit',
+  invoice_cancel: 'Invoice cancelled',
   return: 'Return',
   receiving: 'Receiving',
   transfer_out: 'Transfer out',

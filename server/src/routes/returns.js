@@ -42,14 +42,19 @@ const schema = z.object({
     .max(200),
 });
 
+// a cancelled invoice already put its stock back and owes nothing
+const wasCancelled = (inv) => `Invoice ${inv.invoice_number} was cancelled, so it can't be returned`;
+
 const out = (x) => ({
   id: x.id, returnNumber: x.return_number, invoiceId: x.invoice_id, invoiceNumber: x.invoice_number,
   customerId: x.customer_id, customerName: x.customer_name, settlement: x.settlement, items: x.items,
   total: x.total, reason: x.reason, createdAt: x.created_at,
   // cash handed back / taken off the invoice itself (null on returns saved before these were recorded)
   refundAmount: x.refund_amount, appliedAmount: x.applied_amount,
-  locationId: x.location_id || null,
+  locationId: x.location_id || null, locationName: x.location_name || null,
 });
+// the location's name, for the list and the view (REQ-8.06)
+const WITH_LOCATION = `*, (SELECT name FROM locations WHERE id = returns.location_id) AS location_name`;
 
 // Quantities already returned per product on one invoice. Matched by invoice id: numbers can be
 // reused once an old invoice is gone, and its returns must not count against a new one.
@@ -80,7 +85,7 @@ r.get('/', requirePerm('returns', 'view'), h(async (req, res) => {
   const where = search ? `WHERE return_number ILIKE $1 OR invoice_number ILIKE $1 OR customer_name ILIKE $1` : '';
   const params = search ? [likeEscape(search)] : [];
   const total = (await query(`SELECT count(*)::int n FROM returns ${where}`, params)).rows[0].n;
-  const { rows } = await query(`SELECT * FROM returns ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
+  const { rows } = await query(`SELECT ${WITH_LOCATION} FROM returns ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   ok(res, { returns: rows.map(out), pagination: pagination(total, page, limit) });
 }));
 
@@ -91,6 +96,7 @@ r.get('/lookup', requirePerm('returns', 'create'), h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM invoices WHERE lower(invoice_number) = lower($1)`, [number]);
   if (!rows.length) return fail(res, 404, `Invoice ${number} not found`);
   const inv = rows[0];
+  if (inv.status === 'cancelled') return fail(res, 422, wasCancelled(inv));
   const done = await returnedSoFar({ query }, inv);
   ok(res, {
     id: inv.id, invoiceNumber: inv.invoice_number, invoiceDate: inv.invoice_date, customerName: inv.customer_name,
@@ -105,7 +111,7 @@ r.get('/lookup', requirePerm('returns', 'create'), h(async (req, res) => {
 
 r.get('/:id', requirePerm('returns', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Return not found');
-  const { rows } = await query(`SELECT * FROM returns WHERE id=$1`, [req.params.id]);
+  const { rows } = await query(`SELECT ${WITH_LOCATION} FROM returns WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Return not found');
   ok(res, out(rows[0]));
 }));
@@ -121,6 +127,7 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
     // last returnable unit.
     const inv = await lockInvoice(client, b.invoiceId);
     if (!inv) return { notFound: true };
+    if (inv.status === 'cancelled') return { message: wasCancelled(inv), errors: {} };
     const lines = new Map(invoiceLines(inv).map((l) => [l.productId, l]));
     const done = await returnedSoFar(client, inv);
     const errors = {};

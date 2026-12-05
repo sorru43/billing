@@ -1,6 +1,6 @@
 # Requirements
 
-Source: the feature plan agreed with the client on 29 November 2026 (eight modules plus a shared rule check). Each requirement has an ID used in [TRACEABILITY.md](TRACEABILITY.md), in tests and in change notes. Priority: **M** must, **S** should, **C** could.
+Source: the feature plan agreed with the client on 29 November 2026 (eight modules plus a shared rule check), and the client's later instructions noted in the change log. Each requirement has an ID used in [TRACEABILITY.md](TRACEABILITY.md), in tests and in change notes. Priority: **M** must, **S** should, **C** could.
 
 When a requirement changes, edit it here, add a line to the change log at the bottom, and update the traceability row in the same pull request.
 
@@ -183,6 +183,28 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-9.09 | Overrides report: every invoice let through, by whom and why. | M |
 | REQ-9.10 | Credit and licence problems together show in one popup and need one approval. | M |
 
+## 10. Invoices: delete and cancel
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-10.01 | Only an invoice paid in full can be deleted. Deleting it puts no stock back (the goods were sold), as the automatic archive does; its sale stays in the reports. | M |
+| REQ-10.02 | An unpaid or part-paid invoice can't be deleted. It is cancelled within its 5 minutes, or corrected with a return. | M |
+| REQ-10.03 | A paid invoice can never be cancelled. It is corrected with a return, by quantity and price, which puts the returned quantity back. | M |
+| REQ-10.04 | Cancel undoes an invoice made by mistake: for 5 minutes after it was created (the server's clock; an edit does not start the time again), while nothing has been paid or recorded as a payment on it and it has no return. Whoever may edit the invoice may cancel it. | M |
+| REQ-10.05 | Cancelling puts the full quantity of every line back at the invoice's location, recorded as "Invoice cancelled" with the invoice as the reference, in one transaction and only once. | M |
+| REQ-10.06 | A cancelled invoice stays listed as Cancelled, with its own filter, and its page, print and PDF say CANCELLED. It can't be edited, paid, returned, emailed, deleted or cancelled again. | M |
+| REQ-10.07 | A cancelled invoice counts nowhere: not in sales reports, dashboard figures, unpaid lists, the customer's balance and statement, or credit used. | M |
+| REQ-10.08 | Screens: "Cancel invoice" on the invoice and in the list only while it can still be cancelled, with a warning that the stock goes back and it can't be undone; it leaves by itself when the 5 minutes end. Delete only on paid invoices. A refusal from the server is shown. | M |
+
+Acceptance:
+
+- A $60 unpaid invoice for a customer with a $100 limit, made 1 minute ago at Warehouse 1: Cancel puts every line back at Warehouse 1, the customer owes $0 and uses 0 % of the limit, today's sales drop by $60, and the invoice reads Cancelled.
+- The same invoice 5 minutes and 1 second after it was made: refused with "This invoice is more than 5 minutes old: record a return instead."
+- An invoice with $5 paid in cash, with a cheque pending, or with a return: Cancel is refused and says which.
+- Two people cancel the same invoice at the same moment: one succeeds, the stock goes back once.
+- Delete on an unpaid or part-paid invoice: refused with "Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return."
+- Delete on a paid invoice: the invoice goes, no stock moves, and no stock movement is written.
+
 ## Open questions
 
 From the plan, still to confirm with the client:
@@ -204,3 +226,4 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-7.11 added at the client's request: the totals at the bottom of the page, not under the last line. |
 | 2026-12-04 | REQ-6.13 added at the client's request: approved and rejected quotations no longer stay on the Quotations page. REQ-6.04 changed to match. |
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
+| 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |

@@ -1360,8 +1360,8 @@ describe('staff tied to a location', () => {
   test('deleting an invoice made at another location is refused to tied staff', async () => {
     const p = await product([[main, 5], [shop, 5]], { name: `Mgr Delete Inv ${seq++}` });
     const away = expectStatus(await admin.post('/invoices', sale(p, 1)), 201).data;
-    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
-    const s = await tied(shop, { invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
+    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id, payment: { cash: 10 } }), 201).data;
+    const s = await tied(shop, { invoices_unpaid: { view: true, delete: true }, invoices_paid: { view: true, delete: true }, invoice_history: { view: true } });
     const r = await s.del(`/invoices/${away.id}`);
     assert.equal(r.status, 403);
     assert.equal(r.message, `This invoice was made at ${main.name}; only staff there or an admin can change it`);

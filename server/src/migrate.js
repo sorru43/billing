@@ -229,7 +229,7 @@ ALTER TABLE customer_sales_records ADD COLUMN IF NOT EXISTS notes text DEFAULT '
 INSERT INTO customer_sales_records (invoice_id, invoice_number, customer_id, customer_name, invoice_date, total, paid_amount, status, items, created_at)
 SELECT i.id, i.invoice_number, i.customer_id, i.customer_name, i.invoice_date, i.total, i.paid_amount, i.status, i.items, i.created_at
 FROM invoices i
-WHERE NOT EXISTS (
+WHERE i.status <> 'cancelled' AND NOT EXISTS (
   SELECT 1 FROM customer_sales_records csr WHERE csr.invoice_number = i.invoice_number
 );
 
@@ -920,6 +920,11 @@ END $$;
 
 -- 2026-12-04: the reason typed for a stock adjustment (blank for other movements).
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';
+
+-- 2026-12-05: an invoice made by mistake can be cancelled for 5 minutes (routes/invoices.js). It keeps its
+-- row with status 'cancelled' (invoices.status is free text, so nothing to widen) and has no sales record.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancelled_by uuid REFERENCES users(id) ON DELETE SET NULL;
 
 -- Once: the "Location Manager" role (REQ-8.10). A manager is a user tied to a location (users.location_id)
 -- with this role: their location's stock, and transfers in or out of it; no billing. A role of that name

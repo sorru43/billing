@@ -36,6 +36,7 @@ export default function ReturnView() {
               Customer:{' '}
               {x.customerId ? <Link to={`/admin/customers/${x.customerId}`} className="text-purple-600 font-semibold">{x.customerName}</Link> : <b>{x.customerName}</b>}
             </p>
+            {x.locationName && <p className="text-sm text-gray-600" data-testid="return-location">Location: <b>{x.locationName}</b></p>}
           </div>
           <div className="text-right">
             {/* "Refunded" only when all of it went back as cash; a part-paid invoice gets a split (below). */}

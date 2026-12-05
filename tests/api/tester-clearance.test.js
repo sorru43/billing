@@ -201,12 +201,14 @@ describe('walk-ins and auto-matched customers', () => {
     assert.equal(inv.paidAmount + inv.pendingAmount, 1000);
   });
 
-  test('walk-in: cannot delete while a cheque is pending; can after it bounced', async () => {
+  test('walk-in: cannot delete while a cheque is pending; after it bounced it is unpaid, so still not', async () => {
     const W = await fx.invoice(admin, { walkInName: 'QA Walkin Delete', product: prod, amount: 100, payment: cheque(100, 'WD') });
     expectStatus(await admin.del(`/invoices/${W.id}`), 409, 'delete with pending');
     const [p] = await pendingOf(W.id);
     await bounce(p.id);
-    expectStatus(await admin.del(`/invoices/${W.id}`), 200, 'delete after bounce');
+    const refused = expectStatus(await admin.del(`/invoices/${W.id}`), 422, 'unpaid after bounce');
+    assert.equal(refused.message, 'Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return.');
+    expectStatus(await admin.get(`/invoices/${W.id}`), 200, 'still there');
   });
 
   test('walk-in: total cannot be edited below paid + pending', async () => {

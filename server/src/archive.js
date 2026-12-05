@@ -96,6 +96,8 @@ export async function purgeExpiredInvoices() {
       const r = await archiveAndDelete(id);
       console.log(`[purge] ${invoice_number}: ${r.ok ? 'emailed to archive and deleted' : r.error}`);
     }
+    // A cancelled invoice was never a sale: after the same window it goes without an archive email.
+    await query(`DELETE FROM invoices WHERE status = 'cancelled' AND expires_at <= now()`);
   } catch (e) {
     console.error('[purge] failed', e);
   } finally {
