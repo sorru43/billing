@@ -116,11 +116,12 @@ const badgeOut = (i) => ({
 const CANCEL_MINUTES = 5;
 const wasCancelled = (inv, done) => `Invoice ${inv.invoice_number} was cancelled, so it can't be ${done}`;
 // Seconds left to cancel an invoice aliased `i`, by the database clock; null once it can't be: paid on,
-// a payment recorded against it (whatever became of it), a return, or past the window. The cancel
-// route checks the same on the locked row.
+// a payment recorded against it or that ever paid part of it (whatever became of it), a return, or past
+// the window. The cancel route checks the same on the locked row.
 const CANCEL_LEFT_SQL = `(CASE WHEN i.status = 'unpaid' AND coalesce(i.paid_amount, 0) = 0
       AND i.created_at + interval '${CANCEL_MINUTES} minutes' > now()
       AND NOT EXISTS (SELECT 1 FROM customer_payments cp WHERE cp.invoice_id = i.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.invoice_id = i.id)
       AND NOT EXISTS (SELECT 1 FROM returns rt WHERE rt.invoice_id = i.id)
     THEN ceil(extract(epoch FROM i.created_at + interval '${CANCEL_MINUTES} minutes' - now()))::int END) AS cancel_seconds`;
 // Only for someone who may cancel it: Edit on unpaid invoices and, tied to a location, sold there.
@@ -936,11 +937,14 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be cancelled` };
     const pays = (await client.query(
-      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status = 'pending')::int AS pending FROM customer_payments WHERE invoice_id = $1`,
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status = 'pending')::int AS pending,
+              EXISTS (SELECT 1 FROM payment_allocations WHERE invoice_id = $1) AS allocated
+         FROM customer_payments WHERE invoice_id = $1`,
       [inv.id],
     )).rows[0];
     if (pays.pending) return { status: 422, message: `A payment on ${inv.invoice_number} is still pending clearance, so the invoice can't be cancelled` };
-    if (pays.n) return { status: 422, message: `A payment has been recorded on ${inv.invoice_number}, so it can't be cancelled: record a return instead.` };
+    // allocated: a payment on account, or credit a payment left, paid part of it, even if it bounced since
+    if (pays.n || pays.allocated) return { status: 422, message: `A payment has been recorded on ${inv.invoice_number}, so it can't be cancelled: record a return instead.` };
     const paid = round2(Number(inv.paid_amount) || 0);
     if (paid > 0) {
       return { status: 422, message: `${paid.toFixed(2)} of ${inv.invoice_number} was paid from the customer's account, so it can't be cancelled: record a return instead.` };

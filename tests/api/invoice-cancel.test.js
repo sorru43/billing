@@ -160,13 +160,37 @@ describe('cancelling a new invoice', () => {
     expectStatus(await admin.post(`/customers/${c.id}/payments`, { amount: 5, paymentMethod: 'cash' }), 200, 'money on account');
     const credited = await make(sale(p, 2, forCustomer(c)));
     assert.equal(credited.paidAmount, 5);
-    await unchanged(credited, await cancel(credited), `5.00 of ${credited.invoiceNumber} was paid from the customer's account, so it can't be cancelled: record a return instead.`);
+    const recorded = (inv) => `A payment has been recorded on ${inv.invoiceNumber}, so it can't be cancelled: record a return instead.`;
+    await unchanged(credited, await cancel(credited), recorded(credited));
+    // the payment behind that credit bounces: the invoice owes it all again, and a payment was still recorded on it
+    const [behind] = (await admin.get(`/invoices/${credited.id}`)).data.payments;
+    expectStatus(await admin.post(`/payments/${behind.id}/bounce`, {}), 200, 'bounce the credit');
+    assert.equal((await admin.get(`/invoices/${credited.id}`)).data.paidAmount, 0);
+    await unchanged(credited, await cancel(credited), recorded(credited));
+
+    // a payment on account that ran on to the invoice, then bounced
+    const c2 = await fx.customer(admin);
+    const ranOn = await make(sale(p, 2, forCustomer(c2)));
+    const onAccount = expectStatus(await admin.post(`/customers/${c2.id}/payments`, { amount: 5, paymentMethod: 'cash' }), 200, 'on account').data.payment;
+    assert.equal((await admin.get(`/invoices/${ranOn.id}`)).data.paidAmount, 5);
+    expectStatus(await admin.post(`/payments/${onAccount.id}/bounce`, {}), 200, 'bounce');
+    const reopened = (await admin.get(`/invoices/${ranOn.id}`)).data;
+    assert.deepEqual([reopened.status, reopened.paidAmount], ['unpaid', 0]);
+    await unchanged(ranOn, await cancel(ranOn), recorded(ranOn));
+
+    // credit with no payment behind it (a return on another invoice)
+    const c3 = await fx.customer(admin);
+    const first = await make(sale(p, 1, { ...forCustomer(c3), payment: { cash: 10 } }));
+    expectStatus(await admin.post('/returns', { invoiceId: first.id, settlement: 'credit', items: [{ productId: p.id, quantity: 1 }] }), 201, 'credit return');
+    const fromCredit = await make(sale(p, 2, forCustomer(c3)));
+    assert.equal(fromCredit.paidAmount, 10);
+    await unchanged(fromCredit, await cancel(fromCredit), `10.00 of ${fromCredit.invoiceNumber} was paid from the customer's account, so it can't be cancelled: record a return instead.`);
 
     const returned = await make(sale(p, 2));
     const ret = expectStatus(await admin.post('/returns', { invoiceId: returned.id, settlement: 'credit', items: [{ productId: p.id, quantity: 1 }] }), 201).data;
     await unchanged(returned, await cancel(returned), `Invoice ${returned.invoiceNumber} has returns (${ret.returnNumber}), so it can't be cancelled`);
 
-    for (const inv of [part, paid, cheque, credited, returned]) {
+    for (const inv of [part, paid, cheque, credited, ranOn, fromCredit, returned]) {
       assert.equal((await admin.get(`/invoices/${inv.id}`)).data.cancelSecondsLeft, null, inv.invoiceNumber);
     }
   });
