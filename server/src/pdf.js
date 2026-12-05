@@ -379,7 +379,7 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
   ly = Math.max(ly, y + C.logo);
 
   doc.font('bold').fontSize(14).fillColor(C.ink);
-  txt(quote ? 'QUOTATION' : 'INVOICE', L, y, { width: W, align: 'right' });
+  txt(quote ? 'QUOTATION' : inv.status === 'cancelled' ? 'CANCELLED INVOICE' : 'INVOICE', L, y, { width: W, align: 'right' });
   let ry = y + 19;
   doc.fontSize(9.5);
   txt(inv.invoice_number, L, ry, { width: W, align: 'right' });
@@ -491,7 +491,7 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     ...(quote ? [] : [
       ...(paid > 0 ? [['Paid (cleared)', money2(paid)]] : []),
       ...pending.map((p) => [`Pending clearance: ${METHOD_NAMES[p.method] || 'Payment'}${p.reference ? ` #${p.reference}` : ''}`, money2(p.amount), 'pending']),
-      ['Balance Due', money2(inv.status === 'paid' ? 0 : due), 'bold'],
+      ['Balance Due', money2(inv.status === 'paid' || inv.status === 'cancelled' ? 0 : due), 'bold'],
     ]),
   ];
   const TW = 210;
@@ -637,7 +637,7 @@ async function classicInvoicePdf(inv, company, { pending = [], watermark = null 
   const W = doc.page.width - L - doc.page.margins.right;
 
   await drawLogo(doc, L, 36, 44);
-  doc.font('bold').fontSize(22).fillColor('#111111').text('INVOICE', L, 40, { width: W, align: 'right' });
+  doc.font('bold').fontSize(22).fillColor('#111111').text(inv.status === 'cancelled' ? 'CANCELLED INVOICE' : 'INVOICE', L, 40, { width: W, align: 'right' });
   doc.font('body').fontSize(10).fillColor(GRAY)
     .text(`Invoice No: ${inv.invoice_number}`, L, 70, { width: W, align: 'right' })
     .text(`Invoice Date: ${fmtDate(inv.invoice_date)}`, { width: W, align: 'right' })
@@ -702,7 +702,7 @@ async function classicInvoicePdf(inv, company, { pending = [], watermark = null 
     y += Math.max(h, 12) + 5;
   }
   const due = Math.round((Number(inv.total) - paid) * 100) / 100;
-  if (inv.status !== 'paid' && due > 0) line('Balance Due', money(sym, due), true);
+  if (inv.status !== 'paid' && inv.status !== 'cancelled' && due > 0) line('Balance Due', money(sym, due), true);
   doc.font('body').fontSize(10).fillColor(GRAY).text(`Status: ${String(inv.status).toUpperCase()}`, sx, y, { width: 230, align: 'right' });
 
   if (inv.notes) {

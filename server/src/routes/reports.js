@@ -301,7 +301,7 @@ async function build(b, sym, req = null) {
   // Optional dates limit it by invoice date.
   if (b.type === 'unpaid') {
     const params = [];
-    let where = `WHERE i.status <> 'paid'`;
+    let where = `WHERE i.status IN ('unpaid', 'partial')`;
     if (b.from) { params.push(b.from); where += ` AND i.invoice_date >= $${params.length}`; }
     if (b.until) { params.push(b.until); where += ` AND i.invoice_date <= $${params.length}`; }
     const { rows } = await query(

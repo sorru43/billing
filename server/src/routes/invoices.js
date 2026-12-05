@@ -16,7 +16,7 @@ import { rememberPrices } from '../customerPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
-import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
+import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
@@ -112,6 +112,26 @@ const badgeOut = (i) => ({
   bounced: i.bounced_method ? { method: i.bounced_method, reference: i.bounced_reference || '' } : null,
 });
 
+// An invoice made by mistake can be cancelled for this long after it was created (never after an edit).
+const CANCEL_MINUTES = 5;
+const wasCancelled = (inv, done) => `Invoice ${inv.invoice_number} was cancelled, so it can't be ${done}`;
+// Seconds left to cancel an invoice aliased `i`, by the database clock; null once it can't be: paid on,
+// a payment recorded against it (whatever became of it), a return, or past the window. The cancel
+// route checks the same on the locked row.
+const CANCEL_LEFT_SQL = `(CASE WHEN i.status = 'unpaid' AND coalesce(i.paid_amount, 0) = 0
+      AND i.created_at + interval '${CANCEL_MINUTES} minutes' > now()
+      AND NOT EXISTS (SELECT 1 FROM customer_payments cp WHERE cp.invoice_id = i.id)
+      AND NOT EXISTS (SELECT 1 FROM returns rt WHERE rt.invoice_id = i.id)
+    THEN ceil(extract(epoch FROM i.created_at + interval '${CANCEL_MINUTES} minutes' - now()))::int END) AS cancel_seconds`;
+// Only for someone who may cancel it: Edit on unpaid invoices and, tied to a location, sold there.
+// `inv` is listOut / fullOut with its location filled in (atDefault).
+const cancelFor = (req) => (inv) => {
+  if (inv.cancelSecondsLeft == null) return inv;
+  const own = ownLocation(req);
+  const may = canOnInvoice(req, inv.status, 'edit') && (!own || inv.locationId === own);
+  return may ? inv : { ...inv, cancelSecondsLeft: null };
+};
+
 const listOut = (i) => ({
   id: i.id,
   invoiceNumber: i.invoice_number,
@@ -124,6 +144,7 @@ const listOut = (i) => ({
   invoiceDate: i.invoice_date,
   createdAt: i.created_at,
   locationId: i.location_id || null,
+  cancelSecondsLeft: i.cancel_seconds ?? null,
   ...badgeOut(i),
 });
 // An invoice saved before locations was sold at the default location (as GET /:id says).
@@ -192,6 +213,7 @@ const fullOut = (i) => ({
   taxTotal: i.tax_total,
   notes: i.notes,
   editedAt: i.edited_at || null,
+  cancelledAt: i.cancelled_at || null,
   locationId: i.location_id || null,
 });
 
@@ -277,11 +299,15 @@ async function nextNumber(client, peek) {
 
 r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid,
-  // or pending = any invoice with a cheque / wire waiting to clear.
-  const tab = ['unpaid', 'partial', 'paid', 'pending'].includes(req.query.status) ? req.query.status : null;
+  // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
+  // cancelled, or pending = any invoice with a cheque / wire waiting to clear. A cancelled invoice was
+  // unpaid, so it is listed for those who see unpaid ones.
+  const tab = ['unpaid', 'partial', 'paid', 'pending', 'cancelled'].includes(req.query.status) ? req.query.status : null;
+  const seesCancelled = canOnInvoice(req, 'cancelled', 'view');
   let statuses = visibleStatuses(req, tab === 'paid' ? 'paid' : tab === 'unpaid' || tab === 'partial' ? 'unpaid' : null);
   if (tab === 'unpaid' || tab === 'partial') statuses = statuses.filter((s) => s === tab);
+  else if (tab === 'cancelled') statuses = seesCancelled ? ['cancelled'] : [];
+  else if (!tab && seesCancelled) statuses.push('cancelled');
   const pendingOnly = tab === 'pending'
     ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status = 'pending')`
     : '';
@@ -290,10 +316,10 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     const params = search ? [statuses, likeEscape(search)] : [statuses];
     const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
     const { rows } = await query(
-      `SELECT i.*, pb.* FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL} FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
     );
-    return ok(res, { invoices: await atDefault(rows.map(listOut)), pagination: pagination(total, page, limit) });
+    return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(cancelFor(req)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
   const like = search ? likeEscape(search) : null;
@@ -304,16 +330,16 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const where = `WHERE i.status = ANY($2::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $3 OR i.customer_name ILIKE $3)' : ''}`;
   const params = search ? [req.user.id, statuses, like] : [req.user.id, statuses];
   const { rows } = await query(
-    `SELECT i.*, pb.*, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
+    `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL}, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
        FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $1
        ${PAYMENT_BADGE_JOIN}
        ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
   ok(res, {
-    invoices: await atDefault(rows.map((i) =>
+    invoices: (await atDefault(rows.map((i) =>
       i.access_open ? { ...listOut(i), locked: false } : lockedOut(i, i.access_status === 'approved' ? null : i.access_status),
-    )),
+    ))).map(cancelFor(req)),
     pagination: pagination(total, page, limit),
   });
 }));
@@ -382,7 +408,7 @@ r.post('/rule-approvals', h(async (req, res) => {
 
 r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
-  const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
+  const { rows } = await query(`SELECT i.*, ${CANCEL_LEFT_SQL} FROM invoices i WHERE i.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   // No View on this status (Unpaid / Paid): only its own creator's open window lets them in.
   if (!canOnInvoice(req, rows[0].status, 'view') && !(await hasOpenWindow(rows[0].id, req.user.id))) {
@@ -399,7 +425,7 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
   out.quotationNumber = rows[0].quotation_number || null;
   ok(res, {
-    ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
+    ...cancelFor(req)(out), customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
     ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
   });
 }));
@@ -578,6 +604,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const result = await tx(async (client) => {
       const inv = await lockInvoice(client, req.params.id); // its customer first, as a bounce does
       if (!inv) return { status: 404, message: 'Invoice not found' };
+      if (inv.status === 'cancelled') return { status: 422, message: wasCancelled(inv, 'marked unpaid') };
       const total = Number(inv.total);
       const paid = round2(Number(inv.paid_amount) || 0);
       const kept = Math.min(paid, (await returnMoney(client, inv.id)).credited);
@@ -609,6 +636,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'edit')) return fail(res, 403, noAccessMessage(inv.status, 'take payments on'));
+  if (inv.status === 'cancelled') return fail(res, 422, wasCancelled(inv, 'paid'));
 
   const total = Number(inv.total);
   const currentPaid = Number(inv.paid_amount) || 0;
@@ -649,6 +677,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const result = await tx(async (client) => {
     const locked = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [inv.id])).rows[0];
     if (!locked) return { status: 404, error: 'Invoice not found' };
+    if (locked.status === 'cancelled') return { status: 422, error: wasCancelled(locked, 'paid') };
     const r = await receiveWalkInPayment(client, locked, {
       amount: requested, method, date: pDate, reference, notes: pNotes, userId: req.user?.id, bankName, chequeDate,
     });
@@ -688,6 +717,7 @@ r.get('/:id/edit', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
   const elsewhere = await madeElsewhere({ query }, req, inv);
   if (elsewhere) return fail(res, 403, elsewhere);
+  if (inv.status === 'cancelled') return fail(res, 422, wasCancelled(inv, 'edited'));
   const returned = await returnsFor({ query }, inv.id);
   if (returned.length) return fail(res, 422, `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited`);
   const ids = [...new Set((inv.items || []).map((it) => it.productId).filter(Boolean))];
@@ -718,6 +748,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     if (!(await lockState(req, inv.id)).open) return { status: 403, message: LOCKED_MESSAGE };
     const elsewhere = await madeElsewhere(client, req, inv);
     if (elsewhere) return { status: 403, message: elsewhere };
+    if (inv.status === 'cancelled') return { status: 422, message: wasCancelled(inv, 'edited') };
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited` };
 
@@ -845,6 +876,7 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
+  if (rows[0].status === 'cancelled') return fail(res, 422, wasCancelled(rows[0], 'emailed'));
   try {
     await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
   } catch (e) {
@@ -884,8 +916,68 @@ r.post('/:id/access/:userId', requireSuperAdmin, h(async (req, res) => {
   ok(res, null, approve ? 'Access approved' : 'Request declined');
 }));
 
+// Cancel an invoice made by mistake: within CANCEL_MINUTES of creating it, while nothing has been paid,
+// recorded as a payment or returned on it. Every line goes back into stock where it was sold, the invoice
+// stays listed as Cancelled, and it stops being a sale: no sales record, nothing owed, no credit used.
+// Whoever may edit the invoice may cancel it.
+r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
+  const result = await tx(async (client) => {
+    // its customer, the invoice, then products by id (moveStock): the order every stock change locks in.
+    // A second cancel waits here and finds it cancelled, so the stock goes back once.
+    const inv = await lockInvoice(client, req.params.id);
+    if (!inv) return { status: 404, message: 'Invoice not found' };
+    if (inv.status === 'cancelled') return { status: 409, message: `Invoice ${inv.invoice_number} is already cancelled` };
+    if (!canOnInvoice(req, inv.status, 'edit')) return { status: 403, message: noAccessMessage(inv.status, 'cancel') };
+    if (!(await lockState(req, inv.id)).open) return { status: 403, message: LOCKED_MESSAGE };
+    const elsewhere = await madeElsewhere(client, req, inv);
+    if (elsewhere) return { status: 403, message: elsewhere };
+    if (inv.status === 'paid') return { status: 422, message: "A paid invoice can't be cancelled: record a return instead." };
+    const returned = await returnsFor(client, inv.id);
+    if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be cancelled` };
+    const pays = (await client.query(
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status = 'pending')::int AS pending FROM customer_payments WHERE invoice_id = $1`,
+      [inv.id],
+    )).rows[0];
+    if (pays.pending) return { status: 422, message: `A payment on ${inv.invoice_number} is still pending clearance, so the invoice can't be cancelled` };
+    if (pays.n) return { status: 422, message: `A payment has been recorded on ${inv.invoice_number}, so it can't be cancelled: record a return instead.` };
+    const paid = round2(Number(inv.paid_amount) || 0);
+    if (paid > 0) {
+      return { status: 422, message: `${paid.toFixed(2)} of ${inv.invoice_number} was paid from the customer's account, so it can't be cancelled: record a return instead.` };
+    }
+    const { rows: [{ open }] } = await client.query(
+      `SELECT now() < created_at + make_interval(mins => $2) AS open FROM invoices WHERE id = $1`, [inv.id, CANCEL_MINUTES],
+    );
+    if (!open) return { status: 422, message: `This invoice is more than ${CANCEL_MINUTES} minutes old: record a return instead.` };
+
+    const back = new Map();
+    for (const it of inv.items || []) {
+      if (it.productId && Number(it.quantity) > 0) back.set(it.productId, (back.get(it.productId) || 0) + Number(it.quantity));
+    }
+    // back where it was sold, or (that location turned off since) the default receive location, as a return
+    const own = ownLocation(req);
+    const loc = await receiveLocation(client, own || null, inv.location_id || null, {
+      offMessage: own ? 'Your location is turned off: ask office staff' : null,
+    });
+    if (loc.error) return { status: 422, message: loc.error };
+    const ref = { type: 'invoice', id: inv.id, number: inv.invoice_number };
+    for (const productId of [...back.keys()].sort()) {
+      await moveStock(client, { productId, locationId: loc.id, delta: back.get(productId), reason: 'invoice_cancel', ref, userId: req.user.id });
+    }
+    // expires_at: the archive job removes a cancelled invoice after the same window as a paid one
+    await client.query(
+      `UPDATE invoices SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, expires_at = now() + make_interval(hours => $3) WHERE id = $1`,
+      [inv.id, req.user.id, config.invoiceRetentionHours],
+    );
+    await client.query(`DELETE FROM customer_sales_records WHERE invoice_id = $1`, [inv.id]);
+    return { number: inv.invoice_number };
+  });
+  if (result.status) return fail(res, result.status, result.message);
+  ok(res, { id: req.params.id, status: 'cancelled' }, `Invoice ${result.number} cancelled. Its stock is back.`);
+}));
+
 // Delete invoice from active invoices table. Only a paid invoice is deleted, and like the archive it
-// moves no stock: the goods were sold.
+// moves no stock: the goods were sold. An unpaid one is cancelled within 5 minutes, else returned.
 // Sale record is permanently retained in customer_sales_records so total sale value is never lost.
 const DELETE_PAID_ONLY = 'Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return.';
 r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
@@ -898,6 +990,7 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
     if (!(await lockState(req, locked.id)).open) return { status: 403, message: LOCKED_MESSAGE };
     const elsewhere = await madeElsewhere(client, req, locked);
     if (elsewhere) return { status: 403, message: elsewhere };
+    if (locked.status === 'cancelled') return { status: 422, message: wasCancelled(locked, 'deleted') };
     const pend = await pendingOnInvoice(client, locked.id);
     if (pend > 0) {
       return { status: 409, message: `${pend.toFixed(2)} is still pending clearance on ${locked.invoice_number}. Mark the payment cleared, bounced or cancelled first.` };
