@@ -54,7 +54,8 @@ function noteLines(text) {
 // invoice) repeated at the top of every page, totals at the end. Shown only when printing (index.css .cp).
 // Number and code columns are as wide as their longest value, so they are never cut; the description
 // takes the rest. The totals sit in the table's last row, so a page holding only the totals still has
-// the slim line. The browser can't count pages, so "Page x of N" is on the PDF only.
+// the slim line. "Page x of N" is printed in the page margin (index.css @page compact). "Continued on
+// next page…" is on the PDF only: a browser page cannot tell whether it is the last one.
 // `quote`: { validUntil, terms } prints a quotation the same way (pdf.js does too): QUOTATION, "Valid until",
 // the quotation's own terms, and no paid / pending / balance lines.
 export default function CompactInvoicePrint({ inv, company, settings, quote = null }) {
@@ -180,6 +181,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
           <h4>SHIP TO</h4>
           <div>{inv.customerName}</div>
           {address.map((s, i) => <div key={i} className="cp-muted">{s}</div>)}
+          {inv.soldFrom && <div className="cp-muted" data-testid="cp-sold-from">From: {inv.soldFrom}</div>}
         </div>
       </div>
 

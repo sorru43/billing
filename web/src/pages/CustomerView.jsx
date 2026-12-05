@@ -190,7 +190,7 @@ export default function CustomerView() {
                   <td className={`${td} text-gray-500`}>{p.notes || '-'}</td>
                   <td className={`${td} text-right font-semibold ${Number(p.amount) < 0 ? 'text-red-600' : p.status === 'cleared' ? 'text-emerald-700' : 'text-gray-500'}`}>{money(p.amount)}</td>
                   <td className={td}>
-                    <PaymentStatusBadge status={p.status} />
+                    <PaymentStatusBadge status={p.status} depositedAt={p.depositedAt} />
                     {p.bounceReason && (p.status === 'bounced' || p.status === 'cancelled') && <span className="block text-[11px] text-gray-500">{p.bounceReason}</span>}
                   </td>
                   <td className={td}>

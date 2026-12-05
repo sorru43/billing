@@ -1,9 +1,9 @@
-import { creditStatus, CREDIT_LIMIT_TYPES, salesRules, licenceState } from '../rules.js';
+import { creditStatus, CREDIT_LIMIT_TYPES, CREDIT_USED_SQL, NEAR_LIMIT_PERCENT, salesRules, licenceState } from '../rules.js';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
-import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate } from '../http.js';
+import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
 import { toCsv } from '../pdf.js';
 import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
@@ -100,17 +100,28 @@ const canUpdateBalance = (req) => can(req, 'customers', 'edit') || can(req, 'inv
 
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
+// credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
 r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  const where = search ? `WHERE name ILIKE $1 OR company ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1` : '';
-  const params = search ? [likeEscape(search)] : [];
-  const total = (await query(`SELECT count(*)::int n FROM customers ${where}`, params)).rows[0].n;
+  const conds = [];
+  const params = [];
+  if (search) {
+    params.push(likeEscape(search));
+    conds.push('(c.name ILIKE $1 OR c.company ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1)');
+  }
+  const near = req.query.credit === 'near';
+  if (near) conds.push(`${CREDIT_USED_SQL} >= ${NEAR_LIMIT_PERCENT}`);
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const total = (await query(`SELECT count(*)::int n FROM customers c ${where}`, params)).rows[0].n;
   const { rows } = await query(
-    `SELECT c.*, ${TOTALS_SQL} FROM customers c ${where.replace(/\b(name|company|email|phone) ILIKE/g, 'c.$1 ILIKE')}
-      ORDER BY c.created_at DESC, c.name LIMIT ${limit} OFFSET ${offset}`,
+    `SELECT c.*, ${TOTALS_SQL}, ${CREDIT_USED_SQL} AS credit_used FROM customers c ${where}
+      ORDER BY ${near ? 'credit_used DESC, ' : ''}c.created_at DESC, c.name LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { customers: rows.map((c) => ({ ...out(c), totals: totalsOut(c) })), pagination: pagination(total, page, limit) });
+  ok(res, {
+    customers: rows.map((c) => ({ ...out(c), totals: totalsOut(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })),
+    pagination: pagination(total, page, limit),
+  });
 }));
 
 // Picker on the invoice screen: invoice creators may search customers without the Customers module.
@@ -136,12 +147,42 @@ const EXPORT_COLUMNS = [
   { key: 'name', label: 'Name' }, { key: 'company', label: 'Company' }, { key: 'email', label: 'Email' },
   { key: 'phone', label: 'Phone' }, { key: 'address', label: 'Address' }, { key: 'taxNumber', label: 'Tax Number' },
   { key: 'priceLevel', label: 'Price Level' }, { key: 'notes', label: 'Notes' }, { key: 'statusText', label: 'Status' },
+  { key: 'licences', label: 'Licences' },
 ];
+
+// Licences in one cell, the same way the import reads them: "Tobacco Licence: TOB-1 (2027-01-31); Vape: V-9"
+// (the date is the expiry; none = does not expire). A turned-off type is refused, as on the customer form.
+const licenceCell = (list) => list.map((l) => `${l.type}: ${l.number}${l.expiry ? ` (${l.expiry})` : ''}`).join('; ');
+function parseLicenceCell(cell, typeByName) {
+  const out = [];
+  for (const part of String(cell).split(';').map((x) => x.trim()).filter(Boolean)) {
+    const m = part.match(/^([^:]+):\s*(.+?)(?:\s*\((\d{4}-\d{2}-\d{2})\))?$/);
+    if (!m) return { error: `Licence "${part}" should look like "Type: number (YYYY-MM-DD)"` };
+    const type = typeByName.get(m[1].trim().toLowerCase());
+    if (!type) return { error: `Licence type "${m[1].trim()}" does not exist: add it in Settings → Licence Types first` };
+    if (!type.status) return { error: `Licence type "${m[1].trim()}" is turned off: turn it on in Settings → Licence Types first` };
+    // a date in another form would otherwise end up in the number, and the licence would never expire
+    if (/[()]/.test(m[2])) return { error: `Licence "${part}": write the expiry in brackets as YYYY-MM-DD, e.g. (2027-01-31)` };
+    if (m[3] && !isIsoDate(m[3])) return { error: `Licence "${part}": ${m[3]} is not a real date` };
+    if (m[2].trim().length > 100) return { error: `Licence "${part}": the number is too long` };
+    out.push({ typeId: type.id, number: m[2].trim(), expiry: m[3] || null });
+  }
+  return out.length > 50 ? { error: 'At most 50 licences per customer' } : { licences: out };
+}
 
 r.get('/export', requirePerm('import_export', 'view'), requirePerm('customers', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM customers ORDER BY name`);
+  const held = new Map();
+  for (const l of (await query(
+    `SELECT cl.customer_id, lt.name AS type, cl.licence_number AS number, cl.expiry_date AS expiry
+       FROM customer_licences cl JOIN licence_types lt ON lt.id = cl.licence_type_id ORDER BY lt.name, cl.licence_number`,
+  )).rows) {
+    if (!held.has(l.customer_id)) held.set(l.customer_id, []);
+    held.get(l.customer_id).push(l);
+  }
   const csv = toCsv(EXPORT_COLUMNS, rows.map((c) => ({
     ...out(c),
+    licences: licenceCell(held.get(c.id) || []),
     priceLevel: LEVEL_LABELS[c.price_level] || c.price_level,
     statusText: c.status ? 'Active' : 'Inactive',
   })));
@@ -260,14 +301,14 @@ r.get('/:id/statement', requirePerm('customers', 'view'), h(async (req, res) => 
     [req.params.id],
   )).rows.map((x) => ({ id: x.id, returnNumber: x.return_number, invoiceNumber: x.invoice_number, settlement: x.settlement, total: x.total, createdAt: x.created_at }));
   const payments = (show.payments ? (await query(
-    `SELECT id, payment_number, amount, payment_date, payment_method, reference, bank_name, notes, status, cleared_at, bounced_at, bounce_reason, created_at
+    `SELECT id, payment_number, amount, payment_date, payment_method, reference, bank_name, notes, status, deposited_at, cleared_at, bounced_at, bounce_reason, created_at
        FROM customer_payments
       WHERE customer_id=$1 ORDER BY payment_date DESC, created_at DESC LIMIT 500`,
     [req.params.id],
   )).rows : []).map((p) => ({
     id: p.id, paymentNumber: p.payment_number, amount: p.amount, paymentDate: p.payment_date,
     paymentMethod: p.payment_method, reference: p.reference, bankName: p.bank_name, notes: p.notes, createdAt: p.created_at,
-    status: p.status, clearedAt: p.cleared_at, bouncedAt: p.bounced_at, bounceReason: p.bounce_reason,
+    status: p.status, depositedAt: p.deposited_at || null, clearedAt: p.cleared_at, bouncedAt: p.bounced_at, bounceReason: p.bounce_reason,
   }));
   // Money owed outside invoices (bounced cheques after their invoice was archived, bounce charges).
   const adjustments = (await query(
@@ -511,6 +552,7 @@ const HEADER_ALIASES = {
   priceLevel: ['pricelevel', 'pricetier', 'level', 'customertype', 'pricetype'],
   notes: ['notes', 'note', 'remarks', 'remark', 'comments', 'comment'],
   status: ['status', 'active'],
+  licences: ['licences', 'licenses', 'licence', 'license', 'licencenumbers', 'licensenumbers'],
 };
 const ALIAS_TO_FIELD = Object.fromEntries(Object.entries(HEADER_ALIASES).flatMap(([f, as]) => as.map((a) => [a, f])));
 
@@ -535,9 +577,19 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
 
   const table = parseCsv(req.body).filter((row) => row.some((c) => String(c).trim() !== ''));
   if (table.length < 2) return fail(res, 422, 'The file needs a header row and at least one customer');
-  const header = table[0].map((h) => ALIAS_TO_FIELD[norm(h)] || null);
+  // Licences are read only for those who may change them (admins, "Customer licences" edit); for anyone
+  // else the column is listed as ignored.
+  const mayLicences = can(req, 'customer_licences', 'edit');
+  const header = table[0].map((h) => {
+    const f = ALIAS_TO_FIELD[norm(h)] || null;
+    return f === 'licences' && !mayLicences ? null : f;
+  });
   if (!header.includes('name') && !header.includes('firstName') && !header.includes('company')) {
     return fail(res, 422, 'No name column found. The first row must contain column headings such as Name, Email, Phone.');
+  }
+  const typeByName = new Map();
+  if (header.includes('licences')) {
+    for (const t of (await query(`SELECT id, lower(name) AS name, status FROM licence_types`)).rows) typeByName.set(t.name, t);
   }
   const body = table.slice(1);
   if (body.length > MAX_IMPORT_ROWS) return fail(res, 422, `Too many rows (${body.length}). Import at most ${MAX_IMPORT_ROWS} at a time.`);
@@ -560,6 +612,15 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
       return;
     }
     const c = parsed.data;
+    let licences = null; // null = the file says nothing: keep what the customer has
+    if (raw.licences) {
+      const lic = parseLicenceCell(raw.licences, typeByName);
+      if (lic.error) {
+        errors.push({ row: line, name, message: lic.error });
+        return;
+      }
+      licences = lic.licences;
+    }
     // Match key: the email, or name + phone for customers without an email.
     const key = c.email ? `e:${c.email}` : `n:${c.name.toLowerCase()}|${c.phone}`;
     if (seenEmails.has(key)) {
@@ -569,7 +630,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
     seenEmails.set(key, line);
     // Price level and status change on an update only when the file really gives them: a missing
     // column or blank cell keeps the customer's current one (it used to reset them to Selling / active).
-    valid.push({ ...c, key, row: line, hasLevel: Boolean(raw.priceLevel), hasStatus: Boolean(raw.status) });
+    valid.push({ ...c, key, row: line, hasLevel: Boolean(raw.priceLevel), hasStatus: Boolean(raw.status), licences });
   });
 
   const summary = await tx(async (client) => {
@@ -588,6 +649,19 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
       if (!byKey.has(e.name_key)) byKey.set(e.name_key, e.id);
     }
     let created = 0, updated = 0, skipped = 0;
+    // The cell has no notes: a licence still listed keeps the notes it had.
+    const saveLicences = async (customerId, list) => {
+      const notes = new Map((await client.query(
+        `DELETE FROM customer_licences WHERE customer_id = $1 RETURNING licence_type_id, lower(licence_number) AS number, notes`,
+        [customerId],
+      )).rows.map((x) => [`${x.licence_type_id}|${x.number}`, x.notes]));
+      for (const l of list) {
+        await client.query(
+          `INSERT INTO customer_licences (customer_id, licence_type_id, licence_number, expiry_date, notes) VALUES ($1, $2, $3, $4, $5)`,
+          [customerId, l.typeId, l.number, l.expiry, notes.get(`${l.typeId}|${l.number.toLowerCase()}`) ?? ''],
+        );
+      }
+    };
     for (const c of valid) {
       const id = byKey.get(c.key);
       if (id && mode === 'skip') { skipped++; continue; }
@@ -601,14 +675,16 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
                   notes=COALESCE(NULLIF($7,''),notes), status=COALESCE($8, status), updated_at=now() WHERE id=$9`,
           [c.name, c.company, c.phone, c.address, c.taxNumber, c.hasLevel ? c.priceLevel : null, c.notes, c.hasStatus ? c.status : null, id],
         );
+        if (c.licences) await saveLicences(id, c.licences);
       } else {
         created++;
         if (dryRun) continue;
-        await client.query(
+        const { rows: made } = await client.query(
           `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
           [c.name, c.company, c.email, c.phone, c.address, c.taxNumber, c.priceLevel, c.notes, c.status],
         );
+        if (c.licences) await saveLicences(made[0].id, c.licences);
       }
     }
     return { created, updated, skipped };
@@ -619,7 +695,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('customers
   const result = {
     dryRun, mode, totalRows: body.length, ...summary, failed: errors.length,
     errors: errors.slice(0, 200), columns, ignoredColumns: ignored,
-    preview: valid.slice(0, 5).map(({ row, key, hasLevel, hasStatus, ...c }) => c),
+    preview: valid.slice(0, 5).map(({ row, key, hasLevel, hasStatus, licences, ...c }) => ({ ...c, licenceCount: licences ? licences.length : null })),
   };
   const msg = dryRun
     ? 'Preview ready'

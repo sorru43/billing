@@ -24,6 +24,7 @@ const out = (p) => ({
   reference: p.reference || '',
   bankName: p.bank_name || '',
   chequeDate: p.cheque_date,
+  depositedAt: p.deposited_at || null,
   notes: p.notes || '',
   status: p.status,
   clearedAt: p.cleared_at,
@@ -167,6 +168,33 @@ const bounceSchema = z.object({
 const cancelSchema = z.object({ cancelledAt: dateField, reason: z.string().trim().max(500).default('') });
 
 const fmt = (n) => round2(n).toFixed(2);
+
+// The day a pending cheque was taken to the bank ("Pending (deposited …)"). Blank takes it off again.
+// It changes nothing about what is paid: only Mark Cleared does that.
+const depositSchema = z.object({ depositedAt: isoDate.or(z.literal('')).or(z.null()).transform((v) => v || null) });
+
+r.post('/:id/deposited', requirePerm('payment_clearance', 'edit'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Payment not found');
+  const b = validate(depositSchema, req.body, res);
+  if (!b) return;
+  const result = await tx(async (client) => {
+    const p = (await client.query(`SELECT * FROM customer_payments WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+    if (!p) return { status: 404, message: 'Payment not found' };
+    if (p.status !== 'pending') return { status: 409, message: `${p.payment_number} is already ${p.status}` };
+    if (b.depositedAt && b.depositedAt > today()) return { status: 422, message: 'The deposit date cannot be in the future', field: true };
+    if (b.depositedAt && b.depositedAt < String(p.payment_date).slice(0, 10)) {
+      return { status: 422, message: 'The deposit date cannot be before the payment was received', field: true };
+    }
+    await client.query(`UPDATE customer_payments SET deposited_at = $1 WHERE id = $2`, [b.depositedAt, p.id]);
+    await client.query(
+      `INSERT INTO payment_status_log (payment_id, from_status, to_status, note, changed_by) VALUES ($1, 'pending', 'pending', $2, $3)`,
+      [p.id, b.depositedAt ? `Deposited ${b.depositedAt}` : 'Deposit date removed', req.user.id],
+    );
+    return { number: p.payment_number };
+  });
+  if (result.status) return fail(res, result.status, result.message, result.field ? { depositedAt: result.message } : undefined);
+  ok(res, { depositedAt: b.depositedAt }, b.depositedAt ? `${result.number}: deposited ${b.depositedAt}` : `${result.number}: deposit date removed`);
+}));
 
 // What clearing did, in words for the toast.
 function clearedMessage(r) {

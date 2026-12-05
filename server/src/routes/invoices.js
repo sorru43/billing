@@ -136,6 +136,7 @@ const paymentOut = (p) => ({
   reference: p.reference || '',
   bankName: p.bank_name || '',
   chequeDate: p.cheque_date,
+  depositedAt: p.deposited_at || null,
   status: p.status,
   clearedAt: p.cleared_at,
   bouncedAt: p.bounced_at,
@@ -391,7 +392,7 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
     out.quotationNumber = (await query(`SELECT quote_number FROM quotations WHERE id = $1`, [rows[0].quotation_id])).rows[0]?.quote_number || null;
   }
   ok(res, {
-    ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber,
+    ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
     ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
   });
 }));

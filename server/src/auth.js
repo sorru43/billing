@@ -36,6 +36,7 @@ export function publicUser(u) {
     user_type: u.user_type,
     roleId: u.role_id,
     roleName: u.role_name ?? null,
+    locationId: u.location_id || null,
     status: u.status,
     createdAt: u.created_at,
   };

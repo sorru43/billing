@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { api } from '../api.js';
-import { formatDate } from '../auth.jsx';
-import { Field, Loader, Modal, SubmitButton, CancelButton, inputCls } from './ui.jsx';
+import { formatDate, useAuth } from '../auth.jsx';
+import { DateInput, Field, Loader, Modal, SubmitButton, CancelButton, inputCls } from './ui.jsx';
 
 // Customer licences (Module 4, server rules.js checkLicences): licence types linked to product categories,
 // the licences a customer holds, and how they show on the screens.
@@ -136,16 +136,42 @@ export function LicenceTypesSettings({ editable }) {
 // Customer form: the licence rows (type, number, expiry). `value` / `onChange` hold the list; saved by the
 // form after the customer (PUT /customers/:id/licences). Read-only without the right.
 export function CustomerLicencesEditor({ value, onChange, editable, errors = {} }) {
+  const { can } = useAuth();
   const [types, setTypes] = useState([]);
+  // "+ New type" right here (Settings editors: the same people who manage Settings → Licence Types).
+  const [newType, setNewType] = useState(null); // null = closed, else the name being typed
+  const [addingType, setAddingType] = useState(false);
   useEffect(() => {
     api.get('/licence-types').then((r) => setTypes(r.data)).catch(() => setTypes([]));
   }, []);
   const rows = value || [];
+  // what is typed while "+ New type" is saving must not be lost when the new type is put on a row
+  const latest = useRef(rows);
+  latest.current = rows;
   const set = (i, patch) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   if (!editable) {
     return rows.length ? <LicenceChips licences={rows} /> : <p className="text-sm text-gray-500">No licences on file.</p>;
   }
   const bad = (i, field) => (errors?.[i]?.[field] ? 'border-red-500 ring-1 ring-red-500' : '');
+  const addType = async () => {
+    if (!newType?.trim()) return;
+    setAddingType(true);
+    try {
+      const r = await api.post('/licence-types', { name: newType.trim() });
+      setTypes((ts) => [...ts, r.data].sort((a, b) => a.name.localeCompare(b.name)));
+      // The new type goes on the first row still without one, else on a new row.
+      const now = latest.current;
+      const empty = now.findIndex((x) => !x.licenceTypeId);
+      onChange(empty >= 0 ? now.map((x, k) => (k === empty ? { ...x, licenceTypeId: r.data.id } : x))
+        : [...now, { licenceTypeId: r.data.id, licenceNumber: '', expiryDate: null }]);
+      toast.success(`${r.message}. Link its product categories in Settings → Licence Types.`);
+      setNewType(null);
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setAddingType(false);
+    }
+  };
   return (
     <div className="space-y-2" data-testid="customer-licences">
       {rows.map((r, i) => (
@@ -158,8 +184,8 @@ export function CustomerLicencesEditor({ value, onChange, editable, errors = {} 
             </select>
             <input aria-label={`Licence number ${i + 1}`} aria-invalid={Boolean(errors?.[i]?.licenceNumber)} placeholder="Licence number" maxLength={100}
               value={r.licenceNumber || ''} onChange={(e) => set(i, { licenceNumber: e.target.value })} className={`${inputCls} ${bad(i, 'licenceNumber')}`} />
-            <input aria-label={`Expiry date ${i + 1}`} aria-invalid={Boolean(errors?.[i]?.expiryDate)} type="date" value={r.expiryDate || ''}
-              onChange={(e) => set(i, { expiryDate: e.target.value || null })} className={`${inputCls} sm:w-44 ${bad(i, 'expiryDate')}`} title="Leave empty if it does not expire" />
+            <DateInput aria-label={`Expiry date ${i + 1}`} aria-invalid={Boolean(errors?.[i]?.expiryDate)} value={r.expiryDate}
+              onChange={(v) => set(i, { expiryDate: v || null })} className={`${inputCls} sm:w-44 ${bad(i, 'expiryDate')}`} title="Leave empty if it does not expire" />
             <button type="button" aria-label={`Remove licence ${i + 1}`} onClick={() => onChange(rows.filter((_, k) => k !== i))} className="px-2 py-2 text-sm text-red-700 hover:bg-red-50 rounded-md">Remove</button>
           </div>
           {errors?.[i] && (
@@ -167,9 +193,26 @@ export function CustomerLicencesEditor({ value, onChange, editable, errors = {} 
           )}
         </div>
       ))}
-      <button type="button" onClick={() => onChange([...rows, { licenceTypeId: '', licenceNumber: '', expiryDate: null }])}
-        className="px-3 py-1.5 text-sm font-medium text-purple-700 border border-purple-600 rounded-md hover:bg-purple-50">Add licence</button>
-      {!types.length && <p className="text-xs text-gray-500">No licence types yet: add them in Settings → Licence Types.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => onChange([...rows, { licenceTypeId: '', licenceNumber: '', expiryDate: null }])}
+          className="px-3 py-1.5 text-sm font-medium text-purple-700 border border-purple-600 rounded-md hover:bg-purple-50">Add licence</button>
+        {can('settings', 'edit') && newType === null && (
+          <button type="button" onClick={() => setNewType('')} className="px-3 py-1.5 text-sm font-medium text-gray-700 hover:text-purple-700">+ New type</button>
+        )}
+        {newType !== null && (
+          <span className="flex flex-wrap items-center gap-2" data-testid="new-licence-type">
+            <input aria-label="New licence type name" placeholder="e.g. Alcohol licence" maxLength={100} autoFocus value={newType}
+              onChange={(e) => setNewType(e.target.value)}
+              // Enter adds the type; it must not save the whole customer form around it.
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addType(); } else if (e.key === 'Escape') setNewType(null); }}
+              className={`${inputCls} w-56`} />
+            <button type="button" disabled={addingType || !newType.trim()} onClick={addType}
+              className="px-3 py-1.5 text-sm font-semibold text-white bg-purple-600 hover:bg-gray-950 rounded-md disabled:opacity-60">{addingType ? 'Adding…' : 'Add type'}</button>
+            <button type="button" onClick={() => setNewType(null)} className="px-2 py-1.5 text-sm text-gray-600">Cancel</button>
+          </span>
+        )}
+      </div>
+      {!types.length && newType === null && <p className="text-xs text-gray-500">No licence types yet: add them in Settings → Licence Types{can('settings', 'edit') ? ' or with + New type' : ''}.</p>}
     </div>
   );
 }

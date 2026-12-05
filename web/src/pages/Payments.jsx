@@ -117,7 +117,7 @@ export default function Payments() {
                 p.recordedBy || '-',
                 <span className={`font-semibold ${p.amount < 0 ? 'text-red-600' : p.status === 'cleared' ? 'text-emerald-700' : 'text-gray-500'}`}>{money(p.amount)}</span>,
                 <span>
-                  <PaymentStatusBadge status={p.status} />
+                  <PaymentStatusBadge status={p.status} depositedAt={p.depositedAt} />
                   {p.status === 'cleared' && p.clearedAt && p.clearedAt !== p.paymentDate && (
                     <span className="block text-[11px] text-gray-400">{formatDate(p.clearedAt)}</span>
                   )}

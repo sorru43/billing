@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { CirclePlus, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useMoney } from '../auth.jsx';
-import { CancelButton, SubmitButton, useDebounced } from '../components/ui.jsx';
+import { CancelButton, DateInput, SubmitButton, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
 
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -107,6 +107,7 @@ export default function ReceivingCreate() {
   }, [params]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const setDay = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const setRow = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   // Scanning an item that is already on the list adds 1 to that line instead of a new row.
@@ -208,7 +209,7 @@ export default function ReceivingCreate() {
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Received Date <span className="text-red-500">*</span></label>
-          <input type="date" required value={form.receivedDate} onChange={set('receivedDate')} className={fieldCls} />
+          <DateInput required value={form.receivedDate} onChange={setDay('receivedDate')} className={fieldCls} />
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Vendor Invoice Status</label>

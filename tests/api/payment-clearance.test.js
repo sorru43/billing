@@ -322,6 +322,50 @@ describe('walk-in invoices', () => {
   });
 });
 
+describe('deposited date', () => {
+  test('a pending cheque records the day it went to the bank, still unpaid; shown everywhere the payment is; logged', async () => {
+    const c = await fx.customer(admin);
+    const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 250, payment: cheque(250, 'DEP-1'), invoiceDate: daysAgo(3) });
+    const [p] = await pendingOf(inv.id);
+    assert.equal(p.depositedAt, null);
+    const day = daysAgo(1);
+    const r = expectStatus(await admin.post(`/payments/${p.id}/deposited`, { depositedAt: day }), 200, 'deposit');
+    assert.match(r.message, /deposited/);
+    assert.equal((await fx.getInvoice(admin, inv.id)).payments[0].depositedAt, day);
+    assert.equal((await fx.getInvoice(admin, inv.id)).status, 'unpaid', 'still not paid');
+    assert.equal((await fx.balance(admin, c.id)).balance, 250);
+    const pend = (await admin.get('/payments/pending', { search: 'DEP-1' })).data.payments;
+    assert.equal(pend[0].depositedAt, day);
+    const hist = (await admin.get('/payments', { search: 'DEP-1' })).data.payments;
+    assert.equal(hist[0].depositedAt, day);
+    const cust = (await admin.get(`/customers/${c.id}/statement`)).data;
+    assert.equal(cust.payments.find((x) => x.id === p.id).depositedAt, day);
+    const one = (await admin.get(`/payments/${p.id}`)).data;
+    assert.ok(one.log.some((l) => l.note === `Deposited ${day}`));
+
+    // checked: not in the future, not before the payment, a real date
+    assert.equal((await admin.post(`/payments/${p.id}/deposited`, { depositedAt: '2999-01-01' })).status, 422);
+    assert.equal((await admin.post(`/payments/${p.id}/deposited`, { depositedAt: daysAgo(10) })).status, 422);
+    assert.equal((await admin.post(`/payments/${p.id}/deposited`, { depositedAt: '2026-02-30' })).status, 422);
+    // blank takes it off
+    expectStatus(await admin.post(`/payments/${p.id}/deposited`, { depositedAt: '' }), 200, 'remove');
+    assert.equal((await fx.getInvoice(admin, inv.id)).payments[0].depositedAt, null);
+    // once cleared it is no longer pending: nothing to deposit
+    expectStatus(await admin.post(`/payments/${p.id}/deposited`, { depositedAt: day }), 200);
+    expectStatus(await admin.post(`/payments/${p.id}/clear`, {}), 200, 'clear');
+    assert.equal((await admin.post(`/payments/${p.id}/deposited`, { depositedAt: day })).status, 409);
+    assert.equal((await fx.getInvoice(admin, inv.id)).payments[0].depositedAt, day, 'kept after clearing');
+  });
+
+  test('needs Payment clearance edit', async () => {
+    const viewer = await fx.staff(admin, srv.url, { payment_clearance: { view: true } });
+    const inv = await fx.invoice(admin, { walkInName: 'Deposit Walk-in', product: prod, amount: 40, payment: cheque(40, 'DEP-2') });
+    const [p] = await pendingOf(inv.id);
+    assert.equal((await viewer.post(`/payments/${p.id}/deposited`, { depositedAt: today() })).status, 403);
+    assert.equal((await admin.post('/payments/not-a-uuid/deposited', { depositedAt: today() })).status, 404);
+  });
+});
+
 describe('permissions', () => {
   test('without Payment clearance: no pending list, no clearing', async () => {
     const cashier = await fx.staff(admin, srv.url, {

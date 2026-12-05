@@ -3,8 +3,9 @@ import { toast } from 'react-toastify';
 import { Ban, Banknote, FileImage, Pencil, Trash2, Wallet } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { ListToolbar, PageHeader, Pagination, Row, Table, TableState } from '../components/ui.jsx';
+import { DateInput, ListToolbar, PageHeader, Pagination, Row, Table, TableState } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { useLocationOptions } from '../components/Locations.jsx';
 import { MethodOptions, VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { ExpenseFormModal, ExpenseStatus, KindChip, PayExpensesModal, methodName, useExpenseCategories } from '../components/Expenses.jsx';
 
@@ -26,7 +27,8 @@ export default function Expenses() {
   const { can } = useAuth();
   const money = useMoney();
   const cats = useExpenseCategories();
-  const list = useList('/expenses', 'expenses', ['status', 'from', 'to', 'category', 'kind', 'method', 'staff']);
+  const locations = useLocationOptions();
+  const list = useList('/expenses', 'expenses', ['status', 'from', 'to', 'category', 'kind', 'method', 'staff', 'location']);
   const [editing, setEditing] = useState(null); // {} new, or the expense
   const [paying, setPaying] = useState(null); // [expenses]
   const [picked, setPicked] = useState(new Set());
@@ -94,8 +96,8 @@ export default function Expenses() {
               </button>
             ))}
           </div>
-          <input type="date" aria-label="From date" value={list.filter('from')} onChange={(e) => list.setFilter('from', e.target.value)} className={selectCls} />
-          <input type="date" aria-label="To date" value={list.filter('to')} onChange={(e) => list.setFilter('to', e.target.value)} className={selectCls} />
+          <DateInput aria-label="From date" value={list.filter('from')} onChange={(v) => list.setFilter('from', v)} className={selectCls} />
+          <DateInput aria-label="To date" value={list.filter('to')} onChange={(v) => list.setFilter('to', v)} className={selectCls} />
           <select aria-label="Category" value={list.filter('category')} onChange={(e) => list.setFilter('category', e.target.value)} className={selectCls}>
             <option value="">All categories</option>
             {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -113,6 +115,13 @@ export default function Expenses() {
             <select aria-label="Staff" value={list.filter('staff')} onChange={(e) => list.setFilter('staff', e.target.value)} className={selectCls}>
               <option value="">All staff</option>
               {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+          {locations.length > 1 && (
+            <select aria-label="Location" value={list.filter('location')} onChange={(e) => list.setFilter('location', e.target.value)} className={selectCls}>
+              <option value="">All locations</option>
+              <option value="none">Whole business</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
           )}
         </div>
@@ -144,6 +153,7 @@ export default function Expenses() {
                 <span className="block max-w-xs">
                   <span className="block text-gray-950">{e.title}</span>
                   {(e.staffName || e.payee) && <span className="block text-xs text-gray-500">{e.staffName || e.payee}</span>}
+                  {e.locationName && <span className="block text-[11px] text-gray-400" data-testid="expense-location">{e.locationName}</span>}
                 </span>,
                 <span className="flex flex-col items-start gap-1">
                   <span>{e.categoryName}</span>

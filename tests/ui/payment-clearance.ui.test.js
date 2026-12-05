@@ -174,6 +174,25 @@ test('Pending Payments: Mark Bounced with a bounce charge adds it to the custome
   noProblems();
 });
 
+test('Pending Payments: Mark Deposited shows "Pending (deposited …)" here and in Payment History', async () => {
+  const c = await fx.customer(api, { name: 'Deposit Customer UI' });
+  await fx.invoice(api, { customer: c, product: prod, amount: 300, payment: cheque(300, 'DEP-77') });
+  await go('/admin/payments/pending?search=DEP-77');
+  const row = page.getByTestId('pending-table').locator('tbody tr', { hasText: 'DEP-77' });
+  await row.getByRole('button', { name: 'Mark Deposited' }).click();
+  const modal = page.getByTestId('deposit-modal');
+  assert.match(await modal.innerText(), /still counts as unpaid/);
+  await modal.getByRole('button', { name: 'Mark Deposited' }).click();
+  await toast(page, /deposited/);
+  await assert.doesNotReject(row.getByTestId('deposited-note').waitFor());
+  assert.match(await row.innerText(), /Change deposit date/);
+  await go('/admin/payments?search=DEP-77');
+  await assert.doesNotReject(page.getByTestId('deposited-note').first().waitFor());
+  assert.match(await page.getByTestId('deposited-note').first().innerText(), /\(deposited \d{2} \w{3} \d{4}\)/);
+  assert.equal((await fx.balance(api, c.id)).balance, 300, 'still owed');
+  noProblems();
+});
+
 test('Payment History: status column, status filter and the Cleared / Pending / Bounced split', async () => {
   await go('/admin/payments');
   await page.locator('table tbody td', { hasText: /^PAY_/ }).first().waitFor();

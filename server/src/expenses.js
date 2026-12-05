@@ -4,6 +4,7 @@
 // per week / month / year. The job is safe to run any number of times: nothing is made for a period that
 // an existing entry already overlaps (also after the week start day or a frequency changes, or when a
 // salary for that week was recorded by hand), and a cancelled one is not made again.
+import { z } from 'zod';
 import { query } from './db.js';
 import { getSetting } from './settings.js';
 import { can } from './auth.js';
@@ -105,6 +106,16 @@ export async function generateDueExpenses() {
   return made;
 }
 
+// The location an expense, staff member or recurring expense is saved with: blank is the business as a
+// whole. A turned-off location can stay on a record that already had it, but is not picked anew.
+export const locationField = z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null);
+export async function locationProblem(db, id, current = null) {
+  if (!id || id === current) return null;
+  const l = (await db.query(`SELECT status FROM locations WHERE id = $1`, [id])).rows[0];
+  if (!l) return 'Location not found';
+  return l.status ? null : 'This location is turned off';
+}
+
 // ---- who sees salaries -------------------------------------------------------------------------------
 // Salary amounts are only for roles with Staff view (and admins): for everyone else salary entries are
 // left out everywhere (lists, totals, reports). For a query over expenses aliased `e`.
@@ -132,6 +143,8 @@ export const expenseOut = (e) => ({
   staffId: e.staff_id,
   staffName: e.staff_name || '',
   recurringId: e.recurring_id,
+  locationId: e.location_id,
+  locationName: e.location_name || '',
   notes: e.notes,
   attachment: e.file_mime ? { name: e.file_name, mime: e.file_mime, size: Number(e.file_size) } : null,
   createdByName: e.created_by_name || '',
@@ -139,10 +152,11 @@ export const expenseOut = (e) => ({
   updatedAt: e.updated_at,
 });
 
-export const EXPENSE_SELECT = `SELECT e.*, c.name AS category_name, c.is_salary, s.name AS staff_name,
+export const EXPENSE_SELECT = `SELECT e.*, c.name AS category_name, c.is_salary, s.name AS staff_name, l.name AS location_name,
     f.name AS file_name, f.mime AS file_mime, f.size AS file_size, trim(concat(u.first_name, ' ', u.last_name)) AS created_by_name
   FROM expenses e
   JOIN expense_categories c ON c.id = e.category_id
   LEFT JOIN staff s ON s.id = e.staff_id
+  LEFT JOIN locations l ON l.id = e.location_id
   LEFT JOIN expense_files f ON f.expense_id = e.id
   LEFT JOIN users u ON u.id = e.created_by`;

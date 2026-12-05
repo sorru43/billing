@@ -6,7 +6,9 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate } from '../http.js';
-import { EXPENSE_METHODS, EXPENSE_KINDS, FREQUENCIES, generateDueExpenses, expenseOut, EXPENSE_SELECT, seesSalaries } from '../expenses.js';
+import {
+  EXPENSE_METHODS, EXPENSE_KINDS, FREQUENCIES, generateDueExpenses, expenseOut, EXPENSE_SELECT, seesSalaries, locationField, locationProblem,
+} from '../expenses.js';
 import { localDay } from '../balance.js';
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -79,6 +81,8 @@ const staffOut = (s) => ({
   phone: s.phone,
   email: s.email,
   jobTitle: s.job_title,
+  locationId: s.location_id,
+  locationName: s.location_name || '',
   weeklySalary: Number(s.weekly_salary),
   payMethod: s.pay_method,
   startDate: day(s.start_date),
@@ -90,7 +94,9 @@ const staffOut = (s) => ({
   createdAt: s.created_at,
 });
 const SUMS = `(SELECT coalesce(sum(amount), 0) FROM expenses e WHERE e.staff_id = s.id AND e.status = 'paid') AS paid_total,
-  (SELECT coalesce(sum(amount), 0) FROM expenses e WHERE e.staff_id = s.id AND e.status = 'due') AS due_total`;
+  (SELECT coalesce(sum(amount), 0) FROM expenses e WHERE e.staff_id = s.id AND e.status = 'due') AS due_total, l.name AS location_name`;
+const STAFF_FROM = 'staff s LEFT JOIN locations l ON l.id = s.location_id';
+const staffWithLocation = async (id) => (await query(`SELECT s.*, l.name AS location_name FROM ${STAFF_FROM} WHERE s.id = $1`, [id])).rows[0];
 
 staffRoutes.get('/', requirePerm('staff', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -99,16 +105,17 @@ staffRoutes.get('/', requirePerm('staff', 'view'), h(async (req, res) => {
   if (search) { params.push(likeEscape(search)); conds.push(`(s.name ILIKE $1 OR s.job_title ILIKE $1 OR s.phone ILIKE $1 OR s.email ILIKE $1)`); }
   if (req.query.status === 'active') conds.push('s.status');
   if (req.query.status === 'inactive') conds.push('NOT s.status');
+  if (isUuid(req.query.location)) { params.push(req.query.location); conds.push(`s.location_id = $${params.length}`); }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM staff s ${where}`, params)).rows[0].n;
-  const { rows } = await query(`SELECT s.*, ${SUMS} FROM staff s ${where} ORDER BY s.status DESC, lower(s.name) LIMIT ${limit} OFFSET ${offset}`, params);
+  const { rows } = await query(`SELECT s.*, ${SUMS} FROM ${STAFF_FROM} ${where} ORDER BY s.status DESC, lower(s.name) LIMIT ${limit} OFFSET ${offset}`, params);
   ok(res, { staff: rows.map(staffOut), pagination: pagination(total, page, limit) });
 }));
 
 // One person with their salary entries (newest first) and totals.
 staffRoutes.get('/:id', requirePerm('staff', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Staff member not found');
-  const s = (await query(`SELECT s.*, ${SUMS} FROM staff s WHERE s.id = $1`, [req.params.id])).rows[0];
+  const s = (await query(`SELECT s.*, ${SUMS} FROM ${STAFF_FROM} WHERE s.id = $1`, [req.params.id])).rows[0];
   if (!s) return fail(res, 404, 'Staff member not found');
   const { rows } = await query(`${EXPENSE_SELECT} WHERE e.staff_id = $1 ORDER BY e.period_start DESC NULLS LAST, e.expense_date DESC LIMIT 520`, [s.id]);
   ok(res, { ...staffOut(s), entries: rows.map(expenseOut) });
@@ -119,6 +126,7 @@ const staffSchema = z.object({
   phone: z.string().trim().max(30).default(''),
   email: z.string().trim().max(200).email('Invalid email').optional().or(z.literal('')).transform((v) => v || ''),
   jobTitle: z.string().trim().max(100).default(''),
+  locationId: locationField,
   weeklySalary: z.coerce.number({ message: 'Enter the weekly salary' }).refine(Number.isFinite, 'Enter the weekly salary')
     .transform(round2).pipe(z.number().min(0, "The salary can't be below 0").max(1e7, 'Salary is too large')),
   payMethod: z.enum(EXPENSE_METHODS, { message: 'Choose how they are paid' }).default('cash'),
@@ -131,13 +139,15 @@ const staffSchema = z.object({
 staffRoutes.post('/', requirePerm('staff', 'create'), h(async (req, res) => {
   const b = validate(staffSchema, req.body, res);
   if (!b) return;
+  const badLocation = await locationProblem({ query }, b.locationId);
+  if (badLocation) return fail(res, 422, 'Please fix the highlighted fields', { locationId: badLocation });
   const { rows } = await query(
-    `INSERT INTO staff (name, phone, email, job_title, weekly_salary, pay_method, start_date, end_date, notes, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary, b.payMethod, b.startDate || localDay(), b.endDate, b.notes, b.status],
+    `INSERT INTO staff (name, phone, email, job_title, weekly_salary, pay_method, start_date, end_date, notes, status, location_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary, b.payMethod, b.startDate || localDay(), b.endDate, b.notes, b.status, b.locationId],
   );
   const made = await generateDueExpenses();
-  ok(res, staffOut(rows[0]), `${b.name} added${made ? '. This week\'s salary is now due' : ''}`, 201);
+  ok(res, staffOut(await staffWithLocation(rows[0].id)), `${b.name} added${made ? '. This week\'s salary is now due' : ''}`, 201);
 }));
 
 // A new salary counts from the next week made: entries already made keep their amount (edit them by hand).
@@ -145,21 +155,24 @@ staffRoutes.put('/:id', requirePerm('staff', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Staff member not found');
   const b = validate(staffSchema, req.body, res);
   if (!b) return;
+  const kept = (await query(`SELECT start_date, location_id FROM staff WHERE id = $1`, [req.params.id])).rows[0];
+  if (!kept) return fail(res, 404, 'Staff member not found');
+  const badLocation = await locationProblem({ query }, b.locationId, kept.location_id);
+  if (badLocation) return fail(res, 422, 'Please fix the highlighted fields', { locationId: badLocation });
   if (b.endDate && !b.startDate) {
-    const kept = (await query(`SELECT start_date FROM staff WHERE id = $1`, [req.params.id])).rows[0];
-    if (kept && b.endDate < day(kept.start_date)) {
+    if (b.endDate < day(kept.start_date)) {
       return fail(res, 422, 'Please fix the highlighted fields', { endDate: "The end date can't be before the start date" });
     }
   }
   const { rows } = await query(
     `UPDATE staff SET name=$1, phone=$2, email=$3, job_title=$4, weekly_salary=$5, pay_method=$6, start_date=coalesce($7, start_date), end_date=$8,
-            notes=$9, status=$10, updated_at=now()
-      WHERE id=$11 RETURNING *`,
-    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary, b.payMethod, b.startDate, b.endDate, b.notes, b.status, req.params.id],
+            notes=$9, status=$10, location_id=$11, updated_at=now()
+      WHERE id=$12 RETURNING id`,
+    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary, b.payMethod, b.startDate, b.endDate, b.notes, b.status, b.locationId, req.params.id],
   );
   if (!rows.length) return fail(res, 404, 'Staff member not found');
   await generateDueExpenses();
-  ok(res, staffOut(rows[0]), `${b.name} updated`);
+  ok(res, staffOut(await staffWithLocation(req.params.id)), `${b.name} updated`);
 }));
 
 staffRoutes.delete('/:id', requirePerm('staff', 'delete'), h(async (req, res) => {
@@ -185,14 +198,17 @@ const recOut = (t) => ({
   frequency: t.frequency,
   dayOfPeriod: t.day_of_period,
   payMethod: t.pay_method,
+  locationId: t.location_id,
+  locationName: t.location_name || '',
   startDate: day(t.start_date),
   endDate: day(t.end_date),
   notes: t.notes,
   status: t.status,
   lastDate: day(t.last_date),
 });
-const REC_SELECT = `SELECT t.*, c.name AS category_name, c.kind, (SELECT max(e.expense_date) FROM expenses e WHERE e.recurring_id = t.id) AS last_date
-  FROM recurring_expenses t JOIN expense_categories c ON c.id = t.category_id`;
+const REC_SELECT = `SELECT t.*, c.name AS category_name, c.kind, l.name AS location_name,
+    (SELECT max(e.expense_date) FROM expenses e WHERE e.recurring_id = t.id) AS last_date
+  FROM recurring_expenses t JOIN expense_categories c ON c.id = t.category_id LEFT JOIN locations l ON l.id = t.location_id`;
 
 recurringRoutes.get('/', requirePerm('expenses', 'view'), h(async (req, res) => {
   const { rows } = await query(`${REC_SELECT} ORDER BY t.status DESC, lower(t.title)`);
@@ -208,6 +224,7 @@ const recSchema = z.object({
   frequency: z.enum(FREQUENCIES, { message: 'Choose weekly, monthly or yearly' }),
   dayOfPeriod: z.coerce.number().int('Whole days only').min(1, 'At least 1').max(28, 'At most 28'),
   payMethod: z.enum(EXPENSE_METHODS, { message: 'Choose how it is paid' }).default('wire'),
+  locationId: locationField,
   startDate: isoDate,
   endDate: optDate,
   notes: z.string().trim().max(2000).default(''),
@@ -224,19 +241,23 @@ async function saveRecurring(req, res, id) {
     const cat = (await client.query(`SELECT * FROM expense_categories WHERE id = $1`, [b.categoryId])).rows[0];
     if (!cat) return { errors: { categoryId: 'Category not found' } };
     if (cat.is_salary) return { errors: { categoryId: 'Salaries come from Staff (their weekly salary), not from a recurring expense' } };
-    const vals = [b.categoryId, b.title, b.payee, b.amount, b.frequency, b.dayOfPeriod, b.payMethod, b.startDate, b.endDate, b.notes, b.status];
+    const current = id ? (await client.query(`SELECT location_id FROM recurring_expenses WHERE id = $1`, [id])).rows[0] : null;
+    if (id && !current) return { status: 404, message: 'Recurring expense not found' };
+    const badLocation = await locationProblem(client, b.locationId, current?.location_id);
+    if (badLocation) return { errors: { locationId: badLocation } };
+    const vals = [b.categoryId, b.title, b.payee, b.amount, b.frequency, b.dayOfPeriod, b.payMethod, b.startDate, b.endDate, b.notes, b.status, b.locationId];
     if (id) {
       const { rows } = await client.query(
         `UPDATE recurring_expenses SET category_id=$1, title=$2, payee=$3, amount=$4, frequency=$5, day_of_period=$6, pay_method=$7, start_date=$8,
-                end_date=$9, notes=$10, status=$11, updated_at=now() WHERE id=$12 RETURNING id`,
+                end_date=$9, notes=$10, status=$11, location_id=$12, updated_at=now() WHERE id=$13 RETURNING id`,
         [...vals, id],
       );
       if (!rows.length) return { status: 404, message: 'Recurring expense not found' };
       return { id };
     }
     const { rows } = await client.query(
-      `INSERT INTO recurring_expenses (category_id, title, payee, amount, frequency, day_of_period, pay_method, start_date, end_date, notes, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO recurring_expenses (category_id, title, payee, amount, frequency, day_of_period, pay_method, start_date, end_date, notes, status, location_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
       vals,
     );
     return { id: rows[0].id };

@@ -2,6 +2,16 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-03 · Locations outside stock
+
+**Expenses, staff and recurring expenses.** The location is optional: blank is "Whole business" (head-office rent, the accountant), and existing records stay blank rather than being put at the default location. A week's salary is booked at the staff member's location, a recurring entry at the recurring expense's. A turned-off location stays on the records that already have it but cannot be picked anew. A location with expenses or staff is turned off, never deleted, like one with stock history. The field and the list filter appear only once there is more than one location.
+
+**Where a new invoice sells from.** New Invoice (and a quotation being converted) shows "Sell from" when the business has more than one selling location and the user is not tied to one. It starts at Settings → Inventory's default sale location, else the default location. An invoice edit keeps its location, so the field is not shown there.
+
+**Printed location.** The Ship To box adds "From: name · city, state" once there is more than one location; with one it would only repeat the company. Rejected: a third box, which takes a line of rows from page 1.
+
+**Page numbers in the browser print.** The compact print's top and bottom 8 mm became page margins so Chrome can print "Page x of N" in them. The watermark picture's height cap is set in mm for that page so it stays the same size as on the PDF.
+
 ## 2026-12-03 · Stock per location (Module 8, phase A)
 
 **Product total stays on the product.** `products.quantity` is kept as the sum over all locations, updated in the same transaction as the location's row by `stock.js` `moveStock`. Every list, report and search that reads one number keeps working unchanged. Rejected: computing the total from `product_stock` on every read (touches every product query and report). A daily check logs any product whose total and locations disagree.

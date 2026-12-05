@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
+import { LocationSelect, useLocationOptions } from './Locations.jsx';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons } from './PaymentMethods.jsx';
-import { CancelButton, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
+import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
 
 // Expenses (Module 2, server routes/expenses.js): money going out, Fixed or Variable, paid or due, with how
 // it was paid (the Pay Vendor methods) and an optional bill / receipt.
@@ -54,12 +55,13 @@ export async function uploadReceipt(expenseId, file) {
   return json;
 }
 
-const EMPTY = { categoryId: '', title: '', payee: '', amount: '', expenseDate: '', status: 'paid', paidDate: '', payMethod: 'cash', reference: '', notes: '', staffId: '' };
+const EMPTY = { categoryId: '', title: '', payee: '', amount: '', expenseDate: '', status: 'paid', paidDate: '', payMethod: 'cash', reference: '', notes: '', staffId: '', locationId: '' };
 
 // Add or edit an expense. `expense`: null (closed), {} (new) or the expense to edit. `onSaved(expense)`.
 export function ExpenseFormModal({ expense, onClose, onSaved }) {
   const { can } = useAuth();
   const cats = useExpenseCategories();
+  const locations = useLocationOptions();
   const [f, setF] = useState(EMPTY);
   const [file, setFile] = useState(null);
   const [staff, setStaff] = useState([]);
@@ -74,7 +76,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
       ? {
         categoryId: expense.categoryId, title: expense.title, payee: expense.payee, amount: String(expense.amount), expenseDate: expense.expenseDate,
         status: expense.status === 'paid' ? 'paid' : 'due', paidDate: expense.paidDate || '', payMethod: expense.payMethod || 'cash',
-        reference: expense.reference, notes: expense.notes, staffId: expense.staffId || '',
+        reference: expense.reference, notes: expense.notes, staffId: expense.staffId || '', locationId: expense.locationId || '',
       }
       : { ...EMPTY, expenseDate: today(), paidDate: today() });
   }, [expense, editing]);
@@ -84,6 +86,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
   if (!expense) return null;
   const cat = cats.find((c) => c.id === f.categoryId);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const setDay = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const shown = cats.filter((c) => (c.status || c.id === f.categoryId) && (!c.isSalary || can('staff')));
   const ref = refOf(f.payMethod);
 
@@ -148,8 +151,20 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
             </Field>
           )}
           <Field label="Date" required htmlFor="ex-date" error={errors.expenseDate}>
-            <input id="ex-date" type="date" required value={f.expenseDate} onChange={set('expenseDate')} className={inputCls} />
+            <DateInput id="ex-date" required value={f.expenseDate} onChange={setDay('expenseDate')} className={inputCls} />
           </Field>
+          {(locations.length > 1 || expense.locationId) && (
+            <Field label="Location" htmlFor="ex-location" error={errors.locationId}>
+              <LocationSelect
+                id="ex-location"
+                value={f.locationId}
+                onChange={setDay('locationId')}
+                locations={locations}
+                current={{ id: expense.locationId, name: expense.locationName }}
+                blank="Whole business"
+              />
+            </Field>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-4" role="radiogroup" aria-label="Expense status">
           {[['paid', 'Paid'], ['due', 'Due (not paid yet)']].map(([v, l]) => (
@@ -165,7 +180,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
             {errors.payMethod && <p className="text-xs text-red-600">{errors.payMethod}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Paid on" htmlFor="ex-paid" error={errors.paidDate}>
-                <input id="ex-paid" type="date" value={f.paidDate} onChange={set('paidDate')} className={inputCls} />
+                <DateInput id="ex-paid" value={f.paidDate} onChange={setDay('paidDate')} className={inputCls} />
               </Field>
               <Field label={ref.ref || 'Reference #'} htmlFor="ex-ref" error={errors.reference}>
                 <input id="ex-ref" maxLength={100} value={f.reference} onChange={set('reference')} className={inputCls} placeholder={ref.ph || ''} />
@@ -231,7 +246,7 @@ export function PayExpensesModal({ expenses, onClose, onPaid }) {
         <MethodButtons methods={VENDOR_METHODS} value={method} onChange={setMethod} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Paid on" required htmlFor="pay-date">
-            <input id="pay-date" type="date" required value={paidDate} onChange={(e) => setPaidDate(e.target.value)} className={inputCls} />
+            <DateInput id="pay-date" required value={paidDate} onChange={setPaidDate} className={inputCls} />
           </Field>
           <Field label={ref.ref || 'Reference #'} htmlFor="pay-ref">
             <input id="pay-ref" maxLength={100} value={reference} onChange={(e) => setReference(e.target.value)} className={inputCls} placeholder={ref.ph || ''} />

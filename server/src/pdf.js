@@ -402,7 +402,7 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     [inv.customer_phone, inv.customer_email].filter(Boolean).join(' · '),
     extras.customerTaxNumber ? `Tax No: ${extras.customerTaxNumber}` : '',
   ].filter(Boolean);
-  const shipTo = [inv.customer_name, ...custAddress].filter(Boolean);
+  const shipTo = [inv.customer_name, ...custAddress, extras.soldFrom ? `From: ${extras.soldFrom}` : ''].filter(Boolean);
   const boxH = 14 + Math.max(billTo.length, shipTo.length) * 10 + 4;
   const box = (x, title, lines) => {
     doc.lineWidth(0.5).strokeColor(C.line).rect(x, y, boxW, boxH).stroke();

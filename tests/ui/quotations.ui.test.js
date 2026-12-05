@@ -149,6 +149,29 @@ test('the quotation page: Mark as sent, Edit, Approve with a note, then Convert 
   noProblems();
 });
 
+test('with two shops, converting asks where to sell from and takes the stock there', async () => {
+  const shop = expectStatus(await api.post('/locations', { code: 'QUISHOP', name: 'QUI Shop', type: 'shop' }), 201, 'location').data;
+  const gear = (await fx.product(api, { name: 'QUI Shop Gear', price: 12, quantity: 0 })).id;
+  const cat = (await api.get(`/products/${gear}`)).data.category_id;
+  expectStatus(await api.put(`/products/${gear}`, {
+    name: 'QUI Shop Gear', cost: 5, selling_price: 12, top_customer_price: 12, jobber_price: 12, category_id: cat, quantity: 5, location_id: shop.id,
+  }), 200, 'count at the shop');
+  const q = await apiQuote(quoteBody(null, [[{ id: gear }, 3, 12]]));
+  expectStatus(await api.post(`/quotations/${q.id}/status`, { status: 'approved' }), 200);
+  await go(`/admin/invoices/create-invoice?fromQuote=${q.id}`);
+  await page.getByTestId('from-quote').waitFor();
+  const where = page.getByLabel('Sell from');
+  assert.match(await where.locator('option:checked').innerText(), /\(default\)/);
+  await where.selectOption({ label: 'QUI Shop' });
+  await page.getByRole('button', { name: /^Next/ }).click();
+  await page.getByRole('button', { name: /^Not Paid/ }).first().click();
+  await page.getByRole('button', { name: /^Done/ }).click();
+  await page.waitForURL(/\/admin\/invoices\/view\//);
+  const { rows } = await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [gear, shop.id]);
+  assert.equal(rows[0].quantity, 2);
+  noProblems();
+});
+
 test('staff without price rights convert at the quoted price (the price box is locked, the save works)', async () => {
   const c = await fx.customer(api, { name: 'QUI Staff Shop' });
   const q = await apiQuote(quoteBody(c, [[widget, 2, 7.25]]));

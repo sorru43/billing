@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'react-toastify';
-import { Ban, CircleCheckBig, TriangleAlert, Undo2 } from 'lucide-react';
+import { Ban, CircleCheckBig, Landmark, TriangleAlert, Undo2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
@@ -65,6 +65,56 @@ export function ClearPaymentModal({ payments, onClose, onDone }) {
           <CancelButton onClick={onClose} />
           <button type="submit" disabled={saving || !date} className="px-4 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md cursor-pointer disabled:opacity-60 flex items-center gap-1.5">
             <CircleCheckBig size={16} /> {saving ? t('action.saving', 'Saving...') : t('pay.mark_cleared', 'Mark Cleared')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Note the day a pending cheque went to the bank. It stays pending (unpaid) until marked cleared.
+export function DepositPaymentModal({ payment, onClose, onDone }) {
+  const money = useMoney();
+  const { t } = useI18n();
+  const [date, setDate] = useState(payment.depositedAt || today());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const send = async (depositedAt) => {
+    setSaving(true);
+    setError('');
+    try {
+      const r = await api.post(`/payments/${payment.id}/deposited`, { depositedAt });
+      toast.success(r.message);
+      onDone?.();
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} size="md" title={`${t('pay.mark_deposited', 'Mark Deposited')} · ${payment.paymentNumber}`}>
+      <form onSubmit={(e) => (e.preventDefault(), send(date))} className="space-y-3" data-testid="deposit-modal">
+        <p className="text-sm text-gray-700">
+          {payment.customerName || ''} · {money(payment.amount)}{payment.reference ? ` · #${payment.reference}` : ''}
+        </p>
+        <p className="text-xs text-gray-500">{t('pay.deposit_help', 'Only a note for you: the payment still counts as unpaid until it is marked cleared.')}</p>
+        {error && <p className="text-sm font-medium text-red-600 bg-red-50 p-2 rounded border border-red-200">{error}</p>}
+        <Field label={t('pay.deposited_on', 'Deposited on')} required>
+          <DateInput value={date} onChange={setDate} required min={payment.paymentDate} max={today()} aria-label="Deposited on" />
+        </Field>
+        <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+          {payment.depositedAt && (
+            <button type="button" disabled={saving} onClick={() => send(null)} className="mr-auto px-3 py-2 text-sm text-gray-600 hover:text-red-600 cursor-pointer">
+              {t('pay.remove_deposit', 'Remove date')}
+            </button>
+          )}
+          <CancelButton onClick={onClose} />
+          <button type="submit" disabled={saving || !date} className="px-4 py-2 text-sm font-bold text-white bg-purple-600 hover:bg-gray-950 rounded-md cursor-pointer disabled:opacity-60 flex items-center gap-1.5">
+            <Landmark size={16} /> {saving ? t('action.saving', 'Saving...') : t('pay.mark_deposited', 'Mark Deposited')}
           </button>
         </div>
       </form>
@@ -169,6 +219,7 @@ export function usePaymentActions(onDone) {
   const { t } = useI18n();
   const [clearing, setClearing] = useState(null); // array of payments
   const [reversing, setReversing] = useState(null); // { payment, mode }
+  const [depositing, setDepositing] = useState(null);
   const isAdmin = user?.user_type === 1;
   const mayEdit = can('payment_clearance', 'edit');
 
@@ -177,6 +228,11 @@ export function usePaymentActions(onDone) {
     if (p.status === 'pending' && mayEdit) {
       return [
         { label: t('pay.mark_cleared', 'Mark Cleared'), icon: <CircleCheckBig size={14} className="text-emerald-600" />, onClick: () => setClearing([p]) },
+        {
+          label: p.depositedAt ? t('pay.change_deposit', 'Change deposit date') : t('pay.mark_deposited', 'Mark Deposited'),
+          icon: <Landmark size={14} className="text-purple-600" />,
+          onClick: () => setDepositing(p),
+        },
         { label: t('pay.mark_bounced', 'Mark Bounced'), icon: <Undo2 size={14} className="text-red-500" />, onClick: () => setReversing({ payment: p, mode: 'bounce' }) },
         { label: t('pay.cancel_payment', 'Cancel Payment'), icon: <Ban size={14} className="text-gray-500" />, onClick: () => setReversing({ payment: p, mode: 'cancel' }) },
       ];
@@ -193,6 +249,7 @@ export function usePaymentActions(onDone) {
   const modals = (
     <>
       {clearing && <ClearPaymentModal payments={clearing} onClose={() => setClearing(null)} onDone={onDone} />}
+      {depositing && <DepositPaymentModal payment={depositing} onClose={() => setDepositing(null)} onDone={onDone} />}
       {reversing && (
         <BouncePaymentModal payment={reversing.payment} mode={reversing.mode} onClose={() => setReversing(null)} onDone={onDone} />
       )}

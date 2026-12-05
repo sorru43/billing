@@ -141,7 +141,7 @@ test('Staff with Payment clearance edit (not admin) on the invoice page: pending
     const cleared = table.locator('tbody tr', { hasText: 'ST-1' });
     const pending = table.locator('tbody tr', { hasText: 'ST-2' });
     assert.equal(await cleared.getByRole('button').count(), 0, 'staff cannot take back a cleared payment');
-    assert.deepEqual((await pending.getByRole('button').allInnerTexts()).map((s) => s.trim()), ['Mark Cleared', 'Mark Bounced', 'Cancel Payment']);
+    assert.deepEqual((await pending.getByRole('button').allInnerTexts()).map((s) => s.trim()), ['Mark Cleared', 'Mark Deposited', 'Mark Bounced', 'Cancel Payment']);
     await pending.getByRole('button', { name: 'Mark Cleared' }).click();
     await sp.getByTestId('clear-modal').getByRole('button', { name: 'Mark Cleared' }).click();
     await toast(sp, /cleared/);
@@ -285,7 +285,7 @@ test('Pending Payments: Cancel offered per row; ticked rows that leave the list 
   const table = page.getByTestId('pending-table');
   await table.getByText('PK-WIRE').waitFor();
   const row = table.locator('tbody tr', { hasText: 'PK-CHQ' });
-  assert.deepEqual((await row.getByRole('button').allInnerTexts()).map((s) => s.trim()), ['Mark Cleared', 'Mark Bounced', 'Cancel Payment']);
+  assert.deepEqual((await row.getByRole('button').allInnerTexts()).map((s) => s.trim()), ['Mark Cleared', 'Mark Deposited', 'Mark Bounced', 'Cancel Payment']);
   await page.getByLabel('Select all').check();
   await page.getByRole('button', { name: /Mark selected as Cleared \(2/ }).waitFor();
   await page.getByLabel('Payment method').selectOption('bank_transfer');

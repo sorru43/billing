@@ -56,7 +56,7 @@ function InvoicePayments({ inv, onChange }) {
                   <td className={`px-3 py-2 text-right font-semibold ${p.amount < 0 ? 'text-red-600' : 'text-gray-900'}`}>{money(p.amount)}</td>
                   <td className="px-3 py-2 text-right text-gray-700">{p.status === 'cleared' && p.amount > 0 ? money(p.appliedHere) : '—'}</td>
                   <td className="px-3 py-2">
-                    <PaymentStatusBadge status={p.status} />
+                    <PaymentStatusBadge status={p.status} depositedAt={p.depositedAt} />
                     {p.status === 'cleared' && p.clearedAt && <span className="block text-[11px] text-gray-400">{formatDate(p.clearedAt)}</span>}
                     {(p.status === 'bounced' || p.status === 'cancelled') && (
                       <span className="block text-[11px] text-gray-500">{[p.bouncedAt && formatDate(p.bouncedAt), p.bounceReason].filter(Boolean).join(' · ')}</span>

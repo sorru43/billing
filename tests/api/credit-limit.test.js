@@ -79,6 +79,44 @@ describe('customer credit limit', () => {
   });
 });
 
+describe('customer list: Credit used % and the near-limit filter', () => {
+  test('percent used per customer as on its credit status; the filter keeps 90% and over, most used first', async () => {
+    const tag = `NearList ${Date.now()}`;
+    const half = await limited('amount', 1000, `${tag} Half`);
+    await fx.invoice(admin, { customer: half, product: prod, amount: 500 });
+    const near = await limited('amount', 1000, `${tag} Near`);
+    await fx.invoice(admin, { customer: near, product: prod, amount: 900 });
+    const over = await limited('amount', 1000, `${tag} Over`);
+    await fx.invoice(admin, { customer: over, product: prod, amount: 800 });
+    // the limit lowered under what is already owed: 160%
+    expectStatus(await admin.put(`/customers/${over.id}`, { name: over.name, creditLimitType: 'amount', creditLimitValue: 500 }), 200);
+    const count = await limited('invoice_count', 2, `${tag} Count`);
+    await fx.invoice(admin, { customer: count, product: prod, amount: 10 });
+    await fx.invoice(admin, { customer: count, product: prod, amount: 10 });
+    const credit = await limited('amount', 1000, `${tag} Credit`); // only a credit balance: 0%, not below
+    await srv.db.query(`UPDATE customers SET credit_balance = 50 WHERE id = $1`, [credit.id]);
+    const none = await fx.customer(admin, { name: `${tag} None` });
+    await fx.invoice(admin, { customer: none, product: prod, amount: 5000 });
+
+    const all = expectStatus(await admin.get('/customers', { search: tag, limit: 50 }), 200).data.customers;
+    const pct = Object.fromEntries(all.map((c) => [c.name.slice(tag.length + 1), c.creditUsedPercent]));
+    assert.deepEqual(pct, { Half: 50, Near: 90, Over: 160, Count: 100, Credit: 0, None: null });
+    for (const c of [half, near, over, count, credit]) {
+      const st = expectStatus(await admin.get(`/customers/${c.id}/credit-status`), 200).data;
+      assert.equal(pct[c.name.slice(tag.length + 1)], st.usedPercent, `${c.name}: list and credit status agree`);
+    }
+
+    const r = expectStatus(await admin.get('/customers', { search: tag, credit: 'near', limit: 50 }), 200).data;
+    assert.deepEqual(r.customers.map((c) => c.name.slice(tag.length + 1)), ['Over', 'Count', 'Near']);
+    assert.equal(r.pagination.total, 3);
+    // paying it down takes a customer off the list
+    const [inv] = (await admin.get('/invoices', { search: near.name })).data.invoices;
+    expectStatus(await admin.post(`/customers/${near.id}/payments`, { amount: 100, paymentMethod: 'cash', invoiceId: inv.id }), 200, 'pay 100');
+    const after = expectStatus(await admin.get('/customers', { search: tag, credit: 'near' }), 200).data.customers;
+    assert.deepEqual(after.map((c) => c.name.slice(tag.length + 1)), ['Over', 'Count']);
+  });
+});
+
 describe('the check on invoices (default: admin approval)', () => {
   test('count limit 3: the 4th open invoice is refused; staff may ask an admin, an admin may approve with a reason', async () => {
     await rules('approval');

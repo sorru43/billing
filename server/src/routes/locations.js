@@ -75,8 +75,8 @@ r.get('/', requirePerm('locations', 'view'), h(async (req, res) => {
 
 // Turned-on locations for pickers (invoice, receiving, returns, purchase orders, product form).
 r.get('/options', h(async (req, res) => {
-  const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid'].some((s) => can(req, s, 'view'))
-    || can(req, 'invoices', 'create');
+  const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid', 'expenses', 'staff'].some((s) => can(req, s, 'view'))
+    || can(req, 'invoices', 'create') || can(req, 'expenses', 'create');
   if (!allowed) return fail(res, 403, 'You do not have permission to do this');
   const { rows } = await query(
     `SELECT id, code, name, type, can_sell, is_default FROM locations WHERE status ORDER BY is_default DESC, lower(name)`,
@@ -192,10 +192,13 @@ r.delete('/:id', requirePerm('locations', 'delete'), h(async (req, res) => {
            OR EXISTS (SELECT 1 FROM receivings WHERE location_id = $1)
            OR EXISTS (SELECT 1 FROM returns WHERE location_id = $1)
            OR EXISTS (SELECT 1 FROM purchase_orders WHERE location_id = $1)
-           OR EXISTS (SELECT 1 FROM stock_transfers WHERE from_location_id = $1 OR to_location_id = $1) AS used`,
+           OR EXISTS (SELECT 1 FROM stock_transfers WHERE from_location_id = $1 OR to_location_id = $1)
+           OR EXISTS (SELECT 1 FROM expenses WHERE location_id = $1)
+           OR EXISTS (SELECT 1 FROM staff WHERE location_id = $1)
+           OR EXISTS (SELECT 1 FROM recurring_expenses WHERE location_id = $1) AS used`,
       [req.params.id],
     )).rows[0].used;
-    if (used) return { status: 422, message: 'This location has stock history. Turn it off instead of deleting it.' };
+    if (used) return { status: 422, message: 'This location has history (stock, documents, staff or expenses). Turn it off instead of deleting it.' };
     await client.query(`DELETE FROM product_stock WHERE location_id = $1`, [req.params.id]);
     await client.query(`UPDATE users SET location_id = NULL WHERE location_id = $1`, [req.params.id]);
     await client.query(`DELETE FROM locations WHERE id = $1`, [req.params.id]);

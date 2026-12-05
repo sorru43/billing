@@ -433,21 +433,19 @@ export default function Reports() {
             <form onSubmit={handleApplyCustom} className="bg-purple-50/50 p-4 rounded-xl border border-purple-200 flex flex-wrap items-end gap-3">
               <div className="w-44">
                 <label className="block text-xs font-medium text-gray-700 mb-1">From Date</label>
-                <input
-                  type="date"
+                <DateInput
                   value={customFrom}
-                  onChange={(e) => setCustomFrom(e.target.value)}
+                  onChange={setCustomFrom}
                   className="w-full text-xs px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-purple-600"
                   required
                 />
               </div>
               <div className="w-44">
                 <label className="block text-xs font-medium text-gray-700 mb-1">To Date</label>
-                <input
-                  type="date"
+                <DateInput
                   min={customFrom}
                   value={customUntil}
-                  onChange={(e) => setCustomUntil(e.target.value)}
+                  onChange={setCustomUntil}
                   className="w-full text-xs px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-purple-600"
                   required
                 />

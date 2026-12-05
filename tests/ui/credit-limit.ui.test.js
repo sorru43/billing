@@ -42,6 +42,35 @@ const customerWithLimit = async (name, type, value) => {
   return c;
 };
 
+test('customer list: Credit Used column and the "Over / near limit" filter', async () => {
+  const tag = `UI Near ${Date.now()}`;
+  const near = await customerWithLimit(`${tag} Near`, 'amount', 1000);
+  await fx.invoice(api, { customer: near, product: prod, amount: 960 });
+  const low = await customerWithLimit(`${tag} Low`, 'amount', 1000);
+  await fx.invoice(api, { customer: low, product: prod, amount: 100 });
+  await fx.customer(api, { name: `${tag} Free` });
+
+  await page.goto(`${srv.url}/admin/customers`);
+  await page.getByPlaceholder(/Search/).first().fill(tag);
+  await page.waitForFunction((n) => document.querySelectorAll('tbody tr').length === 3
+    && [...document.querySelectorAll('tbody tr')].every((tr) => tr.innerText.includes(n)), tag);
+  const cell = (name) => page.locator('tbody tr', { hasText: name }).getByTestId('credit-used');
+  assert.equal((await cell(`${tag} Near`).innerText()).trim(), '96%');
+  assert.equal((await cell(`${tag} Low`).innerText()).trim(), '10%');
+  assert.equal(await cell(`${tag} Free`).count(), 0, 'no limit: a dash, no bar');
+
+  await page.getByLabel('Credit limit').selectOption('near');
+  // only the near-limit customer is left (the loading row is not a customer row)
+  await page.waitForFunction((n) => {
+    const rows = [...document.querySelectorAll('tbody tr')];
+    return rows.length === 1 && rows[0].innerText.includes(n);
+  }, `${tag} Near`);
+  assert.match(page.url(), /credit=near/);
+  await page.reload();
+  assert.equal(await page.getByLabel('Credit limit').inputValue(), 'near', 'kept in the address');
+  noProblems();
+});
+
 // New Invoice: customer, one box ($60), Next, Not Paid, Done.
 async function editCustomer(p, name) {
   await p.goto(`${srv.url}/admin/customers`);

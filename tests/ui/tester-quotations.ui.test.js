@@ -773,6 +773,8 @@ test('R3: phone width (390 x 844): the product list stays on screen, opens upwar
       if (box) assert.ok(Math.abs(box.top - (inp.bottom + 4)) <= 2 || Math.abs(box.bottom - (inp.top - 4)) <= 2, `${name}: after scroll ${JSON.stringify({ inp, box })}`);
       // 3. something above grows (as the credit bar loading would): the list follows
       const beforeShift = inp;
+      // scroll anchoring would otherwise hold the box still when the page has scrolled
+      await phone.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
       await phone.evaluate((sel) => { const d = document.createElement('div'); d.id = 'qa-shift'; d.style.height = '90px'; document.querySelector(sel).closest('.overflow-x-auto').before(d); }, BOX);
       await phone.waitForTimeout(300);
       inp = await inputBox(0);

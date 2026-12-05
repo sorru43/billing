@@ -169,6 +169,27 @@ test('without Staff view: no salary rows, no Staff link', async () => {
   noProblems(clerkPage);
 });
 
+test('Location: picked on an expense once there are two locations, shown in the list and filtered by', async () => {
+  const shop = expectStatus(await api.post('/locations', { code: 'EXPSHOP', name: 'Exp UI Shop', type: 'shop' }), 201, 'location').data;
+  await go('/admin/expenses');
+  await page.getByRole('button', { name: 'Add Expense' }).click();
+  const form = page.getByTestId('expense-form');
+  await form.getByLabel('Category').selectOption({ label: 'Repairs & Maintenance' });
+  await form.getByLabel('Amount').fill('45');
+  await form.getByLabel('What for').fill('Shop door fix UI');
+  await form.getByLabel('Location').selectOption({ label: 'Exp UI Shop' });
+  await form.getByRole('button', { name: /Create|Save/ }).click();
+  await toast(page, /Expense EXP_\d+ saved/);
+  const r = row(page, 'Shop door fix UI');
+  await r.getByTestId('expense-location').waitFor();
+  assert.equal(await r.getByTestId('expense-location').innerText(), 'Exp UI Shop');
+  await page.getByLabel('Location').selectOption({ label: 'Exp UI Shop' });
+  await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1 && document.querySelector('tbody tr').innerText.includes('Shop door fix UI'));
+  const e = (await api.get('/expenses', { search: 'Shop door fix UI' })).data.expenses[0];
+  assert.equal(e.locationId, shop.id);
+  noProblems();
+});
+
 test('phone width (390 px): Expenses and the Add Expense form fit', async () => {
   const phone = await newPage(browser, { viewport: { width: 390, height: 844 } });
   try {

@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { Copy, Eye, Pencil, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { Avatar, ListToolbar, PageHeader, Pagination, Row, Table, TableState } from '../components/ui.jsx';
+import { Avatar, DateInput, ListToolbar, PageHeader, Pagination, Row, Table, TableState } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
 
 // Quotations (Module 6, server routes/quotations.js): made like an invoice, they change no stock or balance.
@@ -78,11 +78,11 @@ export default function Quotations() {
           </div>
           <label className="flex items-center gap-1 text-xs text-gray-600">
             From
-            <input type="date" aria-label="From date" value={list.filter('from')} onChange={(e) => list.setFilter('from', e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
+            <DateInput aria-label="From date" value={list.filter('from')} onChange={(v) => list.setFilter('from', v)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
           </label>
           <label className="flex items-center gap-1 text-xs text-gray-600">
             To
-            <input type="date" aria-label="To date" value={list.filter('to')} onChange={(e) => list.setFilter('to', e.target.value)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
+            <DateInput aria-label="To date" value={list.filter('to')} onChange={(v) => list.setFilter('to', v)} className="border border-gray-300 rounded-md px-2 py-1.5 text-sm" />
           </label>
         </div>
       </ListToolbar>

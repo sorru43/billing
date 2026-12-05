@@ -147,6 +147,11 @@ export default function PendingPayments() {
                     <span className={p.daysPending >= 14 ? 'text-red-600 font-semibold' : p.daysPending >= 7 ? 'text-amber-700 font-semibold' : ''}>
                       {p.daysPending}
                     </span>
+                    {p.depositedAt && (
+                      <span className="block text-[11px] text-amber-800 whitespace-nowrap" data-testid="deposited-note">
+                        {t('pay.deposited', 'deposited')} {formatDate(p.depositedAt)}
+                      </span>
+                    )}
                   </td>
                   <td className={`${td} text-right font-semibold text-gray-950`}>{money(p.amount)}</td>
                   <td className={td}>

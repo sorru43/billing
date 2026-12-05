@@ -4,6 +4,7 @@ import { DollarSign, Calendar, FileText } from 'lucide-react';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons, paymentSummary } from './PaymentMethods.jsx';
 import { api } from '../api.js';
 import { useMoney } from '../auth.jsx';
+import { DateInput } from './ui.jsx';
 
 
 export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onDone }) {
@@ -194,11 +195,10 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
               <label className="block text-xs font-semibold text-gray-700 mb-1 flex items-center gap-1">
                 <Calendar size={13} /> Payment Date
               </label>
-              <input
-                type="date"
+              <DateInput
                 required
                 value={paymentDate}
-                onChange={(e) => setPaymentDate(e.target.value)}
+                onChange={setPaymentDate}
                 className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-600"
               />
             </div>
