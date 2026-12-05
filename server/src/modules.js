@@ -54,6 +54,15 @@ export const MODULE_GROUPS = [
     ],
   },
   {
+    // Expenses (Module 2). Edit also covers paying due expenses and the expense categories. Salary
+    // entries and amounts are only for roles with Staff view.
+    moduleName: 'Expenses',
+    children: [
+      { slug: 'expenses', moduleName: 'Expenses', note: 'Edit also covers paying due expenses and managing categories. Salaries need Staff view too.' },
+      { slug: 'staff', moduleName: 'Staff & salaries', note: 'Staff list and weekly salaries. View also shows salary entries in Expenses.' },
+    ],
+  },
+  {
     // One row per report. View = open it on screen, "Send by Email" (create) = email it as PDF + CSV.
     // Reports are never stored, so there is nothing to edit or delete. auth.js derives "reports"
     // view / create (the Reports page itself) from these rows.
@@ -69,6 +78,7 @@ export const MODULE_GROUPS = [
       { slug: 'report_price_list', moduleName: 'Price list', actions: ['view', 'create'] },
       { slug: 'report_cheques', moduleName: 'Cheque register', actions: ['view', 'create'] },
       { slug: 'report_overrides', moduleName: 'Sales rule overrides', actions: ['view', 'create'] },
+      { slug: 'report_expenses', moduleName: 'Expenses & salaries', actions: ['view', 'create'], note: 'The salary report also needs Staff view.' },
     ],
   },
   {
@@ -99,4 +109,8 @@ export const REPORT_SLUGS = {
   'price-list': 'report_price_list',
   cheques: 'report_cheques',
   overrides: 'report_overrides',
+  expenses: 'report_expenses',
+  salaries: 'report_expenses',
+  // owner only: no role row, so only admins have it
+  profit: 'report_profit',
 };

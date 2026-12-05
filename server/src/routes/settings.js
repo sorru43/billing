@@ -15,6 +15,7 @@ import { SOURCES } from '../barcodeProviders.js';
 import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
 import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
 import { quotationSettings } from '../quotes.js';
+import { expenseSettings } from '../expenses.js';
 
 const r = Router();
 
@@ -137,6 +138,21 @@ r.put('/quotation', requirePerm('settings', 'edit'), h(async (req, res) => {
   const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
   await setSetting('quotation', { ...(await quotationSettings()), ...given });
   ok(res, await quotationSettings(), 'Quotation settings saved');
+}));
+
+// Expenses (Module 2): the day a salary week starts and the day salaries are paid (1 = Monday … 7 =
+// Sunday). Anyone signed in may read it; settings editors change it. Fields left out keep their value.
+r.get('/expenses', h(async (req, res) => {
+  ok(res, await expenseSettings());
+}));
+
+r.put('/expenses', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const weekday = z.coerce.number({ message: 'Pick a day of the week' }).int('Pick a day of the week').min(1, 'Pick a day of the week').max(7, 'Pick a day of the week');
+  const b = validate(z.object({ salaryWeekStart: weekday.optional(), salaryPayDay: weekday.optional() }), req.body, res);
+  if (!b) return;
+  const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  await setSetting('expenses', { ...(await expenseSettings()), ...given });
+  ok(res, await expenseSettings(), 'Expense settings saved');
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may

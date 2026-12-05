@@ -100,6 +100,7 @@ export function CompanySettings() {
       <SalesRulesSettings editable={editable} />
       <LicenceTypesSettings editable={editable} />
       <QuotationSettings editable={editable} />
+      <ExpenseSettings editable={editable} />
       <PrintSettings editable={editable} />
       <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
@@ -342,6 +343,59 @@ function QuotationSettings({ editable }) {
               <input type="checkbox" checked={s.allowConvertWhenSent} onChange={(e) => setS({ ...s, allowConvertWhenSent: e.target.checked })} className="h-4 w-4 accent-purple-600" />
               Allow Convert to Invoice on a sent quotation (before it is approved)
             </label>
+          </fieldset>
+          {editable && (
+            <div className="flex justify-end">
+              <SubmitButton isLoading={saving} mode="edit" />
+            </div>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
+
+// Expenses (Module 2): the day a salary week starts and the day salaries are paid (each staff member's
+// weekly salary becomes due on that day).
+const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function ExpenseSettings({ editable }) {
+  const [s, setS] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.get('/settings/expenses').then((r) => setS(r.data)).catch((e) => toast.error(e.message));
+  }, []);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const r = await api.put('/settings/expenses', s);
+      setS(r.data);
+      toast.success(r.message);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="expense-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-1">Expenses</h3>
+      <p className="text-sm text-gray-500 mb-4">Each active staff member's weekly salary becomes a Due expense once a week, on the pay day.</p>
+      {s === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <form onSubmit={save} className="space-y-4">
+          <fieldset disabled={!editable || saving} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="The salary week starts on" htmlFor="ex-week-start">
+              <select id="ex-week-start" value={s.salaryWeekStart} onChange={(e) => setS({ ...s, salaryWeekStart: Number(e.target.value) })} className={`${inputCls} bg-white`}>
+                {WEEKDAY_NAMES.map((d, i) => <option key={d} value={i + 1}>{d}</option>)}
+              </select>
+            </Field>
+            <Field label="Salaries are paid on" htmlFor="ex-pay-day">
+              <select id="ex-pay-day" value={s.salaryPayDay} onChange={(e) => setS({ ...s, salaryPayDay: Number(e.target.value) })} className={`${inputCls} bg-white`}>
+                {WEEKDAY_NAMES.map((d, i) => <option key={d} value={i + 1}>{d}</option>)}
+              </select>
+            </Field>
           </fieldset>
           {editable && (
             <div className="flex justify-end">

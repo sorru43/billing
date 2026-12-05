@@ -1,6 +1,6 @@
 // Independent QA for Module 6 in a headless browser: New Quotation / edit, the quotation page per status and
 // role, Approve / Reject / Extend modals, Duplicate, Delete, the list, Convert to Invoice, the invoice's link
-// back, Settings → Quotations, email failure, phone width. Own database billing_autotest_qa_quote_ui_r2, port 3758.
+// back, Settings → Quotations, email failure, phone width. Own database billing_autotest_qa_quote_ui_r3, port 3756.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus, today, daysAgo } from '../lib/harness.js';
@@ -28,7 +28,7 @@ const ROLES = {
 };
 
 before(async () => {
-  srv = await startServer({ name: 'billing_autotest_qa_quote_ui_r2', port: 3758 });
+  srv = await startServer({ name: 'billing_autotest_qa_quote_ui_r3', port: 3756 });
   api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   widget = await fx.product(api, { name: 'QAU Widget', price: 10, quantity: 500 });
   gadget = await fx.product(api, { name: 'QAU Gadget', price: 20, quantity: 500 });
@@ -664,4 +664,205 @@ test('R2: view-only users get no Email button; a converted quote whose invoice i
   await state.getByText(/no longer in the app/).waitFor();
   assert.equal(await state.getByRole('link', { name: inv.invoiceNumber }).count(), 0, 'no dead link on the page');
   noProblems();
+});
+
+// ---- round 3 -------------------------------------------------------------------------------------------
+
+const swapRow = async (pg, i, name) => {
+  await pg.getByPlaceholder('Search name or scan barcode...').nth(i).fill(name);
+  await pg.getByRole('button', { name: new RegExp(name) }).first().click();
+};
+
+test('R3: swapping the product on a saved discounted / taxed line — Edit Invoice and Edit Quotation start the new product clean', async () => {
+  const c = await fx.customer(api, { name: 'QAU R3 Swap Edit Co' });
+  const inv = expectStatus(await api.post('/invoices', {
+    invoiceDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling',
+    items: [{ productId: widget.id, quantity: 4, rate: 10, discount: 4, taxRate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  await go(`/admin/invoices/edit/${inv.id}`);
+  await page.getByTestId('line-extras').first().waitFor();
+  await swapRow(page, 0, 'QAU Gadget');
+  await page.waitForFunction(() => document.querySelectorAll('tbody tr input[type="number"]')[1]?.value === '20');
+  assert.equal(await page.getByTestId('line-extras').count(), 0, 'invoice edit: no extras on the new product');
+  assert.equal(await lineAmount(page), '$80.00');
+  await page.getByRole('button', { name: /Save Changes/ }).click();
+  await toast(page, /updated|Invoice/);
+  await page.waitForURL(/\/admin\/invoices\/view\//);
+  const after = (await api.get(`/invoices/${inv.id}`)).data;
+  assert.deepEqual([after.items[0].name, Number(after.items[0].discount), Number(after.items[0].taxRate), Number(after.total)], ['QAU Gadget', 0, 0, 80]);
+
+  const q = expectStatus(await api.post('/quotations', {
+    quoteDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling',
+    items: [{ productId: widget.id, quantity: 4, rate: 10, discount: 4, taxRate: 10 }, { productId: gadget.id, quantity: 1, rate: 20, discount: 2 }],
+  }), 201).data;
+  await go(`/admin/quotations/edit/${q.id}`);
+  await page.getByTestId('line-extras').first().waitFor();
+  await swapRow(page, 0, 'QAU Rare');
+  await page.waitForFunction(() => document.querySelectorAll('tbody tr input[type="number"]')[1]?.value === '40');
+  assert.equal(await page.getByTestId('line-extras').count(), 1, 'only the untouched Gadget line keeps its discount');
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await toast(page, /updated/);
+  const qa = await getQ(q);
+  assert.deepEqual(qa.items.map((it) => [it.name, Number(it.discount), Number(it.taxRate)]), [['QAU Rare', 0, 0], ['QAU Gadget', 2, 0]]);
+  assert.equal(qa.total, 178); // 4*40 + 20 - 2
+  noProblems();
+});
+
+test('R3: the Quotations list shows a deleted invoice as "(no longer in the app)" without a link', async () => {
+  const c = await fx.customer(api, { name: 'QAU R3 Gone List Co' });
+  const q = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
+  await setStatus(q, 'approved');
+  const inv = expectStatus(await api.post('/invoices', {
+    invoiceDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling', quotationId: q.id,
+    items: [{ productId: widget.id, quantity: 1, rate: 10 }], payment: { isNotPaid: true },
+  }), 201).data;
+  expectStatus(await api.del(`/invoices/${inv.id}`), 200);
+  await go('/admin/quotations');
+  await page.getByPlaceholder(/Search by quotation/).fill('QAU R3 Gone List Co');
+  const row = page.locator('tbody tr', { hasText: q.quoteNumber });
+  await row.getByText(`${inv.invoiceNumber} (no longer in the app)`).waitFor();
+  assert.equal(await row.getByRole('link', { name: inv.invoiceNumber }).count(), 0);
+  noProblems();
+});
+
+test('R3: phone width (390 x 844): the product list stays on screen, opens upward near the bottom, follows its box', async () => {
+  const phone = await newPage(browser, { viewport: { width: 390, height: 844 } });
+  const BOX = 'input[placeholder="Search name or scan barcode..."]';
+  const listBox = () => phone.evaluate(() => {
+    const el = [...document.querySelectorAll('div.fixed.z-30')].find((d) => d.querySelector('button, p'));
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) };
+  });
+  const inputBox = (i) => phone.evaluate(([sel, n]) => {
+    const r = document.querySelectorAll(sel)[n].getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left) };
+  }, [BOX, i]);
+  // the page scrolls inside its layout container on a phone (window.scrollY stays 0): scroll whatever scrolls
+  const scrollBy = (i, dy) => phone.evaluate(([sel, n, d]) => {
+    let el = document.querySelectorAll(sel)[n];
+    while (el && !(el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+    (el || document.scrollingElement).scrollBy(0, d);
+  }, [BOX, i, dy]);
+  const settle = () => phone.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const report = {};
+  const offRight = [];
+  try {
+    await loginUI(phone, srv.url, ADMIN.email, ADMIN.password);
+    for (const [name, url, heading] of [['invoice', '/admin/invoices/create-invoice', /New Invoice/], ['quote', '/admin/quotations/create', /New Quotation/]]) {
+      await phone.goto(`${srv.url}${url}`);
+      await phone.getByRole('heading', { name: heading }).waitFor();
+      // 1. first row: opens below, inside the screen top to bottom
+      await phone.locator(BOX).first().click();
+      await phone.keyboard.type('QAU');
+      await phone.getByRole('button', { name: /QAU Widget/ }).first().waitFor();
+      await settle();
+      let inp = await inputBox(0);
+      let box = await listBox();
+      report[`${name} first row`] = { inp, box };
+      await shot(phone, `qa-r3-phone-${name}-list`);
+      assert.ok(box.top >= 0 && box.bottom <= 844, `${name}: vertical ${JSON.stringify({ inp, box })}`);
+      assert.ok(box.top >= inp.bottom || box.bottom <= inp.top, `${name}: list covers its box ${JSON.stringify({ inp, box })}`);
+      if (box.left < 0 || box.right > 390) offRight.push(`${name}: list spans x ${box.left}..${box.right} on a 390 px screen`);
+      // 2. the page scrolls: the list follows its box
+      await scrollBy(0, 60);
+      await phone.waitForTimeout(700);
+      inp = await inputBox(0);
+      box = await listBox();
+      report[`${name} scrolled`] = { inp, box };
+      if (box) assert.ok(Math.abs(box.top - (inp.bottom + 4)) <= 2 || Math.abs(box.bottom - (inp.top - 4)) <= 2, `${name}: after scroll ${JSON.stringify({ inp, box })}`);
+      // 3. something above grows (as the credit bar loading would): the list follows
+      const beforeShift = inp;
+      await phone.evaluate((sel) => { const d = document.createElement('div'); d.id = 'qa-shift'; d.style.height = '90px'; document.querySelector(sel).closest('.overflow-x-auto').before(d); }, BOX);
+      await phone.waitForTimeout(300);
+      inp = await inputBox(0);
+      assert.ok(Math.abs(inp.top - beforeShift.top) >= 30, `${name}: the box did not move (${beforeShift.top} → ${inp.top}), shift not exercised`);
+      box = await listBox();
+      report[`${name} shifted`] = { inp, box };
+      if (box) assert.ok(Math.abs(box.top - (inp.bottom + 4)) <= 2 || Math.abs(box.bottom - (inp.top - 4)) <= 2, `${name}: after shift ${JSON.stringify({ inp, box })}`);
+      await phone.evaluate(() => document.getElementById('qa-shift')?.remove());
+      await phone.locator('h1').click();
+      // 4. a row near the bottom of the screen: opens upward, still on screen, and can be picked from
+      for (let k = 0; k < 3; k++) await phone.getByRole('button', { name: /Add New Row/ }).click();
+      const last = (await phone.locator(BOX).count()) - 1;
+      await phone.locator(BOX).nth(last).scrollIntoViewIfNeeded();
+      const r0 = await inputBox(last);
+      await scrollBy(last, r0.bottom - (844 - 70));
+      await phone.waitForTimeout(700);
+      const r1 = await inputBox(last);
+      await phone.mouse.click(r1.left + 20, r1.top + 10); // tap it where it is (no auto-scroll)
+      await phone.keyboard.type('QAU');
+      await phone.getByRole('button', { name: /QAU Widget/ }).first().waitFor();
+      await settle();
+      inp = await inputBox(last);
+      box = await listBox();
+      report[`${name} near bottom`] = { inp, box };
+      await shot(phone, `qa-r3-phone-${name}-up`);
+      assert.ok(box.top >= 0 && box.bottom <= 844, `${name}: near bottom, vertical ${JSON.stringify({ inp, box })}`);
+      if (844 - inp.bottom - 8 < 160) assert.ok(box.bottom <= inp.top, `${name}: should open upward ${JSON.stringify({ inp, box })}`);
+      await phone.getByRole('button', { name: /QAU Gadget/ }).first().click();
+      await phone.waitForFunction(([sel, i]) => document.querySelectorAll(sel)[i]?.value === 'QAU Gadget', [BOX, last]);
+      assert.ok((await sideScroll(phone)) <= 1, `${name}: sideways page scroll`);
+    }
+    noProblems(phone);
+    assert.deepEqual(offRight, [], `the product list runs off the side of the screen: ${JSON.stringify(report)}`);
+  } finally {
+    await phone.close();
+  }
+});
+
+test('R3: phone width: the product list follows its box when the credit bar loads above it (slow network)', async () => {
+  const c = await fx.customer(api, { name: 'QAU R3 Slow Credit Co' });
+  expectStatus(await api.put(`/customers/${c.id}`, { name: c.name, creditLimitType: 'amount', creditLimitValue: 500 }), 200);
+  const phone = await newPage(browser, { viewport: { width: 390, height: 844 } });
+  const BOX = 'input[placeholder="Search name or scan barcode..."]';
+  const where = () => phone.evaluate((sel) => {
+    const i = document.querySelector(sel).getBoundingClientRect();
+    const el = [...document.querySelectorAll('div.fixed.z-30')].find((d) => d.querySelector('button, p'));
+    const b = el?.getBoundingClientRect();
+    return { inp: { top: Math.round(i.top), bottom: Math.round(i.bottom) }, box: b ? { top: Math.round(b.top), bottom: Math.round(b.bottom) } : null };
+  }, BOX);
+  const results = {};
+  try {
+    await loginUI(phone, srv.url, ADMIN.email, ADMIN.password);
+    // the credit-status answer arrives late, as on a slow phone connection
+    await phone.route('**/api/customers/*/credit-status', async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+    for (const [name, url, heading] of [['invoice', '/admin/invoices/create-invoice', /New Invoice/], ['quote', '/admin/quotations/create', /New Quotation/]]) {
+      await phone.goto(`${srv.url}${url}`);
+      await phone.getByRole('heading', { name: heading }).waitFor();
+      await phone.getByPlaceholder(/Search saved customers/).fill('QAU R3 Slow');
+      await phone.getByRole('button', { name: /QAU R3 Slow Credit Co/ }).first().click();
+      await phone.locator(BOX).first().click();
+      await phone.keyboard.type('QAU');
+      await phone.getByRole('button', { name: /QAU Widget/ }).first().waitFor();
+      await phone.waitForTimeout(150);
+      const before = await where();
+      await phone.waitForTimeout(2500); // the credit bar has arrived
+      const after = await where();
+      await shot(phone, `qa-r3-phone-credit-${name}`);
+      results[name] = { before, after, moved: after.inp.top - before.inp.top };
+      if (after.box) {
+        const below = Math.abs(after.box.top - (after.inp.bottom + 4)) <= 2;
+        const above = Math.abs(after.box.bottom - (after.inp.top - 4)) <= 2;
+        assert.ok(below || above, `${name}: list not at its box after the credit bar loaded ${JSON.stringify(results[name])}`);
+      }
+      await phone.locator('h1').click();
+    }
+  } finally {
+    await phone.close();
+  }
+});
+
+test('R3 (record only): picking the same product again on a quoted line', async (t) => {
+  const c = await fx.customer(api, { name: 'QAU R3 Repick Co' });
+  const q = await apiQuote(quoteBody(c, [[widget, 4, 7.5, 2]]));
+  await setStatus(q, 'approved');
+  await go(`/admin/invoices/create-invoice?fromQuote=${q.id}`, P.converter);
+  await P.converter.getByTestId('line-extras').first().waitFor();
+  const before = await lineAmount(P.converter);
+  await P.converter.getByPlaceholder('Search name or scan barcode...').first().click();
+  await P.converter.getByRole('button', { name: /QAU Widget/ }).first().click();
+  await P.converter.waitForTimeout(300);
+  const rate = await P.converter.locator('tbody tr').first().locator('input[type="number"]').nth(1).inputValue();
+  t.diagnostic(`re-picked Widget on the quoted line: amount ${before} → ${await lineAmount(P.converter)}, price ${rate}, extras ${await P.converter.getByTestId('line-extras').count()}`);
 });

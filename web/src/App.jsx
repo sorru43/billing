@@ -33,6 +33,9 @@ import InvoiceCreate from './pages/InvoiceCreate.jsx';
 import InvoiceView from './pages/InvoiceView.jsx';
 import Quotations from './pages/Quotations.jsx';
 import QuotationView from './pages/QuotationView.jsx';
+import Expenses from './pages/Expenses.jsx';
+import Staff, { StaffView } from './pages/Staff.jsx';
+import { RecurringExpenses, ExpenseCategories } from './pages/ExpenseSetup.jsx';
 import Roles from './pages/Roles.jsx';
 import RolePermissions from './pages/RolePermissions.jsx';
 import Users from './pages/Users.jsx';
@@ -150,6 +153,11 @@ export default function App() {
               <Route path="quotations/create" element={g('quotations', <InvoiceCreate key="new-quote" kind="quote" />, 'create')} />
               <Route path="quotations/edit/:id" element={g('quotations', <InvoiceCreate key="edit-quote" kind="quote" />, 'edit')} />
               <Route path="quotations/view/:id" element={g('quotations', <QuotationView />)} />
+              <Route path="expenses" element={g('expenses', <Expenses />)} />
+              <Route path="expenses/staff" element={g('staff', <Staff />)} />
+              <Route path="expenses/staff/:id" element={g('staff', <StaffView />)} />
+              <Route path="expenses/recurring" element={g('expenses', <RecurringExpenses />)} />
+              <Route path="expenses/categories" element={g('expenses', <ExpenseCategories />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
               <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
               <Route
