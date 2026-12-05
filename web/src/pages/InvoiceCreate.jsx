@@ -902,6 +902,8 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   const editing = Boolean(editId);
   const [searchParams] = useSearchParams();
   const fromQuote = !isQuote && !editing ? searchParams.get('fromQuote') : null;
+  // fetched now so the payment step opens with Settings → Payments already known, not the defaults
+  usePaymentSettings();
   const [quoteInfo, setQuoteInfo] = useState(null); // converting: { id, number, customerId }
   const [validAuto, setValidAuto] = useState(null); // new quotation: its validity days while "Valid until" follows the date
   const [quoteValidity, setQuoteValidity] = useState(false); // Settings → Quotations: quotations expire (Valid until is required)

@@ -15,15 +15,12 @@ const localToday = () => new Date().toLocaleDateString('en-CA');
 
 // Approve / Reject (with an optional note: what the customer said), or Extend (admin: a new valid-until date).
 function DecideModal({ decide, quote, onClose, onDone }) {
-  const [note, setNote] = useState('');
-  const [date, setDate] = useState('');
-  const [busy, setBusy] = useState(false);
   // Extend: today or later, and not before the quote date
   const earliest = [localToday(), quote?.quoteDate || ''].sort().pop();
-  useEffect(() => {
-    setNote('');
-    setDate(earliest);
-  }, [decide, earliest]);
+  const [note, setNote] = useState('');
+  // mounted each time it opens, so it starts on the earliest day instead of a blank field
+  const [date, setDate] = useState(earliest);
+  const [busy, setBusy] = useState(false);
   if (!decide) return null;
   const extend = decide === 'extend';
   const title = extend ? `Extend ${quote.quoteNumber}` : `${decide === 'approved' ? 'Approve' : 'Reject'} ${quote.quoteNumber}`;

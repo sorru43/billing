@@ -38,7 +38,13 @@ export function useList(endpoint, key, filters = []) {
     load();
   }, [load]);
 
-  const set = (next) => setParams({ ...Object.fromEntries(extra), search, limit: String(limit), page: String(page), ...next });
+  // Built from the address bar, not this render's params: two changes before a re-render (a tab click,
+  // then a date typed straight away) would otherwise undo the first one.
+  const set = (next) => {
+    const live = new URLSearchParams(window.location.search);
+    const kept = filters.map((f) => [f, live.get(f) || '']).filter(([, v]) => v);
+    setParams({ ...Object.fromEntries(kept), search: live.get('search') || '', limit: live.get('limit') || '10', page: live.get('page') || '1', ...next });
+  };
   return {
     rows, meta, pagination, loading, reload: load, search, limit, page,
     setSearch: (v) => set({ search: v, page: '1' }),
