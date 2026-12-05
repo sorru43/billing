@@ -107,7 +107,7 @@ test('New Quotation: more than in stock is only noted; saving changes no stock; 
   noProblems();
 });
 
-test('the quotation page: Mark as sent, Edit, Approve with a note, then Convert to Invoice', async () => {
+test('the quotation page: Mark as sent, Edit, Approve with a note straight on to the invoice; then the quotation is gone', async () => {
   const c = await fx.customer(api, { name: 'QUI Convert Shop' });
   const q = await apiQuote(quoteBody(c, [[widget, 4, 8.5]]));
   await go(`/admin/quotations/view/${q.id}`);
@@ -125,14 +125,13 @@ test('the quotation page: Mark as sent, Edit, Approve with a note, then Convert 
   await page.getByRole('button', { name: 'Approve' }).click();
   await page.getByLabel('Decision note').fill('Approved by phone');
   await shot(page, 'quo-03-approve');
-  await page.getByRole('dialog').getByRole('button', { name: 'Approve' }).click();
-  await toast(page, /approved/);
-  await page.getByText('Approved by phone').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Edit' }).count(), 0, 'locked once approved');
-
   const before = await stockOf(widget);
-  await page.getByRole('button', { name: 'Convert to Invoice' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve and Make Invoice' }).click();
+  await toast(page, /approved/);
   await page.waitForURL(/create-invoice\?fromQuote=/);
+  const approved = (await api.get(`/quotations/${q.id}`)).data;
+  assert.equal(approved.status, 'approved');
+  assert.equal(approved.decisionNote, 'Approved by phone');
   await page.getByTestId('from-quote').waitFor();
   assert.match(await page.getByRole('heading', { level: 1 }).innerText(), new RegExp(`New Invoice from ${q.quoteNumber}`));
   await shot(page, 'quo-04-convert');
@@ -140,12 +139,12 @@ test('the quotation page: Mark as sent, Edit, Approve with a note, then Convert 
   await page.getByRole('button', { name: /^Not Paid/ }).first().click();
   await page.getByRole('button', { name: /^Done/ }).click();
   await page.waitForURL(/\/admin\/invoices\/view\//);
-  await page.getByTestId('from-quotation').getByText(q.quoteNumber).waitFor();
+  assert.equal(await page.getByTestId('from-quotation').innerText(), `From quotation ${q.quoteNumber}`);
   assert.equal(await stockOf(widget), before - 6);
-  await page.getByTestId('from-quotation').getByRole('link').click();
-  await page.waitForURL(/\/admin\/quotations\/view\//);
-  assert.match(await page.getByTestId('quote-state').innerText(), /Converted[\s\S]*Converted to invoice INV_\d+/);
-  assert.equal(await page.getByRole('button', { name: 'Convert to Invoice' }).count(), 0);
+  assert.equal((await api.get(`/quotations/${q.id}`)).status, 404, 'the quotation became the invoice');
+  await go('/admin/quotations');
+  await page.getByPlaceholder(/Search by quotation/).fill(q.quoteNumber);
+  await page.getByText('No quotations found').waitFor(); // not on the Quotations page
   noProblems();
 });
 
@@ -186,18 +185,22 @@ test('staff without price rights convert at the quoted price (the price box is l
   await staffPage.getByRole('button', { name: /^Not Paid/ }).first().click();
   await staffPage.getByRole('button', { name: /^Done/ }).click();
   await staffPage.waitForURL(/\/admin\/invoices\/view\//);
-  assert.equal((await api.get(`/quotations/${q.id}`)).data.status, 'converted');
+  assert.equal((await api.get(`/quotations/${q.id}`)).status, 404, 'converted: gone');
   noProblems(staffPage);
 });
 
-test('Reject, Duplicate, and an expired one: the admin extends it', async () => {
+test('Reject deletes it, Duplicate, and an expired one: the admin extends it', async () => {
+  const rj = await apiQuote(quoteBody(null, [[widget, 1, 10]]));
+  await go(`/admin/quotations/view/${rj.id}`);
+  await page.getByRole('button', { name: 'Reject' }).click();
+  await page.getByRole('dialog').getByText("This can't be undone").waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: 'Reject and Delete' }).click();
+  await toast(page, new RegExp(`${rj.quoteNumber} rejected and removed`));
+  await page.waitForURL(/\/admin\/quotations$/);
+  assert.equal((await api.get(`/quotations/${rj.id}`)).status, 404);
+
   const q = await apiQuote(quoteBody(null, [[widget, 1, 10]]));
   await go(`/admin/quotations/view/${q.id}`);
-  await page.getByRole('button', { name: 'Reject' }).click();
-  await page.getByLabel('Decision note').fill('Too expensive');
-  await page.getByRole('dialog').getByRole('button', { name: 'Reject' }).click();
-  await toast(page, /rejected/);
-  await page.getByText('Too expensive').waitFor();
   await page.getByRole('button', { name: 'Duplicate' }).click();
   await toast(page, new RegExp(`made from ${q.quoteNumber}`));
   await page.waitForFunction((n) => !location.pathname.endsWith(n), q.id);

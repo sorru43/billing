@@ -1,6 +1,7 @@
 // Module 6: quotations. Made like an invoice but touching nothing (stock, balance, credit), sent / approved /
-// rejected by hand, expired past their valid-until date (an admin extends them), duplicated, deleted, printed,
-// and converted once into an invoice that keeps the quoted prices.
+// rejected by hand (rejected deletes it), expired past their valid-until date (an admin extends them),
+// duplicated, deleted, printed, and converted once into an invoice that keeps the quoted prices and the
+// quotation's number (the quotation itself is then deleted).
 // Own database billing_autotest_quotations, port 3763.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -150,14 +151,23 @@ describe('status, edit, expiry, extend', () => {
     assert.ok(ap.decidedAt);
     assert.equal((await admin.put(`/quotations/${q.id}`, body(null, [[prod, 6, 10]]))).status, 422, 'approved is locked');
     assert.equal((await admin.get(`/quotations/${q.id}/edit`)).status, 422);
-    assert.equal((await setStatus(admin, q, 'rejected')).status, 422);
+    assert.equal((await setStatus(admin, q, 'sent')).status, 422);
   });
 
-  test('reject from draft; rejected can only be duplicated', async () => {
+  test('reject from draft or sent deletes the quotation', async () => {
     const q = await create(admin, body(null, [[prod, 1, 10]]));
-    assert.equal(expectStatus(await setStatus(admin, q, 'rejected', 'Too expensive'), 200).data.status, 'rejected');
-    assert.equal((await setStatus(admin, q, 'approved')).status, 422);
-    assert.equal((await admin.post(`/quotations/${q.id}/status`, { status: 'converted' })).status, 422, 'not a manual status');
+    const r = expectStatus(await setStatus(admin, q, 'rejected', 'Too expensive'), 200);
+    assert.equal(r.data, null);
+    assert.equal(r.message, `Quotation ${q.quoteNumber} rejected and removed`);
+    assert.equal((await admin.get(`/quotations/${q.id}`)).status, 404);
+    assert.equal((await setStatus(admin, q, 'approved')).status, 404);
+    assert.equal((await admin.get('/quotations', { search: q.quoteNumber })).data.quotations.length, 0, 'gone from the list');
+    const s = await create(admin, body(null, [[prod, 1, 10]]));
+    expectStatus(await setStatus(admin, s, 'sent'), 200);
+    expectStatus(await setStatus(admin, s, 'rejected'), 200);
+    assert.equal((await admin.get(`/quotations/${s.id}`)).status, 404);
+    const a = await create(admin, body(null, [[prod, 1, 10]]));
+    assert.equal((await admin.post(`/quotations/${a.id}/status`, { status: 'converted' })).status, 422, 'not a manual status');
   });
 
   test('past its valid-until date it expires; staff cannot extend; admin extends to today or later', async () => {
@@ -195,7 +205,7 @@ describe('status, edit, expiry, extend', () => {
 describe('duplicate, delete, print, email', () => {
   test('duplicate: a new draft dated today with the same lines; staff get today\'s prices', async () => {
     const q = await create(admin, body(null, [[prod, 2, 8, 1]], { quoteDate: daysAgo(4), notes: 'dup me' }));
-    expectStatus(await setStatus(admin, q, 'rejected'), 200);
+    expectStatus(await setStatus(admin, q, 'approved'), 200);
     const d = expectStatus(await admin.post(`/quotations/${q.id}/duplicate`), 201).data;
     assert.notEqual(d.quoteNumber, q.quoteNumber);
     assert.equal(d.status, 'draft');
@@ -206,7 +216,7 @@ describe('duplicate, delete, print, email', () => {
     assert.deepEqual(ds.items.map((it) => [it.quantity, it.rate, it.discount]), [[2, 10, 0]], 'list price, no discount');
   });
 
-  test('delete: needs the right; a converted one is kept', async () => {
+  test('delete: needs the right', async () => {
     const q = await create(admin, body(null, [[prod, 1, 10]]));
     assert.equal((await seller.del(`/quotations/${q.id}`)).status, 403);
     expectStatus(await admin.del(`/quotations/${q.id}`), 200);
@@ -254,7 +264,7 @@ describe('convert to invoice', () => {
     assert.equal((await seller.get(`/quotations/${q.id}/convert-draft`)).status, 403, 'no convert right');
   });
 
-  test('approved → invoice: quoted price kept for staff without price rights, stock deducted once, quote converted', async () => {
+  test('approved → invoice: quoted price kept for staff without price rights, stock deducted once, the quotation leaves', async () => {
     const c = await fx.customer(admin, { name: 'Quote Convert Shop' });
     const q = await create(admin, body(c, [[prod, 4, 8.25, 1]], { notes: 'agreed' }));
     expectStatus(await setStatus(admin, q, 'approved'), 200);
@@ -263,19 +273,15 @@ describe('convert to invoice', () => {
     const inv = r.data;
     assert.equal(Number(inv.total), 32);
     assert.equal(await stockOf(prod), before - 4);
-    const after = (await admin.get(`/quotations/${q.id}`)).data;
-    assert.equal(after.status, 'converted');
-    assert.equal(after.convertedInvoiceNumber, inv.invoiceNumber);
-    assert.equal(after.convertedInvoiceId, inv.id);
+    assert.equal((await admin.get(`/quotations/${q.id}`)).status, 404, 'deleted once the invoice is saved');
+    assert.equal((await admin.get('/quotations', { search: q.quoteNumber })).data.quotations.length, 0);
     const full = (await admin.get(`/invoices/${inv.id}`)).data;
-    assert.equal(full.quotationId, q.id);
     assert.equal(full.quotationNumber, q.quoteNumber);
     // once only
     const again = await converter.post('/invoices', invoiceFrom(q));
-    assert.equal(again.status, 422);
-    assert.match(again.message, /already converted/);
+    assert.equal(again.status, 404);
+    assert.match(again.message, /already become an invoice/);
     assert.equal(await stockOf(prod), before - 4);
-    assert.equal((await admin.del(`/quotations/${q.id}`)).status, 409, 'kept with its invoice');
   });
 
   test('a price that was not quoted is still refused; another customer is refused; no right is 403', async () => {
@@ -311,7 +317,7 @@ describe('convert to invoice', () => {
     }
     const rej = await create(admin, body(null, [[prod, 1, 10]]));
     expectStatus(await setStatus(admin, rej, 'rejected'), 200);
-    assert.match((await converter.post('/invoices', invoiceFrom(rej))).message, /only an approved quotation/);
+    assert.equal((await converter.post('/invoices', invoiceFrom(rej))).status, 404);
     const old = await create(admin, body(null, [[prod, 1, 10]], { quoteDate: daysAgo(10), validUntil: daysAgo(2) }));
     assert.match((await converter.post('/invoices', invoiceFrom(old))).message, /has expired/);
   });
@@ -321,7 +327,7 @@ describe('convert to invoice', () => {
     expectStatus(await setStatus(admin, q, 'approved'), 200);
     const before = await stockOf(prod);
     const [a, b] = await Promise.all([converter.post('/invoices', invoiceFrom(q)), admin.post('/invoices', invoiceFrom(q))]);
-    assert.deepEqual([a.status, b.status].sort(), [201, 422]);
+    assert.deepEqual([a.status, b.status].sort(), [201, 404]);
     assert.equal(await stockOf(prod), before - 1);
   });
 });

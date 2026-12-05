@@ -13,8 +13,9 @@ import { QuoteStatusBadge, OPEN_QUOTE } from './Quotations.jsx';
 const btn = 'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md cursor-pointer disabled:opacity-50';
 const localToday = () => new Date().toLocaleDateString('en-CA');
 
-// Approve / Reject (with an optional note: what the customer said), or Extend (admin: a new valid-until date).
-function DecideModal({ decide, quote, onClose, onDone }) {
+// Approve (with an optional note: what the customer said), Reject (deletes it), or Extend (admin: a new
+// valid-until date). `toInvoice`: approving goes straight on to the invoice.
+function DecideModal({ decide, quote, toInvoice, onClose, onDone }) {
   // Extend: today or later, and not before the quote date
   const earliest = [localToday(), quote?.quoteDate || ''].sort().pop();
   const [note, setNote] = useState('');
@@ -32,11 +33,10 @@ function DecideModal({ decide, quote, onClose, onDone }) {
         ? await api.post(`/quotations/${quote.id}/extend`, { validUntil: date })
         : await api.post(`/quotations/${quote.id}/status`, { status: decide, note });
       toast.success(r.message);
-      onDone();
       onClose();
+      onDone(decide);
     } catch (err) {
       toast.error(err.message);
-    } finally {
       setBusy(false);
     }
   };
@@ -49,18 +49,22 @@ function DecideModal({ decide, quote, onClose, onDone }) {
             <DateInput required min={earliest} value={date} onChange={setDate} aria-label="New valid until"
               className="mt-1 block border border-gray-300 rounded-md px-3 py-2 w-full" />
           </label>
+        ) : decide === 'rejected' ? (
+          <p className="text-sm text-gray-700">The quotation is deleted and leaves the Quotations page. This can't be undone.</p>
         ) : (
-          <label className="block text-sm text-gray-700">
-            Note (optional)
-            <textarea rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Decision note"
-              placeholder={decide === 'approved' ? 'e.g. Approved by phone' : 'e.g. Found a cheaper supplier'}
-              className="mt-1 block border border-gray-300 rounded-md px-3 py-2 w-full" />
-          </label>
+          <>
+            {toInvoice && <p className="text-sm text-gray-700">Then New Invoice opens with its lines. Once the invoice is saved, the quotation leaves the Quotations page.</p>}
+            <label className="block text-sm text-gray-700">
+              Note (optional)
+              <textarea rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Decision note"
+                placeholder="e.g. Approved by phone" className="mt-1 block border border-gray-300 rounded-md px-3 py-2 w-full" />
+            </label>
+          </>
         )}
         <div className="flex justify-end gap-2">
           <CancelButton onClick={onClose} />
           <button type="submit" disabled={busy} className={`${btn} ${decide === 'rejected' ? 'bg-red-600 hover:bg-red-700' : 'bg-purple-600 hover:bg-purple-700'} text-white`}>
-            {busy ? 'Saving...' : extend ? 'Extend' : decide === 'approved' ? 'Approve' : 'Reject'}
+            {busy ? 'Saving...' : extend ? 'Extend' : decide === 'rejected' ? 'Reject and Delete' : toInvoice ? 'Approve and Make Invoice' : 'Approve'}
           </button>
         </div>
       </form>
@@ -152,13 +156,16 @@ export default function QuotationView() {
               <button disabled={busy} onClick={() => setDecide('approved')} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
                 <Check size={16} /> Approve
               </button>
-              <button disabled={busy} onClick={() => setDecide('rejected')} className={`${btn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>
-                <X size={16} /> Reject
-              </button>
               <button onClick={() => navigate(`/admin/quotations/edit/${id}`)} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
                 <Pencil size={16} /> Edit
               </button>
             </>
+          )}
+          {/* rejecting deletes it, at any status (an approved one whose invoice never came too) */}
+          {mayEdit && can('quotations', 'delete') && (
+            <button disabled={busy} onClick={() => setDecide('rejected')} className={`${btn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>
+              <X size={16} /> Reject
+            </button>
           )}
           {isAdmin && (open || q.status === 'expired') && (
             <button disabled={busy} onClick={() => setDecide('extend')} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
@@ -175,7 +182,7 @@ export default function QuotationView() {
               <FileOutput size={16} /> Convert to Invoice
             </button>
           )}
-          {can('quotations', 'delete') && q.status !== 'converted' && (
+          {can('quotations', 'delete') && (
             <button disabled={busy} onClick={remove} className={`${btn} bg-red-50 text-red-600 border border-red-200 hover:bg-red-100`}>
               <Trash2 size={16} /> Delete
             </button>
@@ -193,18 +200,7 @@ export default function QuotationView() {
         </div>
         {q.decidedAt && (
           <p>
-            {q.status === 'rejected' ? 'Rejected' : 'Approved'} {formatDate(q.decidedAt)}{q.decisionNote ? `: ${q.decisionNote}` : ''}
-          </p>
-        )}
-        {q.status === 'converted' && (
-          <p>
-            Converted to invoice{' '}
-            {q.convertedInvoiceGone ? (
-              <span className="font-semibold">{q.convertedInvoiceNumber} (no longer in the app)</span>
-            ) : (
-              <Link to={`/admin/invoices/view/${q.convertedInvoiceId}`} className="font-semibold text-purple-700 underline">{q.convertedInvoiceNumber}</Link>
-            )}
-            {q.convertedAt ? ` on ${formatDate(q.convertedAt)}` : ''}
+            Approved {formatDate(q.decidedAt)}{q.decisionNote ? `: ${q.decisionNote}` : ''}. It leaves this page once its invoice is saved, or when it is rejected.
           </p>
         )}
         {q.status === 'expired' && <p className="text-amber-800">Past its valid-until date. {isAdmin ? 'Extend it to use it again.' : 'An admin can extend it.'}</p>}
@@ -295,7 +291,8 @@ export default function QuotationView() {
       <PrintWatermark doc="quotation" />
 
       <EmailInvoiceModal kind="quote" invoice={emailing ? q : null} onClose={() => setEmailing(false)} onSent={load} />
-      {decide && <DecideModal decide={decide} quote={q} onClose={() => setDecide(null)} onDone={load} />}
+      {decide && <DecideModal decide={decide} quote={q} toInvoice={mayConvert} onClose={() => setDecide(null)}
+        onDone={(d) => (d === 'rejected' ? navigate('/admin/quotations') : d === 'approved' && mayConvert ? navigate(`/admin/invoices/create-invoice?fromQuote=${id}`) : load())} />}
     </div>
   );
 }

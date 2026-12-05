@@ -652,6 +652,11 @@ CREATE INDEX IF NOT EXISTS quotations_customer_idx ON quotations(customer_id);
 CREATE INDEX IF NOT EXISTS quotations_status_idx ON quotations(status);
 CREATE INDEX IF NOT EXISTS quotations_created_idx ON quotations(created_at DESC);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quotation_id uuid;
+-- A decided quotation leaves Quotations: a rejected one is deleted, and one that became an invoice is
+-- deleted too, its number kept on the invoice ("From quotation QUO_000012").
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quotation_number text;
+UPDATE invoices i SET quotation_number = q.quote_number FROM quotations q WHERE i.quotation_id = q.id AND i.quotation_number IS NULL;
+DELETE FROM quotations WHERE status IN ('rejected', 'converted');
 
 -- Expenses + staff salaries (Module 2, expenses.js). Categories are fixed (rent, salaries) or variable;
 -- staff are payroll people (not logins) with a weekly salary; recurring expenses (rent...) and each

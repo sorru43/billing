@@ -121,7 +121,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-6.01 | Quotations numbered QUO_000001; settings for prefix, validity, default terms, convert when only sent. | M |
 | REQ-6.02 | A quotation never changes stock, balances, sales or payments. | M |
 | REQ-6.03 | Same price rules as invoices; stock shown for information only. | M |
-| REQ-6.04 | Draft → Sent → Approved / Rejected; locked once decided; can be duplicated. | M |
+| REQ-6.04 | Draft → Sent → Approved / Rejected; locked once approved; can be duplicated. | M |
 | REQ-6.05 | Past its valid-until date a quotation expires; the admin can extend it. | M |
 | REQ-6.06 | Only approved quotations convert (also sent ones when the setting allows). | M |
 | REQ-6.07 | Convert opens New Invoice pre-filled; quoted prices are kept; stock is taken once; one quotation makes one invoice. | M |
@@ -130,6 +130,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-6.10 | Print / PDF titled QUOTATION with valid-until and terms, no balance; watermark when enabled for quotations. | M |
 | REQ-6.11 | Emailing a draft marks it Sent. | M |
 | REQ-6.12 | Permissions `quotations` and `quotation_convert`. | M |
+| REQ-6.13 | A decided quotation leaves the Quotations page: a rejected one is deleted at once; an approved one is deleted when its invoice is saved, and the invoice keeps the quotation number. | M |
 
 ## 7. Compact wholesale print
 
@@ -199,3 +200,4 @@ From the plan, still to confirm with the client:
 | Date | Change |
 |---|---|
 | 2026-12-03 | First version from the 29 November plan. |
+| 2026-12-04 | REQ-6.13 added at the client's request: approved and rejected quotations no longer stay on the Quotations page. REQ-6.04 changed to match. |

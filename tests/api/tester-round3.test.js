@@ -250,17 +250,19 @@ describe('product import: preview and import list the same errors, also when tx(
       return Number((await db.query(`SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`)).rows[0].deadlocks);
     };
     const before0 = await statDeadlocks();
-    // Hold X, let the import take Y and wait for X, then ask for Y: the import waited first, so Postgres
+    // The import locks the rows it updates in id order. Hold the later one, let the import take the
+    // earlier one and wait for ours, then ask for the earlier one: the import waited first, so Postgres
     // picks it as the victim after deadlock_timeout and tx() runs it again.
+    const [first, second] = [x.id, y.id].sort();
     const cl = await db.connect();
     let im;
     try {
       await cl.query('BEGIN');
-      await cl.query('SELECT 1 FROM products WHERE id = $1 FOR UPDATE', [x.id]);
+      await cl.query('SELECT 1 FROM products WHERE id = $1 FOR UPDATE', [second]);
       const started = Date.now();
       const pending = post(file(), { mode: 'update' });
       await new Promise((r) => setTimeout(r, 400));
-      await cl.query('SELECT 1 FROM products WHERE id = $1 FOR UPDATE', [y.id]); // returns once the import is aborted
+      await cl.query('SELECT 1 FROM products WHERE id = $1 FOR UPDATE', [first]); // returns once the import is aborted
       await cl.query('ROLLBACK');
       im = await pending;
       im.ms = Date.now() - started;

@@ -374,7 +374,7 @@ describe('locations on documents and expenses', () => {
     const inv = expectStatus(await convert({ locationId: shop.id }), 201, 'convert').data;
     assert.equal((await stock(p.id))[shop.id], 2);
     assert.equal((await admin.get(`/invoices/${inv.id}`)).data.locationId, shop.id);
-    assert.equal((await admin.get(`/quotations/${q.id}`)).data.status, 'converted');
+    assert.equal((await admin.get(`/quotations/${q.id}`)).status, 404, 'the quotation became the invoice');
   });
 
   test('a printed invoice says where it was sold from once there is more than one location', async () => {

@@ -295,12 +295,7 @@ export default function InvoiceView() {
             <h1 className="text-2xl font-bold text-gray-950">INVOICE</h1>
             <p className="text-sm text-gray-600">{inv.invoiceNumber}</p>
             {inv.quotationNumber && (
-              <p className="text-[11px] no-print" data-testid="from-quotation">
-                From quotation{' '}
-                {can('quotations') ? (
-                  <Link to={`/admin/quotations/view/${inv.quotationId}`} className="text-purple-700 underline">{inv.quotationNumber}</Link>
-                ) : inv.quotationNumber}
-              </p>
+              <p className="text-[11px] text-gray-500 no-print" data-testid="from-quotation">From quotation {inv.quotationNumber}</p>
             )}
             {inv.editedAt && (
               <p className="text-[11px] text-gray-400 no-print">Edited {new Date(inv.editedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>

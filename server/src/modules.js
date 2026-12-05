@@ -57,9 +57,9 @@ export const MODULE_GROUPS = [
         actions: ['view'],
         note: "Type a different price on an invoice line. For a saved customer it is kept as their own price for next time.",
       },
-      // Quotations (Module 6): never touch stock or balances. Edit also covers Mark as sent / Approve /
-      // Reject; converting one into an invoice needs the row below (and New invoices).
-      { slug: 'quotations', moduleName: 'Quotations', note: 'Edit also covers Mark as sent, Approve and Reject.' },
+      // Quotations (Module 6): never touch stock or balances. Edit also covers Mark as sent and Approve;
+      // Reject deletes, so it takes Edit and Delete. Converting needs the row below (and New invoices).
+      { slug: 'quotations', moduleName: 'Quotations', note: 'Edit also covers Mark as sent and Approve. Reject deletes the quotation, so it needs Edit and Delete.' },
       { slug: 'quotation_convert', moduleName: 'Convert quotations to invoices', actions: ['view'], note: 'Also needs New invoices.' },
     ],
   },
