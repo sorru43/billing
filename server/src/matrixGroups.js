@@ -2,6 +2,8 @@
 // Flavor attribute, each row a variant (an ordinary product row with matrix_id/option1/option2).
 // Used by the product import and by one-off regrouping of products that were imported flat.
 
+import { setTotalStock, receiveLocation } from './stock.js';
+
 export const MAX_VALUES = 60; // per attribute (matrix editor limit)
 export const MAX_VARIANTS = 600;
 const MAX_NAME = 150;
@@ -160,7 +162,14 @@ const pushValue = (list, v) => {
  * ctx: { matrices: Map lower(name) → saved matrix row, byBarcode, byName (Map → { id, name, matrix_id }),
  *        categoryOf(item), brandOf(item), defaultCategoryId, errors, canMove (false: leave flat products alone) }
  */
-export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors }) {
+export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null }) {
+  // Quantities in the file are product totals: the difference goes to the default receive location.
+  let stockLoc;
+  const setStock = async (productId, quantity, reason) => {
+    if (quantity === null || quantity === undefined) return;
+    stockLoc ||= (await receiveLocation(db, null)).id;
+    await setTotalStock(db, { productId, locationId: stockLoc, quantity, reason, ref: { type: 'import', number: 'Import' }, userId });
+  };
   const out = { created: 0, updated: 0, skipped: 0, moved: 0, matricesCreated: 0, matricesUpdated: 0 };
   const used = new Set();
   const fail = (item, message) => errors.push({ row: item.row, name: item.name, message });
@@ -192,13 +201,14 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
     for (const { item, option1, option2 } of g.variants) {
       const owner = item.barcodeKey ? byBarcode.get(item.barcodeKey) : null;
       const variant = variantByKey.get(pairKey(option1, option2));
-      const values = [item.cost, item.sellingPrice, item.topCustomerPrice, item.jobberPrice, item.quantity, item.barcode || null, item.status];
+      const values = [item.cost, item.sellingPrice, item.topCustomerPrice, item.jobberPrice, item.barcode || null, item.status];
       // For a product that already exists: only what the file really gives (item.given, set by the
       // import). A missing column or blank cell is null here and keeps the current value.
       const g = item.given;
       const keep = (has, v) => (!g || has ? v : null);
       const changes = [keep(g?.cost, item.cost), keep(g?.sellingPrice, item.sellingPrice), keep(g?.topCustomerPrice, item.topCustomerPrice),
-        keep(g?.jobberPrice, item.jobberPrice), keep(g?.quantity, item.quantity), item.barcode || null, keep(g?.status, item.status)];
+        keep(g?.jobberPrice, item.jobberPrice), item.barcode || null, keep(g?.status, item.status)];
+      const quantity = keep(g?.quantity, item.quantity);
 
       if (variant) {
         if (owner && owner.id !== variant.id) {
@@ -212,10 +222,11 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
         await db.query(
           `UPDATE products SET cost=COALESCE($1, cost), selling_price=COALESCE($2, selling_price),
                   top_customer_price=COALESCE($3, top_customer_price), jobber_price=COALESCE($4, jobber_price),
-                  quantity=COALESCE($5, quantity), barcode=COALESCE(NULLIF($6, ''), barcode), status=COALESCE($7, status),
-                  updated_at=now() WHERE id=$8`,
+                  barcode=COALESCE(NULLIF($5, ''), barcode), status=COALESCE($6, status),
+                  updated_at=now() WHERE id=$7`,
           [...changes, variant.id],
         );
+        await setStock(variant.id, quantity, 'adjustment');
         if (item.barcodeKey) byBarcode.set(item.barcodeKey, { id: variant.id, name: variantName(m.name, option1, option2), matrix_id: m.id });
         out.updated++;
         touched = true;
@@ -262,21 +273,23 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
                   description=COALESCE(NULLIF($7, ''), description),
                   ${update ? `cost=COALESCE($9, cost), selling_price=COALESCE($10, selling_price),
                   top_customer_price=COALESCE($11, top_customer_price), jobber_price=COALESCE($12, jobber_price),
-                  quantity=COALESCE($13, quantity), barcode=COALESCE(NULLIF($14, ''), barcode), status=COALESCE($15, status),` : ''} updated_at=now()
+                  barcode=COALESCE(NULLIF($13, ''), barcode), status=COALESCE($14, status),` : ''} updated_at=now()
             WHERE id=$8`,
           [m.id, option1, option2, name, m.category_id, m.brand_id, m.description, flat.id, ...(update ? changes : [])],
         );
         id = flat.id;
+        if (update) await setStock(id, quantity, 'adjustment');
         byName.delete(lc(flat.name));
         out.moved++;
       } else {
         const { rows } = await db.query(
           `INSERT INTO products (name, cost, selling_price, top_customer_price, jobber_price, quantity, barcode, status,
                                  description, category_id, brand_id, matrix_id, option1, option2)
-           VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7, ''),$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+           VALUES ($1,$2,$3,$4,$5,0,NULLIF($6, ''),$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
           [name, ...values, m.description, m.category_id, m.brand_id, m.id, option1, option2],
         );
         id = rows[0].id;
+        await setStock(id, item.quantity, 'opening');
         out.created++;
       }
       const entry = { id, name, matrix_id: m.id };

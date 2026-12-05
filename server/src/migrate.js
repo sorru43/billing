@@ -749,6 +749,122 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('expense_categories_seeded', 'true');
   END IF;
 END $$;
+
+-- Multi-location inventory (Module 8): warehouses and shops, stock per location, every stock change
+-- recorded, transfers between locations. products.quantity stays as the total over all locations,
+-- kept in step by stock.js moveStock in the same transaction.
+CREATE TABLE IF NOT EXISTS locations (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code            text NOT NULL,
+  name            text NOT NULL,
+  type            text NOT NULL CHECK (type IN ('warehouse', 'shop')),
+  address_line1   text NOT NULL DEFAULT '',
+  address_line2   text NOT NULL DEFAULT '',
+  city            text NOT NULL DEFAULT '',
+  state           text NOT NULL DEFAULT '',
+  postal_code     text NOT NULL DEFAULT '',
+  country         text NOT NULL DEFAULT 'USA',
+  phone           text NOT NULL DEFAULT '',
+  email           text NOT NULL DEFAULT '',
+  contact_person  text NOT NULL DEFAULT '',
+  manager_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  map_url         text NOT NULL DEFAULT '',
+  opening_hours   text NOT NULL DEFAULT '',
+  can_sell        boolean NOT NULL DEFAULT true,
+  is_default      boolean NOT NULL DEFAULT false,
+  notes           text NOT NULL DEFAULT '',
+  status          boolean NOT NULL DEFAULT true,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS locations_code_uq ON locations (lower(code));
+CREATE UNIQUE INDEX IF NOT EXISTS locations_one_default ON locations (is_default) WHERE is_default;
+
+-- quantity may go below zero only through a sale with out-of-stock selling on
+CREATE TABLE IF NOT EXISTS product_stock (
+  product_id      uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  location_id     uuid NOT NULL REFERENCES locations(id) ON DELETE RESTRICT,
+  quantity        integer NOT NULL DEFAULT 0,
+  low_stock_alert integer,
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (product_id, location_id)
+);
+CREATE INDEX IF NOT EXISTS product_stock_loc_idx ON product_stock(location_id);
+
+-- product_id has no foreign key: the history stays when a product is deleted (product_name keeps it readable)
+CREATE TABLE IF NOT EXISTS stock_movements (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id    uuid NOT NULL,
+  product_name  text NOT NULL,
+  location_id   uuid NOT NULL REFERENCES locations(id),
+  delta         integer NOT NULL,
+  balance_after integer NOT NULL,
+  reason        text NOT NULL,
+  ref_type      text NOT NULL DEFAULT '',
+  ref_id        uuid,
+  ref_number    text NOT NULL DEFAULT '',
+  user_id       uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS stock_mov_prod_idx ON stock_movements(product_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS stock_mov_loc_idx ON stock_movements(location_id, created_at DESC);
+
+CREATE SEQUENCE IF NOT EXISTS transfer_number_seq START 1;
+CREATE TABLE IF NOT EXISTS stock_transfers (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  transfer_number  text NOT NULL UNIQUE,
+  from_location_id uuid NOT NULL REFERENCES locations(id),
+  to_location_id   uuid NOT NULL REFERENCES locations(id),
+  transfer_date    date NOT NULL DEFAULT CURRENT_DATE,
+  items            jsonb NOT NULL,
+  total_qty        integer NOT NULL,
+  status           text NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'cancelled')),
+  notes            text NOT NULL DEFAULT '',
+  created_by       uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  cancelled_by     uuid REFERENCES users(id) ON DELETE SET NULL,
+  cancelled_at     timestamptz,
+  CHECK (from_location_id <> to_location_id)
+);
+CREATE INDEX IF NOT EXISTS stock_transfers_date_idx ON stock_transfers(transfer_date DESC, created_at DESC);
+
+ALTER TABLE users           ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id) ON DELETE SET NULL;
+ALTER TABLE invoices        ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
+ALTER TABLE receivings      ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
+ALTER TABLE returns         ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
+ALTER TABLE customer_sales_records ADD COLUMN IF NOT EXISTS location_id uuid;
+
+-- Once: all stock so far goes to one "Main Location" (renamed and filled in by the admin later), with an
+-- opening movement per product, and every past document points at it.
+DO $$
+DECLARE main uuid;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'locations_seeded') THEN
+    INSERT INTO locations (code, name, type, is_default) VALUES ('MAIN', 'Main Location', 'shop', true) RETURNING id INTO main;
+    INSERT INTO product_stock (product_id, location_id, quantity) SELECT id, main, quantity FROM products;
+    INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason)
+      SELECT id, name, main, quantity, quantity, 'opening' FROM products WHERE quantity <> 0;
+    UPDATE invoices SET location_id = main WHERE location_id IS NULL;
+    UPDATE receivings SET location_id = main WHERE location_id IS NULL;
+    UPDATE returns SET location_id = main WHERE location_id IS NULL;
+    UPDATE purchase_orders SET location_id = main WHERE location_id IS NULL;
+    UPDATE customer_sales_records SET location_id = main WHERE location_id IS NULL;
+    INSERT INTO settings (key, value) VALUES ('locations_seeded', 'true');
+  END IF;
+END $$;
+
+-- Roles that could manage products get the new Warehouses & shops row the same way, so nobody who ran
+-- the stock before loses sight of where it now is.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_locations_2026_12_03') THEN
+    INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete)
+    SELECT role_id, 'locations', can_view, can_create, can_edit, can_delete
+      FROM role_permissions WHERE module_slug = 'products' AND (can_view OR can_create OR can_edit OR can_delete)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO settings (key, value) VALUES ('perm_locations_2026_12_03', 'true');
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
@@ -764,6 +880,7 @@ const NUMBER_SEQUENCES = [
   ['customer_adjustments', 'adjustment_number', 'customer_adjustment_seq'],
   ['quotations', 'quote_number', 'quotation_number_seq'],
   ['expenses', 'expense_number', 'expense_number_seq'],
+  ['stock_transfers', 'transfer_number', 'transfer_number_seq'],
 ];
 async function syncNumberSequences() {
   for (const [table, column, seq] of NUMBER_SEQUENCES) {

@@ -1,4 +1,5 @@
 import { query, pool } from './db.js';
+import { setTotalStock, defaultLocationId } from './stock.js';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -101,17 +102,18 @@ async function seed() {
   ];
 
   const productRows = [];
+  const stockLoc = await defaultLocationId({ query });
   for (const p of sampleProducts) {
     const { rows } = await query(
       `INSERT INTO products (name, cost, selling_price, top_customer_price, jobber_price, quantity, barcode, category_id, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+       VALUES ($1, $2, $3, $4, $5, 0, $6, $7, true)
        ON CONFLICT (barcode) DO UPDATE SET
          name = EXCLUDED.name, cost = EXCLUDED.cost, selling_price = EXCLUDED.selling_price,
-         top_customer_price = EXCLUDED.top_customer_price, jobber_price = EXCLUDED.jobber_price,
-         quantity = EXCLUDED.quantity
+         top_customer_price = EXCLUDED.top_customer_price, jobber_price = EXCLUDED.jobber_price
        RETURNING id, name, selling_price, top_customer_price, jobber_price`,
-      [p.name, p.cost, p.selling, p.topCustomer, p.jobber, p.quantity, p.barcode, catMap.get(p.category)]
+      [p.name, p.cost, p.selling, p.topCustomer, p.jobber, p.barcode, catMap.get(p.category)]
     );
+    await setTotalStock({ query }, { productId: rows[0].id, locationId: stockLoc, quantity: p.quantity, reason: 'opening' });
     productRows.push(rows[0]);
   }
 

@@ -150,7 +150,17 @@ Last checked: 2026-12-03.
 
 ## 8. Multi-location inventory
 
-Not built yet. REQ-8.01 – REQ-8.15: planned.
+Phase A (stock per location, server side) is in. Transfers, the Location Manager role, the grids, reports and the screens come next.
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-8.01 | Partial | `routes/locations.js`, `migrate.js` | api/locations "create, codes unique without case…"; "the default location cannot be turned off…". No screens yet. |
+| REQ-8.02 | Done | `stock.js` moveStock | api/locations "no product total differs from the sum of its locations…" |
+| REQ-8.03 | Done | `migrate.js` locations_seeded | api/locations "every product total lands at one default location…" |
+| REQ-8.04 | Partial | `stock_movements`, `stock.js` | api/locations "an invoice is checked against its own location…" (movement row). No history screen yet. |
+| REQ-8.05 | Partial | `routes/invoices.js`, `stock.js` saleLocation | api/locations "an invoice is checked against its own location…"; "staff tied to a location…". No location picker on the invoice screen yet. |
+| REQ-8.06 | Partial | `routes/returns.js`, `receivings.js`, `purchaseOrders.js` | api/locations "a return goes back to the invoice's location…"; "receiving: into the location chosen…". API only. |
+| REQ-8.07 – REQ-8.15 | Missing | | Next phases. |
 
 ## 9. Rule check and admin approval
 

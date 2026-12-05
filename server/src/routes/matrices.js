@@ -4,6 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
+import { setTotalStock, receiveLocation } from '../stock.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
 // variant is stored as an ordinary product row (matrix_id, option1, option2), so
@@ -181,7 +182,7 @@ function pgError(e, res) {
 }
 
 // Create or update the matrix row and sync its variants in one transaction.
-async function save(client, b, id, isAdmin) {
+async function save(client, b, id, isAdmin, userId) {
   const vals = [b.name, b.category_id, b.description, b.status, b.attr1_name, JSON.stringify(b.attr1_values), b.attr2_name,
     JSON.stringify(b.attr2_values), b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.brand_id, b.low_stock_alert];
   let matrixId = id;
@@ -214,23 +215,29 @@ async function save(client, b, id, isAdmin) {
   // Clear barcodes and options first so variants can swap them without tripping the unique indexes.
   await client.query(`UPDATE products SET barcode = NULL, option1 = id::text, option2 = '' WHERE matrix_id = $1`, [matrixId]);
 
+  // Variant quantities are totals: the difference goes to the default receive location.
+  const stockLoc = b.variants.some((v) => v.quantity !== undefined) ? (await receiveLocation(client, null)).id : null;
   for (const v of b.variants) {
-    const params = [variantName(b.name, v.option1, v.option2), v.cost, v.selling_price, v.top_customer_price, v.jobber_price, v.quantity ?? (v.id ? null : 0),
+    const params = [variantName(b.name, v.option1, v.option2), v.cost, v.selling_price, v.top_customer_price, v.jobber_price,
       v.barcode || null, b.description, b.category_id, v.status, matrixId, v.option1, v.option2, b.brand_id, v.low_stock_alert];
+    let productId = v.id;
     if (v.id) {
       await client.query(
-        `UPDATE products SET name=$1, cost=$2, selling_price=$3, top_customer_price=$4, jobber_price=$5, quantity=COALESCE($6, quantity), barcode=$7,
-                description=$8, category_id=$9, status=$10, matrix_id=$11, option1=$12, option2=$13, brand_id=$14, low_stock_alert=$15,
-                updated_at=now() WHERE id=$16`,
+        `UPDATE products SET name=$1, cost=$2, selling_price=$3, top_customer_price=$4, jobber_price=$5, barcode=$6,
+                description=$7, category_id=$8, status=$9, matrix_id=$10, option1=$11, option2=$12, brand_id=$13, low_stock_alert=$14,
+                updated_at=now() WHERE id=$15`,
         [...params, v.id],
       );
     } else {
-      await client.query(
+      productId = (await client.query(
         `INSERT INTO products (name, cost, selling_price, top_customer_price, jobber_price, quantity, barcode, description, category_id,
                                status, matrix_id, option1, option2, brand_id, low_stock_alert)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+         VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
         params,
-      );
+      )).rows[0].id;
+    }
+    if (v.quantity !== undefined && v.quantity !== null && stockLoc) {
+      await setTotalStock(client, { productId, locationId: stockLoc, quantity: v.quantity, reason: v.id ? 'adjustment' : 'opening', userId });
     }
   }
   return { id: matrixId };
@@ -246,7 +253,7 @@ async function handleSave(req, res, id) {
   let result;
   try {
     result = await tx(async (client) => {
-      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') });
+      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id);
       if (!out.id) throw Object.assign(new Error('abort'), { result: out });
       return out;
     });

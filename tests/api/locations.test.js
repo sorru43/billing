@@ -1,0 +1,366 @@
+// Module 8, phase A: warehouses and shops, stock per location. The one-time move of all stock to "Main
+// Location", the locations API, invoices / returns / receivings / product counts at a location, every
+// change written to stock_movements, Settings → Inventory defaults, and the product total kept equal to
+// the sum of its locations (also under parallel sales).
+// Own database billing_autotest_locations, port 3756.
+import { test, before, after, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
+import * as fx from '../lib/fixtures.js';
+
+let srv;
+let admin;
+let main; // the default location
+let cat;
+
+before(async () => {
+  srv = await startServer({ name: 'billing_autotest_locations', port: 3756 });
+  admin = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
+  cat = await fx.category(admin);
+  main = (await admin.get('/locations/options')).data.find((l) => l.isDefault);
+});
+after(async () => {
+  await srv?.stop();
+});
+
+let seq = 0;
+const code = (p = 'L') => `${p}${Date.now().toString(36).slice(-4)}${seq++}`.toUpperCase();
+const location = async (extra = {}) =>
+  expectStatus(await admin.post('/locations', { code: code(), name: `Loc ${seq}`, type: 'warehouse', canSell: true, ...extra }), 201, 'location').data;
+const product = async (quantity) => {
+  const name = `Loc product ${seq++}`;
+  return { ...(await fx.product(admin, { name, quantity, price: 10, cost: 5, categoryId: cat.id })), name };
+};
+const stock = async (productId) => {
+  const { rows } = await srv.db.query(`SELECT location_id, quantity FROM product_stock WHERE product_id = $1`, [productId]);
+  return Object.fromEntries(rows.map((r) => [r.location_id, r.quantity]));
+};
+const total = async (productId) => (await srv.db.query(`SELECT quantity FROM products WHERE id = $1`, [productId])).rows[0].quantity;
+const movements = async (productId) =>
+  (await srv.db.query(`SELECT * FROM stock_movements WHERE product_id = $1 ORDER BY created_at, delta`, [productId])).rows;
+const mismatches = async () =>
+  (await srv.db.query(
+    `SELECT p.id FROM products p LEFT JOIN product_stock s ON s.product_id = p.id
+      GROUP BY p.id HAVING p.quantity <> coalesce(sum(s.quantity), 0)`,
+  )).rows;
+const sale = (p, quantity, extra = {}) => ({
+  invoiceDate: today(), customerName: 'Walk-in Loc', customerId: null, priceLevel: 'selling',
+  items: [{ productId: p.id, quantity, rate: 10 }], payment: { isNotPaid: true }, ...extra,
+});
+
+describe('moving existing stock to Main Location (migration)', () => {
+  test('every product total lands at one default location, with an opening movement; documents point at it; re-run changes nothing', async () => {
+    const a = await product(7);
+    const b = await product(0);
+    const inv = expectStatus(await admin.post('/invoices', sale(a, 2)), 201, 'invoice').data;
+    // Back to how a database looked before Module 8, with stock that went negative by out-of-stock selling.
+    await srv.db.query(`DELETE FROM stock_movements; DELETE FROM product_stock`);
+    await srv.db.query(`UPDATE invoices SET location_id = NULL; UPDATE receivings SET location_id = NULL; UPDATE returns SET location_id = NULL;
+                        UPDATE purchase_orders SET location_id = NULL; UPDATE customer_sales_records SET location_id = NULL`);
+    await srv.db.query(`DELETE FROM locations`);
+    await srv.db.query(`DELETE FROM settings WHERE key = 'locations_seeded'`);
+    await srv.db.query(`UPDATE products SET quantity = -2 WHERE id = $1`, [b.id]);
+    srv.migrate();
+    srv.migrate();
+
+    const locs = (await srv.db.query(`SELECT * FROM locations`)).rows;
+    assert.equal(locs.length, 1);
+    assert.equal(locs[0].code, 'MAIN');
+    assert.equal(locs[0].is_default, true);
+    main = { id: locs[0].id, name: locs[0].name };
+    assert.deepEqual(await stock(a.id), { [main.id]: 5 });
+    assert.deepEqual(await stock(b.id), { [main.id]: -2 });
+    const [opening] = await movements(a.id);
+    assert.equal(opening.reason, 'opening');
+    assert.equal(opening.delta, 5);
+    assert.equal((await movements(b.id)).length, 1);
+    assert.equal((await srv.db.query(`SELECT location_id FROM invoices WHERE id = $1`, [inv.id])).rows[0].location_id, main.id);
+    assert.deepEqual(await mismatches(), []);
+  });
+
+  test('roles that could see products get Warehouses & shops the same way, once', async () => {
+    const role = expectStatus(await admin.post('/roles', { roleName: `Stock role ${seq++}`, status: true }), 201).data;
+    const perms = { products: { view: true, create: false, edit: true, delete: false } };
+    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
+    await srv.db.query(`DELETE FROM settings WHERE key = 'perm_locations_2026_12_03'`);
+    srv.migrate();
+    const row = (await srv.db.query(`SELECT * FROM role_permissions WHERE role_id = $1 AND module_slug = 'locations'`, [role.id])).rows[0];
+    assert.ok(row);
+    assert.deepEqual([row.can_view, row.can_create, row.can_edit, row.can_delete], [true, false, true, false]);
+  });
+});
+
+describe('locations', () => {
+  test('create, codes unique without case, a shop always sells, a warehouse only when ticked', async () => {
+    const wh = expectStatus(await admin.post('/locations', { code: code('wh'), name: 'North Warehouse', type: 'warehouse' }), 201).data;
+    assert.equal(wh.canSell, false);
+    assert.equal(wh.isDefault, false);
+    assert.equal(wh.code, wh.code.toUpperCase());
+    const shop = expectStatus(await admin.post('/locations', { code: code('sh'), name: 'Corner Shop', type: 'shop', canSell: false }), 201).data;
+    assert.equal(shop.canSell, true);
+    const dup = await admin.post('/locations', { code: wh.code.toLowerCase(), name: 'Other', type: 'shop' });
+    assert.equal(dup.status, 422);
+    assert.ok(dup.body.errors.code);
+    assert.equal((await admin.post('/locations', { code: 'bad code!', name: 'X', type: 'shop' })).status, 422);
+    assert.equal((await admin.post('/locations', { code: code(), name: 'X', type: 'garage' })).status, 422);
+  });
+
+  test('the default location cannot be turned off, stop selling or be deleted; another can be made default', async () => {
+    assert.equal((await admin.patch(`/locations/${main.id}/status`, { status: false })).status, 422);
+    assert.equal((await admin.del(`/locations/${main.id}`)).status, 422);
+    const full = expectStatus(await admin.get(`/locations/${main.id}`), 200).data;
+    assert.equal((await admin.put(`/locations/${main.id}`, { ...full, status: false })).status, 422);
+    assert.equal((await admin.put(`/locations/${main.id}`, { ...full, type: 'warehouse', canSell: false })).status, 422);
+
+    const off = await location({ canSell: false });
+    assert.equal((await admin.post(`/locations/${off.id}/default`)).status, 422, 'a location that does not sell');
+    const next = await location();
+    expectStatus(await admin.post(`/locations/${next.id}/default`), 200);
+    const opts = (await admin.get('/locations/options')).data;
+    assert.deepEqual(opts.filter((l) => l.isDefault).map((l) => l.id), [next.id]);
+    expectStatus(await admin.post(`/locations/${main.id}/default`), 200, 'back to main');
+  });
+
+  test('an unused location is deleted; one with history is only turned off, and drops out of the pickers', async () => {
+    const unused = await location();
+    expectStatus(await admin.del(`/locations/${unused.id}`), 200);
+    assert.equal((await admin.get(`/locations/${unused.id}`)).status, 404);
+
+    const used = await location();
+    const p = await product(0);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 3, location_id: used.id }), 200);
+    const r = await admin.del(`/locations/${used.id}`);
+    assert.equal(r.status, 422);
+    assert.match(r.message, /Turn it off/);
+    expectStatus(await admin.patch(`/locations/${used.id}/status`, { status: false }), 200);
+    assert.ok(!(await admin.get('/locations/options')).data.some((l) => l.id === used.id));
+    const listed = (await admin.get('/locations', { status: 'inactive' })).data.locations.find((l) => l.id === used.id);
+    assert.equal(listed.unitCount, 3);
+  });
+
+  test('permissions: list needs Warehouses & shops; the picker list only some stock permission', async () => {
+    const seller = await fx.staff(admin, srv.url, { invoices: { create: true } });
+    assert.equal((await seller.get('/locations')).status, 403);
+    expectStatus(await seller.get('/locations/options'), 200);
+    assert.equal((await seller.post('/locations', { code: code(), name: 'X', type: 'shop' })).status, 403);
+    const nobody = await fx.staff(admin, srv.url, { customers: { view: true } });
+    assert.equal((await nobody.get('/locations/options')).status, 403);
+    const keeper = await fx.staff(admin, srv.url, { locations: { view: true, create: true } });
+    expectStatus(await keeper.post('/locations', { code: code(), name: 'Keeper shop', type: 'shop' }), 201);
+    assert.equal((await keeper.post(`/locations/${main.id}/default`)).status, 403);
+  });
+});
+
+function productBody(p) {
+  return { name: p.name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id };
+}
+
+describe('stock at a location', () => {
+  test('new product: count at the default; a quantity with a location is the count there, without one the product total', async () => {
+    const wh = await location();
+    const p = await product(4);
+    assert.deepEqual(await stock(p.id), { [main.id]: 4 });
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 9, location_id: wh.id }), 200);
+    // The form shows the total (13): typing 10 takes the 3 off the default location, WH keeps its 9.
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 10 }), 200);
+    assert.deepEqual(await stock(p.id), { [main.id]: 1, [wh.id]: 9 });
+    assert.equal(await total(p.id), 10);
+    assert.deepEqual((await movements(p.id)).map((m) => [m.reason, m.delta]), [['opening', 4], ['adjustment', 9], ['adjustment', -3]]);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), cost: 6 }), 200, 'no quantity sent: stock left alone');
+    assert.equal(await total(p.id), 10);
+    const bad = await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 2, location_id: '00000000-0000-4000-8000-000000000000' });
+    assert.equal(bad.status, 422);
+    assert.equal(await total(p.id), 10, 'refused change rolled back');
+  });
+
+  test('an invoice is checked against its own location: enough in total but not there is refused', async () => {
+    const wh = await location();
+    const p = await product(3);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 10, location_id: wh.id }), 200);
+    const r = await admin.post('/invoices', sale(p, 5));
+    assert.equal(r.status, 422);
+    assert.match(JSON.stringify(r.body), /Only 3 .* at Main Location/);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 5, { locationId: wh.id })), 201).data;
+    assert.equal(inv.locationId, wh.id);
+    assert.deepEqual(await stock(p.id), { [main.id]: 3, [wh.id]: 5 });
+    const m = (await movements(p.id)).at(-1);
+    assert.deepEqual([m.reason, m.delta, m.balance_after, m.location_id, m.ref_number], ['invoice', -5, 5, wh.id, inv.invoiceNumber]);
+
+    // Editing keeps it at the invoice's location: 5 -> 2 puts 3 back there.
+    const edited = await admin.put(`/invoices/${inv.id}`, sale(p, 2));
+    expectStatus(edited, 200, 'edit');
+    assert.deepEqual(await stock(p.id), { [main.id]: 3, [wh.id]: 8 });
+    assert.equal((await movements(p.id)).at(-1).reason, 'invoice_edit');
+  });
+
+  test('a warehouse that does not sell, or a turned-off location, cannot be sold from', async () => {
+    const store = await location({ canSell: false });
+    const p = await product(5);
+    const r = await admin.post('/invoices', sale(p, 1, { locationId: store.id }));
+    assert.equal(r.status, 422);
+    assert.match(JSON.stringify(r.body), /does not sell/);
+    const off = await location();
+    expectStatus(await admin.patch(`/locations/${off.id}/status`, { status: false }), 200);
+    assert.equal((await admin.post('/invoices', sale(p, 1, { locationId: off.id }))).status, 422);
+    assert.equal(await total(p.id), 5);
+  });
+
+  test('a default sale location that stops selling, or is turned off, falls back to the default location', async () => {
+    const wh = await location();
+    const p = await product(3);
+    expectStatus(await admin.put('/settings/inventory', { defaultSaleLocation: wh.id }), 200);
+    try {
+      const full = expectStatus(await admin.get(`/locations/${wh.id}`), 200).data;
+      expectStatus(await admin.put(`/locations/${wh.id}`, { ...full, canSell: false }), 200);
+      const inv = expectStatus(await admin.post('/invoices', sale(p, 1)), 201).data;
+      assert.equal(inv.locationId, main.id);
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { defaultSaleLocation: null }), 200);
+    }
+  });
+
+  test('editing a warehouse without canSell keeps whether it sells', async () => {
+    const wh = await location({ canSell: true });
+    const { canSell, ...rest } = expectStatus(await admin.get(`/locations/${wh.id}`), 200).data;
+    assert.equal(canSell, true);
+    assert.equal(expectStatus(await admin.put(`/locations/${wh.id}`, { ...rest, name: 'Renamed WH' }), 200).data.canSell, true);
+  });
+
+  test('staff tied to a location always sell from it, whatever they ask for', async () => {
+    const shop = await location({ type: 'shop' });
+    const p = await product(5);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 4, location_id: shop.id }), 200);
+    const clerk = await fx.staff(admin, srv.url, { invoices: { create: true }, invoices_unpaid: { view: true } });
+    await srv.db.query(`UPDATE users SET location_id = $1 WHERE lower(username) = lower($2)`, [shop.id, clerk.username]);
+    const inv = expectStatus(await clerk.post('/invoices', sale(p, 2, { locationId: main.id })), 201).data;
+    assert.equal(inv.locationId, shop.id);
+    assert.deepEqual(await stock(p.id), { [main.id]: 5, [shop.id]: 2 });
+  });
+
+  test('a return goes back to the invoice\'s location unless another is chosen', async () => {
+    const wh = await location();
+    const p = await product(0);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 6, location_id: wh.id }), 200);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 4, { locationId: wh.id })), 201).data;
+    const ret = expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    assert.equal(ret.locationId, wh.id);
+    expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: main.id, items: [{ productId: p.id, quantity: 2 }] }), 201);
+    assert.deepEqual(await stock(p.id), { [main.id]: 2, [wh.id]: 3 });
+    assert.deepEqual((await movements(p.id)).filter((m) => m.reason === 'return').map((m) => m.delta), [1, 2]);
+
+    // The invoice's location since turned off: the goods go to the default receive location instead.
+    expectStatus(await admin.patch(`/locations/${wh.id}/status`, { status: false }), 200);
+    const late = expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', items: [{ productId: p.id, quantity: 1 }] }), 201).data;
+    assert.equal(late.locationId, main.id);
+  });
+
+  test('receiving: into the location chosen, else the purchase order\'s deliver-to, else the default receive location', async () => {
+    const v = expectStatus(await admin.post('/vendors', { name: `Loc Vendor ${seq++}` }), 201).data;
+    const wh = await location({ canSell: false });
+    const dock = await location({ canSell: false });
+    const p = await product(0);
+    const receive = (extra) => admin.post('/receivings', {
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: p.id, quantity: 2, cost: 5 }], ...extra,
+    });
+    const r1 = expectStatus(await receive({ locationId: wh.id }), 201).data;
+    assert.equal(r1.locationId, wh.id);
+    const po = expectStatus(await admin.post('/purchase-orders', { vendorId: v.id, orderDate: today(), locationId: dock.id, items: [{ productId: p.id, quantity: 3 }] }), 201).data;
+    assert.equal(po.locationId, dock.id);
+    expectStatus(await receive({ purchaseOrderId: po.id }), 201);
+    expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: wh.id }), 200);
+    expectStatus(await receive({}), 201);
+    expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: null }), 200);
+    expectStatus(await receive({}), 201);
+    assert.deepEqual(await stock(p.id), { [wh.id]: 4, [dock.id]: 2, [main.id]: 2 });
+    const rec = (await movements(p.id)).filter((m) => m.reason === 'receiving');
+    assert.equal(rec.length, 4);
+    assert.match(rec[0].ref_number, /^RCV_/);
+    assert.equal((await receive({ locationId: '00000000-0000-4000-8000-000000000000' })).status, 422);
+    assert.equal(await total(p.id), 8);
+  });
+});
+
+describe('product import', () => {
+  const post = async (csv, q) => {
+    const res = await fetch(`${srv.url}/api/products/import?${new URLSearchParams(q)}`, {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: admin.cookie },
+      body: csv,
+    });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const idOf = async (name) => (await srv.db.query(`SELECT id FROM products WHERE name = $1`, [name])).rows[0]?.id;
+
+  test('stock in the file is a count at the default receive location; a preview moves nothing', async () => {
+    const wh = await location();
+    expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: wh.id }), 200);
+    try {
+      const csv = 'name,cost,price,qty\nLoc Import Plain,1,2,6\nLoc Import Juice (Mint),1,2,4\nLoc Import Juice (Lime),1,2,0\n';
+      const preview = await post(csv, { mode: 'skip', dryRun: '1' });
+      assert.equal(preview.status, 200, preview.message);
+      assert.equal(await idOf('Loc Import Plain'), undefined);
+      assert.equal((await post(csv, { mode: 'skip' })).status, 200);
+      const plain = await idOf('Loc Import Plain');
+      const mint = await idOf('Loc Import Juice - Mint');
+      assert.ok(mint, 'matrix variant made');
+      assert.deepEqual(await stock(plain), { [wh.id]: 6 });
+      assert.deepEqual(await stock(mint), { [wh.id]: 4 });
+      assert.equal((await movements(plain))[0].reason, 'opening');
+
+      // Updating: a new count is an adjustment at that location; no qty column leaves stock alone.
+      assert.equal((await post('name,qty\nLoc Import Plain,2\nLoc Import Juice (Mint),9\n', { mode: 'update' })).status, 200);
+      assert.equal((await post('name,cost\nLoc Import Plain,3\n', { mode: 'update' })).status, 200);
+      assert.deepEqual(await stock(plain), { [wh.id]: 2 });
+      assert.deepEqual(await stock(mint), { [wh.id]: 9 });
+      assert.deepEqual((await movements(plain)).map((m) => [m.reason, m.delta]), [['opening', 6], ['adjustment', -4]]);
+
+      // The file's quantity is the total, like the export: with 5 more at Main, 10 adds 3 at the receive location.
+      expectStatus(await admin.put(`/products/${plain}`, { name: 'Loc Import Plain', cost: 3, selling_price: 2, top_customer_price: 2, jobber_price: 2, category_id: cat.id, quantity: 5, location_id: main.id }), 200);
+      assert.equal((await post('name,qty\nLoc Import Plain,10\n', { mode: 'update' })).status, 200);
+      assert.deepEqual(await stock(plain), { [wh.id]: 5, [main.id]: 5 });
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: null }), 200);
+    }
+  });
+});
+
+describe('Settings → Inventory', () => {
+  test('only the fields sent change; locations are checked', async () => {
+    assert.equal((await admin.put('/settings/inventory', {})).status, 422);
+    expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: true }), 200);
+    const wh = await location({ canSell: false });
+    const shop = await location({ type: 'shop' });
+    const r = await admin.put('/settings/inventory', { defaultSaleLocation: wh.id });
+    assert.equal(r.status, 422);
+    assert.match(r.body.errors.defaultSaleLocation, /does not sell/);
+    const s = expectStatus(await admin.put('/settings/inventory', { defaultSaleLocation: shop.id, staffSeeAllLocations: false }), 200).data;
+    assert.equal(s.allowOutOfStockSales, true, 'kept');
+    assert.equal(s.defaultSaleLocation, shop.id);
+    assert.equal(s.staffSeeAllLocations, false);
+
+    const p = await product(0);
+    expectStatus(await admin.put(`/products/${p.id}`, { ...productBody(p), quantity: 1, location_id: shop.id }), 200);
+    const inv = expectStatus(await admin.post('/invoices', sale(p, 3)), 201, 'oversell at the default sale location').data;
+    assert.equal(inv.locationId, shop.id);
+    assert.deepEqual(await stock(p.id), { [shop.id]: -2 });
+    expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: false, defaultSaleLocation: null, staffSeeAllLocations: true }), 200);
+    assert.deepEqual((await admin.get('/settings/inventory')).data,
+      { allowOutOfStockSales: false, defaultSaleLocation: null, defaultReceiveLocation: null, staffSeeAllLocations: true });
+  });
+});
+
+describe('totals stay right', () => {
+  test('parallel sales at one location never take it below zero, and total = sum of locations', async () => {
+    const p = await product(5);
+    const results = await Promise.all(Array.from({ length: 6 }, () => admin.post('/invoices', sale(p, 2))));
+    const made = results.filter((r) => r.status === 201).length;
+    assert.equal(made, 2);
+    assert.ok(results.every((r) => r.status === 201 || r.status === 422), results.map((r) => r.status).join(','));
+    assert.deepEqual(await stock(p.id), { [main.id]: 1 });
+    assert.equal(await total(p.id), 1);
+  });
+
+  test('no product total differs from the sum of its locations after everything above', async () => {
+    assert.deepEqual(await mismatches(), []);
+  });
+});
