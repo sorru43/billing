@@ -9,7 +9,7 @@ import path from 'node:path';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
 import { launch, newPage, loginUI, shot, toast } from '../lib/browser.js';
-import { pdfPages } from '../lib/pdf.js';
+import { pdfPages, pdfTextItems } from '../lib/pdf.js';
 
 let srv;
 let api;
@@ -48,18 +48,21 @@ async function bigInvoice(n, { notes = '', payment } = {}) {
   return expectStatus(await api.post('/invoices', body), 201, 'invoice').data;
 }
 
-// Open the invoice and print it with Chrome to PDF (A4, CSS page size), returning its pages' text.
-async function printPages(inv) {
+// Open the invoice and print it with Chrome to PDF (A4, CSS page size), returning the PDF.
+async function printPdf(inv) {
   await go(`/admin/invoices/view/${inv.id}`);
   await page.getByText(inv.invoiceNumber).first().waitFor();
   await page.getByTestId('compact-print').waitFor({ state: 'attached' });
+  await page.evaluate(() => document.fonts.ready);
   await page.emulateMedia({ media: null }); // page.pdf prints with print CSS unless screen is forced
   const buf = await page.pdf({ format: 'A4', preferCSSPageSize: true, printBackground: true });
   const dir = process.env.SHOTS_DIR || path.join(os.tmpdir(), 'billing-ui-shots');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `print-${inv.items?.length || 0}-lines.pdf`), buf); // to look at
-  return pdfPages(buf);
+  return buf;
 }
+// ...and its pages' text
+const printPages = async (inv) => pdfPages(await printPdf(inv));
 const ROW = /^(\d+) (\d{6,}) (.+?) ([\d,]+) ([\d,]+\.\d\d) ([\d,]+\.\d\d)$/;
 
 test('screen keeps its view; the compact copy only appears when printing', async () => {
@@ -211,6 +214,45 @@ test('real-length pending references print in full (wrapped), the amounts inside
   assert.match(p.text, /Pending clearance: Wire/);
   assert.ok(flat.includes('#20261130MMQFMP2K000123'), p.text);
   assert.doesNotMatch(p.text, /#\w*…/);
+  noProblems();
+});
+
+// The counts, notes, terms and money sit at the foot of the last page, printed and as the PDF alike.
+async function expectBlockAtFoot(n, notes = '') {
+  const inv = await bigInvoice(n, { notes });
+  const pdf = await api.get(`/invoices/${inv.id}/pdf`);
+  const both = { print: await pdfTextItems(await printPdf(inv)), pdf: await pdfTextItems(Buffer.from(await pdf.res.arrayBuffer())) };
+  assert.equal(both.print.length, both.pdf.length, `${n} lines: same page count printed and as the PDF`);
+  for (const [kind, pages] of Object.entries(both)) {
+    const last = pages.at(-1);
+    const at = (re) => last.items.find((it) => re.test(it.s));
+    const due = at(/^Balance Due$/);
+    const count = at(/^Total items:/);
+    assert.ok(due && count, `${kind} ${n} lines: totals and counts on the last page`);
+    // PDF y grows upward: the status line sits just above the 8 mm bottom margin (22.7 pt)
+    assert.ok(due.y < 60, `${kind} ${n} lines: Balance Due at ${due.y.toFixed(1)} pt from the bottom`);
+    const subtotal = at(/^Subtotal$/);
+    assert.ok(subtotal && Math.abs(count.y - subtotal.y) < 3, `${kind} ${n} lines: the counts sit level with Subtotal`);
+    const status = at(/^Status:/);
+    assert.ok(status.y > 22, `${kind} ${n} lines: inside the margin (${status.y.toFixed(1)})`);
+    // no line row level with or under the block: line amounts print bare (2.50), the block's money with a $
+    const strays = last.items.filter((it) => /^\d+\.\d\d$/.test(it.s) && it.y < subtotal.y + 4);
+    assert.equal(strays.length, 0, `${kind} ${n}: no line row printed inside or under the block`);
+  }
+}
+
+test('notes and totals sit at the foot of the last page, with 1 line or many, printed and as the PDF', async () => {
+  for (const n of [1, 12, 29, 45, 100]) await expectBlockAtFoot(n, n === 12 ? 'Deliver to the back door' : '');
+  noProblems();
+});
+
+test('...and with two-line names and terms on the block', async () => {
+  expectStatus(await api.put('/settings/print', { layout: 'compact', wrapNames: true, terms: 'Goods remain ours until paid in full. Returns within 7 days with the invoice.' }), 200, 'print settings');
+  try {
+    for (const n of [1, 29]) await expectBlockAtFoot(n, 'Deliver to the back door');
+  } finally {
+    expectStatus(await api.put('/settings/print', { layout: 'compact' }), 200, 'reset');
+  }
   noProblems();
 });
 

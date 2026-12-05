@@ -329,7 +329,7 @@ describe('screen, settings, staff', () => {
     assert.equal(await page.locator('.invoice-sheet').isVisible(), true);
     assert.equal(await page.getByTestId('compact-print').isVisible(), false);
     const box = await page.getByTestId('compact-print').boundingBox();
-    assert.equal(box, null, 'takes no room on screen');
+    assert.ok(box === null || box.x + box.width <= 0, 'laid out off screen, never seen');
     const sheet = await page.locator('.invoice-sheet').innerText();
     assert.match(sheet, /Invoice Total/);
     assert.match(sheet, /Balance Due/);

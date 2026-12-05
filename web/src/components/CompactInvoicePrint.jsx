@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Logo, formatDate } from '../auth.jsx';
 import { useClearanceNoun } from './PaymentMethods.jsx';
@@ -49,18 +49,44 @@ function noteLines(text) {
   }
 }
 
+// Where the last page ends. The copy is laid out off screen at the printed width (index.css .cp), so its
+// rows can be measured; the pages are planned the way the browser breaks them (A4, 8 mm top and bottom
+// margins, the column header repeated, the last 3 lines kept with the totals). Returns the room left
+// under the totals on the last page, less 5 mm: room for a line that wraps once more in print than here.
+const PX_PER_MM = 96 / 25.4;
+function roomOnLastPage(root) {
+  const table = root.querySelector('.cp-table');
+  const end = root.querySelector('.cp-end');
+  if (!table || !end) return 0;
+  const page = 281 * PX_PER_MM;
+  const head = table.tHead.getBoundingClientRect().height;
+  const h = (el) => el.getBoundingClientRect().height;
+  let y = table.getBoundingClientRect().top - root.getBoundingClientRect().top + head;
+  for (const tr of table.tBodies[0].rows) {
+    if (y + h(tr) > page) y = head;
+    y += h(tr);
+  }
+  const lift = root.querySelector('.cp-lift');
+  const block = h(end) - (lift ? h(lift) : 0);
+  if (y + block > page) y = head;
+  return Math.max(0, Math.floor(page - (y + block) - 5 * PX_PER_MM));
+}
+
 // The paper copy of an invoice in the compact wholesale layout (Module 7), the same as the PDF from
 // pdf.js: 8.5 pt normal-weight text, 5.2 mm one-line rows, the column header (and a slim line naming the
 // invoice) repeated at the top of every page, totals at the end. Shown only when printing (index.css .cp).
 // Number and code columns are as wide as their longest value, so they are never cut; the description
 // takes the rest. The totals sit in the table's last row, so a page holding only the totals still has
 // the slim line. "Page x of N" is printed in the page margin (index.css @page compact). "Continued on
-// next page…" is on the PDF only: a browser page cannot tell whether it is the last one.
+// next page…" is on the PDF only: a browser page cannot tell whether it is the last one. The totals sit
+// at the foot of the last page (as in the PDF): a spacer above them takes up the room left there.
 // `quote`: { validUntil, terms } prints a quotation the same way (pdf.js does too): QUOTATION, "Valid until",
 // the quotation's own terms, and no paid / pending / balance lines.
 export default function CompactInvoicePrint({ inv, company, settings, quote = null }) {
   const terms = quote ? quote.terms : settings.terms;
   const noun = useClearanceNoun();
+  const rootRef = useRef(null);
+  const [lift, setLift] = useState(0);
   const sym = company?.currencySymbol || '$';
   const items = inv.items || [];
   const hasDisc = items.some((it) => Number(it.discount) > 0);
@@ -89,6 +115,18 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
   // together and simply runs on after the lines (as in the PDF), instead of leaving a page empty.
   const leftPt = 12 + [inv.notes, terms].reduce((a, t) => a + (String(t || '').trim() ? 13 + noteLines(t) * 9 : 0), 0);
   const longEnd = leftPt > 600;
+  // Measured after every render (and once the print font has loaded); a change of under 1 px is left alone.
+  useLayoutEffect(() => {
+    const measure = () => {
+      if (!rootRef.current) return;
+      const room = longEnd ? 0 : roomOnLastPage(rootRef.current);
+      setLift((old) => (Math.abs(old - room) < 1 ? old : room));
+    };
+    measure();
+    let live = true;
+    document.fonts?.ready.then(() => live && measure());
+    return () => { live = false; };
+  });
   const row = (it, i) => {
     const extra = extraOf(it);
     return (
@@ -151,7 +189,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
   );
 
   return (
-    <div className={`cp print-only${settings.wrapNames ? ' cp-wrap' : ''}`} data-testid="compact-print">
+    <div ref={rootRef} className={`cp print-only${settings.wrapNames ? ' cp-wrap' : ''}`} data-testid="compact-print">
       <div className="cp-head">
         <div className="cp-from">
           <Logo kind="invoice" className="cp-logo" />
@@ -213,6 +251,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
           {items.slice(keepFrom).map((it, k) => row(it, keepFrom + k))}
           <tr className="cp-end-row">
             <td colSpan={cols}>
+              {lift > 0 && <div className="cp-lift" style={{ height: lift }} aria-hidden="true" />}
               {/* Notes that run on to another page: the money first (kept whole), the notes under it at full width,
                   so they can start right under the lines. Otherwise the notes sit beside the money. */}
               <div className={`cp-bottom${longEnd ? ' cp-bottom-long' : ''}`} data-testid="print-bottom">

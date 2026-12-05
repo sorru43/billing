@@ -66,6 +66,8 @@
      lines, but not under a margin after them. The page's spacing (space-y) gave .cp a 16 px bottom margin,
      which pushed the edge, alone, on to a blank extra sheet. */
   body:has(.cp) .cp { margin: 0 !important; }
+  /* back in the page from its place off screen (below) */
+  body:has(.cp) .cp.print-only { position: static; left: auto; width: auto; visibility: visible; }
 }
 
 /* "Page x of N" at the foot of every compact page, where the PDF has it. Browsers without page margin
@@ -84,6 +86,9 @@
 
 /* Compact wholesale invoice (CompactInvoicePrint.jsx): same sizes as the PDF (pdf.js compactInvoicePdf). */
 .print-only { display: none; }
+/* On screen the compact copy is laid out, unseen, off to the side at the printed width (A4 less 8 mm each
+   side), so CompactInvoicePrint can measure where its last page ends. Fixed, so it never makes the page scroll. */
+.cp.print-only { display: block; position: fixed; top: 0; left: -10000px; width: 194mm; visibility: hidden; pointer-events: none; }
 .cp {
   font-family: 'DejaVu Sans', 'Segoe UI', Verdana, Arial, sans-serif;
   font-size: 8.5pt;
