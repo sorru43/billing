@@ -2,9 +2,7 @@
 // Written by the tester, not the developer: probes the spec (client plan section 7) and the edges around it.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { startServer, Api, ADMIN, ADMIN_URL, ROOT, expectStatus, today, daysAgo } from '../lib/harness.js';
+import { startServer, Api, ADMIN, expectStatus, today, daysAgo } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
 import { pdfPages } from '../lib/pdf.js';
 
@@ -73,17 +71,8 @@ const invoiceFrom = (q, extra = {}) => ({
   payment: { isNotPaid: true }, ...extra,
 });
 const quoteSettings = async (s) => expectStatus(await admin.put('/settings/quotation', s), 200, 'quotation settings');
-// Runs server/src/migrate.js against this test's database, as a deploy would.
-const migrate = () => execFileSync(process.execPath, [path.join(ROOT, 'server', 'src', 'migrate.js')], {
-  cwd: path.join(ROOT, 'tests'),
-  stdio: 'pipe',
-  env: {
-    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, NODE_ENV: 'test',
-    DATABASE_URL: ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`),
-    JWT_SECRET: 'test-secret-test-secret-test-secret-0123456789', SETTINGS_ENC_KEY: '0'.repeat(64),
-    ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password,
-  },
-});
+// Runs server/src/migrate.js against this test's database (its TEST_SLOT copy too), as a deploy would.
+const migrate = () => srv.migrate();
 const salesRules = async (s) => expectStatus(await admin.put('/settings/sales-rules', { creditLimitMode: 'approval', licenceMode: 'block', approvalMinutes: 60, expiryWarningDays: 30, ...s }), 200, 'sales rules');
 
 // Everything a quotation must never change.

@@ -521,6 +521,26 @@ CREATE INDEX IF NOT EXISTS pa_invoice_idx ON payment_allocations(invoice_id);
 -- paid gets its own row (from_credit), so "Mark Unpaid" on that bill and a later bounce never take it back twice.
 ALTER TABLE payment_allocations ADD COLUMN IF NOT EXISTS spent numeric(14,2) NOT NULL DEFAULT 0;
 ALTER TABLE payment_allocations ADD COLUMN IF NOT EXISTS from_credit boolean NOT NULL DEFAULT false;
+
+-- Which receivings each vendor payment paid, as payment_allocations does for customers. A payment runs on to
+-- older receivings and into credit, so the receiving it was taken against is not enough: staff tied to a
+-- location see the parts paid on their receivings, and "Mark Unpaid" gives back to credit what came from credit.
+-- to_credit: a leftover kept as credit (spent: how much of it later paid receivings, each such part a
+-- from_credit row). reversed: the part taken back by "Mark Unpaid".
+CREATE TABLE IF NOT EXISTS vendor_payment_allocations (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id    uuid NOT NULL REFERENCES vendor_payments(id) ON DELETE CASCADE,
+  receiving_id  uuid REFERENCES receivings(id) ON DELETE SET NULL,
+  amount        numeric(14,2) NOT NULL,
+  reversed      numeric(14,2) NOT NULL DEFAULT 0,
+  spent         numeric(14,2) NOT NULL DEFAULT 0,
+  to_credit     boolean NOT NULL DEFAULT false,
+  from_credit   boolean NOT NULL DEFAULT false,
+  created_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS vpa_payment_idx ON vendor_payment_allocations(payment_id);
+CREATE INDEX IF NOT EXISTS vpa_receiving_idx ON vendor_payment_allocations(receiving_id);
 -- An adjustment that stands for an archived invoice's money (a bounced cheque that had paid it): paying the
 -- adjustment pays that sale again in the permanent sales records.
 ALTER TABLE customer_adjustments ADD COLUMN IF NOT EXISTS sales_invoice_id uuid;
@@ -813,6 +833,8 @@ CREATE TABLE IF NOT EXISTS stock_movements (
 );
 CREATE INDEX IF NOT EXISTS stock_mov_prod_idx ON stock_movements(product_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS stock_mov_loc_idx ON stock_movements(location_id, created_at DESC);
+-- the stock movement report by date across all locations
+CREATE INDEX IF NOT EXISTS stock_mov_created_idx ON stock_movements(created_at DESC);
 
 CREATE SEQUENCE IF NOT EXISTS transfer_number_seq START 1;
 CREATE TABLE IF NOT EXISTS stock_transfers (
@@ -836,7 +858,7 @@ ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS cancel_reason text NOT NULL
 CREATE INDEX IF NOT EXISTS stock_transfers_from_idx ON stock_transfers(from_location_id);
 CREATE INDEX IF NOT EXISTS stock_transfers_to_idx ON stock_transfers(to_location_id);
 
-ALTER TABLE users           ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id) ON DELETE SET NULL;
+ALTER TABLE users           ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id) ON DELETE RESTRICT;
 ALTER TABLE invoices        ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
 ALTER TABLE receivings      ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
 ALTER TABLE returns         ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES locations(id);
@@ -886,6 +908,40 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_locations_2026_12_03', 'true');
   END IF;
 END $$;
+
+-- 2026-12-04: a location with users tied to it can't be deleted (routes/locations.js refuses first). The
+-- database refuses too, instead of quietly untying them, which would let them see every location.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_location_id_fkey' AND confdeltype = 'n') THEN
+    ALTER TABLE users DROP CONSTRAINT users_location_id_fkey;
+    ALTER TABLE users ADD CONSTRAINT users_location_id_fkey FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT;
+  END IF;
+END $$;
+
+-- 2026-12-04: the reason typed for a stock adjustment (blank for other movements).
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';
+
+-- Once: the "Location Manager" role (REQ-8.10). A manager is a user tied to a location (users.location_id)
+-- with this role: their location's stock, and transfers in or out of it; no billing. A role of that name
+-- made by hand before is kept as it is. Its id is kept in settings, so the "Create manager login"
+-- shortcut still finds it after a rename. ON CONFLICT: another migration may have given the role a row.
+DO $$
+DECLARE mgr uuid;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'location_manager_role') THEN
+    SELECT id INTO mgr FROM roles WHERE role_name = 'Location Manager';
+    IF mgr IS NULL THEN
+      INSERT INTO roles (role_name) VALUES ('Location Manager') RETURNING id INTO mgr;
+      INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete) VALUES
+        (mgr, 'dashboard', true, false, false, false),
+        (mgr, 'products', true, false, false, false),
+        (mgr, 'stock_locations', true, false, false, false),
+        (mgr, 'transfers', true, true, false, false)
+      ON CONFLICT DO NOTHING;
+    END IF;
+    INSERT INTO settings (key, value) VALUES ('location_manager_role', to_jsonb(mgr::text));
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
@@ -914,9 +970,84 @@ async function syncNumberSequences() {
   }
 }
 
+const round2 = (n) => Math.round(Number(n) * 100) / 100;
+
+// Vendor payments from before vendor_payment_allocations. A payment kept only the receiving it was taken
+// against, so: that receiving gets as much as it shows paid and no earlier payment took; the rest is put to
+// credit. Then each vendor's credit rows are trimmed to the credit they hold now, newest kept (credit is
+// spent oldest first), the rest counted as spent. Reversals (negative payments) get no rows: the receiving's
+// paid amount already shows them. Only payments with no allocation are touched, so a second run does nothing.
+async function backfillVendorAllocations() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: pays } = await client.query(
+      `SELECT p.id, p.vendor_id, p.amount, p.receiving_id, p.created_by, p.created_at FROM vendor_payments p
+        WHERE p.amount > 0 AND NOT EXISTS (SELECT 1 FROM vendor_payment_allocations a WHERE a.payment_id = p.id)
+        ORDER BY p.created_at, p.id
+        FOR UPDATE OF p`,
+    );
+    const room = new Map();
+    const vendors = new Set();
+    for (const p of pays) {
+      let onBill = 0;
+      if (p.receiving_id) {
+        if (!room.has(p.receiving_id)) {
+          const r = (await client.query(
+            `SELECT greatest(0, coalesce(r.paid_amount, 0) - coalesce((SELECT sum(a.amount - a.reversed) FROM vendor_payment_allocations a
+                     WHERE a.receiving_id = r.id AND NOT a.to_credit), 0)) AS room
+               FROM receivings r WHERE r.id = $1`,
+            [p.receiving_id],
+          )).rows[0];
+          room.set(p.receiving_id, r ? Number(r.room) : 0);
+        }
+        onBill = round2(Math.min(Number(p.amount), room.get(p.receiving_id)));
+        room.set(p.receiving_id, round2(room.get(p.receiving_id) - onBill));
+        if (onBill > 0) {
+          await client.query(
+            `INSERT INTO vendor_payment_allocations (payment_id, receiving_id, amount, created_by, created_at) VALUES ($1,$2,$3,$4,$5)`,
+            [p.id, p.receiving_id, onBill, p.created_by, p.created_at],
+          );
+        }
+      }
+      const rest = round2(Number(p.amount) - onBill);
+      if (rest > 0 && p.vendor_id) {
+        await client.query(
+          `INSERT INTO vendor_payment_allocations (payment_id, amount, to_credit, created_by, created_at) VALUES ($1,$2,true,$3,$4)`,
+          [p.id, rest, p.created_by, p.created_at],
+        );
+        vendors.add(p.vendor_id);
+      }
+    }
+    for (const vendorId of vendors) {
+      // locked, so a payment saved meanwhile can't change the credit between this read and the trim
+      let keep = round2((await client.query(`SELECT credit_balance FROM vendors WHERE id = $1 FOR UPDATE`, [vendorId])).rows[0]?.credit_balance || 0);
+      const { rows } = await client.query(
+        `SELECT a.id, round(a.amount - a.reversed - a.spent, 2) AS free FROM vendor_payment_allocations a JOIN vendor_payments p ON p.id = a.payment_id
+          WHERE p.vendor_id = $1 AND a.to_credit AND a.amount - a.reversed - a.spent > 0
+          ORDER BY a.created_at DESC, a.id DESC`,
+        [vendorId],
+      );
+      for (const a of rows) {
+        const kept = Math.min(Number(a.free), keep);
+        const spent = round2(Number(a.free) - kept);
+        if (spent > 0) await client.query(`UPDATE vendor_payment_allocations SET spent = spent + $1 WHERE id = $2`, [spent, a.id]);
+        keep = round2(keep - kept);
+      }
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 async function main() {
   await pool.query(schema);
   await syncNumberSequences();
+  await backfillVendorAllocations();
   await pool.query("UPDATE invoices SET paid_amount = total WHERE status = 'paid' AND (paid_amount IS NULL OR paid_amount = 0);");
 
   const { rows } = await pool.query('SELECT count(*)::int AS n FROM users WHERE user_type = 1');

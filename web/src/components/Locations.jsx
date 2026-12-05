@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
 import { inputCls } from './ui.jsx';
+
+// The id the server gives a Location Manager with no location (locationScope.js NO_LOCATION).
+export const NO_LOCATION_ID = '00000000-0000-0000-0000-000000000000';
 
 // Turned-on warehouses and shops (server routes/locations.js /options), default first.
 export function useLocationOptions() {
@@ -24,3 +28,24 @@ export function LocationSelect({ id, value, onChange, locations, current, blank,
     </select>
   );
 }
+
+// For staff tied to a location: where the stock goes, fixed (the server takes it there whatever is sent).
+// `label`: e.g. "Receiving into". Nothing for everyone else.
+export function OwnLocationNote({ label }) {
+  const { ownLocation } = useAuth();
+  // null while loading or when the list could not be had; otherwise the turned-on locations
+  const [locations, setLocations] = useState(null);
+  useEffect(() => {
+    if (ownLocation) api.get('/locations/options').then((r) => setLocations(r.data)).catch(() => setLocations(null));
+  }, [ownLocation]);
+  if (!ownLocation) return null;
+  const mine = locations?.find((l) => l.id === ownLocation);
+  // not among the turned-on ones: turned off since, or (a Location Manager with none) no location at all
+  const name = mine ? mine.name : locations ? (ownLocation === NO_LOCATION_ID ? 'no location (ask an admin)' : 'your location (turned off)') : 'your location';
+  return (
+    <p className="text-sm text-gray-700" data-testid="own-location">
+      {label} <b className="text-gray-950">{name}</b>
+    </p>
+  );
+}
+

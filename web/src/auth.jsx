@@ -4,8 +4,11 @@ import { useI18n } from './i18n.jsx';
 
 const AuthContext = createContext(null);
 
+// Modules that tied staff never open (see can below).
+const ADMIN_ONLY = new Set(['settings', 'roles']);
+
 export function AuthProvider({ children }) {
-  const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {} });
+  const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {}, seesPrices: true });
   // Logo versions are public (the login page needs them), so they're tracked outside the session state.
   const [logos, setLogos] = useState({ dashboard: null, invoice: null, watermark: null });
   const refreshLogos = useCallback(async () => {
@@ -20,7 +23,8 @@ export function AuthProvider({ children }) {
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get('/auth/me');
-      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {} });
+      // seesPrices: false for the Location Manager role (no cost or price levels)
+      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false, ownLocation: data.ownLocation || null });
     } catch {
       setState({ loading: false, user: null, permissions: {}, company: {} });
     }
@@ -40,15 +44,21 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  // Mirrors the server check. The server is the real gate; this only hides UI.
+  // Mirrors the server check. The server is the real gate; this only hides UI. Settings and Roles are
+  // never for staff tied to a location (server locationScope.js untiedOnly), whatever their role holds.
   const can = useCallback(
-    (slug, action = 'view') => state.user?.user_type === 1 || Boolean(state.permissions?.[slug]?.[action]),
-    [state.user, state.permissions],
+    (slug, action = 'view') => state.user?.user_type === 1
+      || (!(state.ownLocation && ADMIN_ONLY.has(slug)) && Boolean(state.permissions?.[slug]?.[action])),
+    [state.user, state.permissions, state.ownLocation],
   );
 
+  // The location a staff user is tied to, as the server holds it (locationScope.js ownLocation, sent by
+  // /auth/me): where they adjust stock and set alerts, whatever the location settings let them see. A
+  // Location Manager with no location gets an id that matches none.
+  const ownLocation = state.user ? state.ownLocation || null : null;
   const value = useMemo(
-    () => ({ ...state, refresh, logout, can, logos, refreshLogos }),
-    [state, refresh, logout, can, logos, refreshLogos],
+    () => ({ ...state, refresh, logout, can, logos, refreshLogos, ownLocation }),
+    [state, refresh, logout, can, logos, refreshLogos, ownLocation],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -79,6 +89,13 @@ export const formatDate = (d, explicitLang) => {
     lang === 'fr' ? 'fr-FR' : 'en-GB',
     { day: '2-digit', month: 'short', year: 'numeric' },
   );
+};
+
+// A date with the time, in the same style as formatDate.
+export const formatDateTime = (d, explicitLang) => {
+  if (!d) return '-';
+  const lang = explicitLang || (typeof window !== 'undefined' ? localStorage.getItem('billing_lang') : 'en') || 'en';
+  return new Date(d).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
 // Custom logo if one is uploaded, else the bundled Wise logo.

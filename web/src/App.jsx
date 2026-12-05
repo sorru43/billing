@@ -9,6 +9,7 @@ import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Products from './pages/Products.jsx';
 import ProductForm from './pages/ProductForm.jsx';
+import ProductStockView from './pages/ProductStockView.jsx';
 import Matrices from './pages/Matrices.jsx';
 import MatrixForm from './pages/MatrixForm.jsx';
 import Categories from './pages/Categories.jsx';
@@ -26,6 +27,7 @@ import ReceivingView from './pages/ReceivingView.jsx';
 import Locations from './pages/Locations.jsx';
 import Transfers, { TransferView } from './pages/Transfers.jsx';
 import TransferCreate from './pages/TransferCreate.jsx';
+import StockByLocation from './pages/StockByLocation.jsx';
 import Returns from './pages/Returns.jsx';
 import ReturnCreate from './pages/ReturnCreate.jsx';
 import ReturnView from './pages/ReturnView.jsx';
@@ -71,8 +73,11 @@ function Home() {
     ['payment_clearance', '/admin/payments/pending'],
     ['receiving', '/admin/receiving'],
     ['transfers', '/admin/transfers'],
+    ['stock_locations', '/admin/stock'],
+    ['locations', '/admin/locations'],
     ['returns', '/admin/returns'],
     ['products', '/admin/products'],
+    ['customers', '/admin/customers'],
     ['categories', '/admin/categories'],
     ['reports', '/admin/reports'],
     ['users', '/admin/users'],
@@ -131,6 +136,7 @@ export default function App() {
               <Route path="products" element={g('products', <Products />)} />
               <Route path="products/new" element={g('products', <ProductForm />, 'create')} />
               <Route path="products/edit/:id" element={g('products', <ProductForm />, 'edit')} />
+              <Route path="products/stock/:id" element={g('products', <ProductStockView />)} />
               <Route path="matrix" element={g('products', <Matrices />)} />
               <Route path="matrix/new" element={g('products', <MatrixForm />, 'create')} />
               <Route path="matrix/edit/:id" element={g('products', <MatrixForm />, 'edit')} />
@@ -150,6 +156,7 @@ export default function App() {
               <Route path="transfers" element={g('transfers', <Transfers />)} />
               <Route path="transfers/new" element={g('transfers', <TransferCreate />, 'create')} />
               <Route path="transfers/view/:id" element={g('transfers', <TransferView />)} />
+              <Route path="stock" element={g('stock_locations', <StockByLocation />)} />
               <Route path="returns" element={g('returns', <Returns />)} />
               <Route path="returns/new" element={g('returns', <ReturnCreate />, 'create')} />
               <Route path="returns/view/:id" element={g('returns', <ReturnView />)} />

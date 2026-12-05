@@ -5,6 +5,7 @@ import { query } from '../db.js';
 import { h, ok, fail, validate } from '../http.js';
 import express from 'express';
 import { getSetting, setSetting } from '../settings.js';
+import { untiedOnly } from '../locationScope.js';
 import {
   LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, PDF_LOGO_KINDS, PDF_IMAGE_MAX_SIDE, sniffImage, saveLogo, deleteLogo, getLogo, pdfImageProblem,
 } from '../logos.js';
@@ -19,6 +20,10 @@ import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
 
 const r = Router();
+// Settings decide what everyone may see or do (the see-every-location switch among them): staff tied to a
+// location read them but never change them (locationScope.js untiedOnly).
+const tiedNo = untiedOnly('Only an admin or office staff can change settings');
+r.use((req, res, next) => (req.method === 'GET' || req.method === 'HEAD' ? next() : tiedNo(req, res, next)));
 
 r.get('/company', requirePerm('settings', 'view'), h(async (req, res) => {
   ok(res, { ...(await getSetting('company')), invoicePrefix: (await getSetting('invoice')).prefix || 'INV_' });
@@ -49,8 +54,8 @@ const inventoryOut = (s) => ({
   // empty = the default location (stock.js saleLocation / receiveLocation)
   defaultSaleLocation: s.defaultSaleLocation || null,
   defaultReceiveLocation: s.defaultReceiveLocation || null,
-  // off: staff tied to a location see stock only there
-  staffSeeAllLocations: s.staffSeeAllLocations !== false,
+  // off (the default): billing staff tied to a location see stock only there (locationScope.js)
+  staffSeeAllLocations: s.staffSeeAllLocations === true,
 });
 const locationField = z.string().uuid('Choose a location').or(z.literal('')).or(z.null()).transform((v) => v || null).optional();
 

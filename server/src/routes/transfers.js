@@ -2,11 +2,14 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
-import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
+import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, conditions } from '../http.js';
 import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { moveStock } from '../stock.js';
 import { transferPdf } from '../pdf.js';
+import { loadMatrix } from './matrices.js';
+import { ownLocation } from '../locationScope.js';
+import { activeUserOptions } from './users.js';
 
 // Stock transfers between two locations (Module 8). The stock leaves one location and arrives at the
 // other in the same transaction, never taking the source below zero. Staff tied to a location
@@ -14,7 +17,6 @@ import { transferPdf } from '../pdf.js';
 // puts the stock back, admin only, and only while it is still at the destination.
 const r = Router();
 const isAdmin = (req) => req.user.user_type === 1;
-const ownLocation = (req) => (isAdmin(req) ? null : req.user.location_id || null);
 const notFound = (res) => fail(res, 404, 'Transfer not found');
 
 const schema = z.object({
@@ -75,32 +77,71 @@ async function loadTransfer(req, id, db = { query }, lock = false) {
 // ---- list ---------------------------------------------------------------------------------------------
 r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  const conds = [];
-  const params = [];
-  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
+  const { add, params, where: whereSql } = conditions();
   const own = ownLocation(req);
   if (own) add('(t.from_location_id = $? OR t.to_location_id = $?)', own);
   if (isUuid(req.query.from)) add('t.from_location_id = $?', req.query.from);
   if (isUuid(req.query.to)) add('t.to_location_id = $?', req.query.to);
   if (isUuid(req.query.location)) add('(t.from_location_id = $? OR t.to_location_id = $?)', req.query.location);
   if (['completed', 'cancelled'].includes(req.query.status)) add('t.status = $?', req.query.status);
+  if (isUuid(req.query.userId)) add('t.created_by = $?', req.query.userId);
   if (isIsoDate(req.query.dateFrom)) add('t.transfer_date >= $?::date', req.query.dateFrom);
   if (isIsoDate(req.query.dateTo)) add('t.transfer_date <= $?::date', req.query.dateTo);
   if (search) {
     add(`(t.transfer_number ILIKE $? OR t.notes ILIKE $?
           OR EXISTS (SELECT 1 FROM jsonb_array_elements(t.items) it WHERE it->>'name' ILIKE $? OR it->>'barcode' ILIKE $?))`, likeEscape(search));
   }
-  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const where = whereSql();
   const total = (await query(`SELECT count(*)::int n FROM stock_transfers t ${where}`, params)).rows[0].n;
   const { rows } = await query(`${SELECT} ${where} ORDER BY t.transfer_date DESC, t.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
   ok(res, { transfers: rows.map(out), pagination: pagination(total, page, limit) });
 }));
 
-// What a location holds, for the transfer screen: ?locationId and either ids=a,b (those products) or
-// categoryId / brandId (every product of it with stock there, to move a whole category at once).
+// Names for the history's "By" filter (the same list as the stock reports).
+r.get('/users', requirePerm('transfers', 'view'), h(async (req, res) => {
+  ok(res, await activeUserOptions(ownLocation(req)));
+}));
+
+// A tied user may look up the other end of a transfer as well as their own (DECISIONS), but only a
+// location that is turned on: a turned-off one takes part in no transfer.
+async function lookupProblem(req) {
+  if (!isUuid(req.query.locationId)) return [422, 'Choose a location'];
+  if (!ownLocation(req)) return null;
+  const on = (await query(`SELECT status FROM locations WHERE id = $1`, [req.query.locationId])).rows[0]?.status;
+  return on ? null : [422, 'That location is turned off'];
+}
+
+// Active matrix items with stock at ?locationId (From), to add by grid on the transfer screen.
+r.get('/matrices', h(async (req, res) => {
+  if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
+  const problem = await lookupProblem(req);
+  if (problem) return fail(res, ...problem);
+  const { rows } = await query(
+    `SELECT m.id, m.name FROM product_matrices m
+      WHERE m.status AND EXISTS (SELECT 1 FROM products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1
+                                  WHERE p.matrix_id = m.id AND p.status AND s.quantity > 0)
+      ORDER BY lower(m.name) LIMIT 1000`,
+    [req.query.locationId],
+  );
+  ok(res, rows);
+}));
+
+// What a location holds, for the transfer screen: ?locationId and either ids=a,b (those products),
+// categoryId / brandId (every product of it with stock there, to move a whole category at once), or
+// matrixId (the matrix grid with each variant's count there).
 r.get('/stock', h(async (req, res) => {
   if (!can(req, 'transfers', 'create')) return fail(res, 403, 'You do not have permission to do this');
-  if (!isUuid(req.query.locationId)) return fail(res, 422, 'Choose a location');
+  const problem = await lookupProblem(req);
+  if (problem) return fail(res, ...problem);
+  if (req.query.matrixId !== undefined) {
+    const m = isUuid(req.query.matrixId) ? await loadMatrix(req.query.matrixId, { locationId: req.query.locationId }) : null;
+    if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
+    // only what the grid needs: no prices
+    return ok(res, {
+      id: m.id, name: m.name, attr1_name: m.attr1_name, attr1_values: m.attr1_values, attr2_name: m.attr2_name, attr2_values: m.attr2_values,
+      variants: m.variants.map((v) => ({ id: v.id, name: v.name, barcode: v.barcode, option1: v.option1, option2: v.option2, status: v.status, quantity: v.quantity })),
+    });
+  }
   if (req.query.ids !== undefined) {
     const ids = String(req.query.ids).split(',').filter(isUuid).slice(0, 500);
     const { rows } = await query(
@@ -110,15 +151,14 @@ r.get('/stock', h(async (req, res) => {
     const have = Object.fromEntries(rows.map((x) => [x.product_id, x.quantity]));
     return ok(res, Object.fromEntries(ids.map((id) => [id, have[id] ?? 0])));
   }
-  const conds = ['s.location_id = $1', 's.quantity > 0', 'p.status'];
-  const params = [req.query.locationId];
-  if (isUuid(req.query.categoryId)) { params.push(req.query.categoryId); conds.push(`p.category_id = $${params.length}`); }
-  if (isUuid(req.query.brandId)) { params.push(req.query.brandId); conds.push(`p.brand_id = $${params.length}`); }
-  if (params.length === 1) return fail(res, 422, 'Choose a category or a brand');
+  const f = conditions(['s.location_id = $1', 's.quantity > 0', 'p.status'], [req.query.locationId]);
+  if (isUuid(req.query.categoryId)) f.add('p.category_id = $?', req.query.categoryId);
+  if (isUuid(req.query.brandId)) f.add('p.brand_id = $?', req.query.brandId);
+  if (f.params.length === 1) return fail(res, 422, 'Choose a category or a brand');
   const { rows } = await query(
     `SELECT p.id, p.name, p.barcode, s.quantity FROM product_stock s JOIN products p ON p.id = s.product_id
-      WHERE ${conds.join(' AND ')} ORDER BY lower(p.name) LIMIT 500`,
-    params,
+      ${f.where()} ORDER BY lower(p.name) LIMIT 500`,
+    f.params,
   );
   ok(res, rows.map((p) => ({ id: p.id, name: p.name, barcode: p.barcode || '', available: p.quantity })));
 }));

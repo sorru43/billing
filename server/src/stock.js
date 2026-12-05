@@ -7,9 +7,34 @@ import { getSetting } from './settings.js';
 export const DEFAULT_ALERT = 5;
 // SQL for a product row aliased `p`.
 export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
+// At one location: its own level, else the product's, else the default. For a product_stock row aliased
+// `s` (left joined, so a location that never held the product falls back) and its product `p`.
+export const LOCATION_ALERT_SQL = `COALESCE(s.low_stock_alert, p.low_stock_alert, ${DEFAULT_ALERT})`;
 
 // Why stock moved. Shown in the history and the stock movement report.
 export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
+export const REASON_NAMES = {
+  opening: 'Opening stock',
+  invoice: 'Sale',
+  invoice_edit: 'Invoice edit',
+  return: 'Return',
+  receiving: 'Receiving',
+  transfer_out: 'Transfer out',
+  transfer_in: 'Transfer in',
+  transfer_cancel: 'Transfer cancelled',
+  adjustment: 'Adjustment',
+};
+
+// Units of these products held at locations other than `own` (a count below zero counts too). Staff tied
+// to a location may not delete stock they can't see.
+export async function unitsElsewhere(db, productIds, own) {
+  const { rows } = await db.query(
+    `SELECT coalesce(sum(abs(quantity)), 0)::int AS n FROM product_stock WHERE product_id = ANY($1::uuid[]) AND location_id <> $2`,
+    [productIds, own],
+  );
+  return rows[0].n;
+}
+export const elsewhereMessage = (n) => `${n === 1 ? '1 unit is' : `${n} units are`} at other locations`;
 
 // What is at one location (0 when it never had any).
 export async function stockAt(client, productId, locationId) {
@@ -22,7 +47,7 @@ export async function stockAt(client, productId, locationId) {
 // Callers check availability first and say what is allowed with allowNegative (out-of-stock selling,
 // sales only); this refuses anything else rather than let a location go below zero.
 // Returns the location's new quantity, or null when the product no longer exists.
-export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false }) {
+export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false, note = '' }) {
   if (!delta) return null;
   const product = (await client.query(`SELECT name FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
   if (!product) return null;
@@ -33,9 +58,9 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
   await client.query(`UPDATE product_stock SET quantity = $1, updated_at = now() WHERE product_id = $2 AND location_id = $3`, [after, productId, locationId]);
   await client.query(`UPDATE products SET quantity = quantity + $1, updated_at = now() WHERE id = $2`, [delta, productId]);
   await client.query(
-    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId],
+    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId, note],
   );
   return after;
 }
@@ -55,6 +80,10 @@ export async function setTotalStock(client, { productId, locationId, quantity, r
   return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true });
 }
 
+// The product and matrix forms never change an existing product's stock: an adjustment is a signed
+// change with a reason (REQ-8.13).
+export const FORM_CHANGE_REFUSED = "Change stock with Adjust stock on the product's stock page";
+
 // ---- which location ---------------------------------------------------------------------------------
 export async function defaultLocationId(client) {
   return (await client.query(`SELECT id FROM locations WHERE is_default`)).rows[0]?.id || null;
@@ -68,11 +97,12 @@ async function settingLocation(client, key) {
   return (await client.query(sql, [id])).rows[0]?.id || null;
 }
 
-// Where an invoice sells from. Staff tied to a location (users.location_id) always sell from it; anyone
-// else picks one, or gets Settings → Inventory "default sale location", else the default location.
+// Where an invoice sells from. `own` (locationScope.js ownLocation): staff tied to a location always sell
+// from it, and an untied Location Manager's matches no location; anyone else picks one, or gets
+// Settings → Inventory "default sale location", else the default location.
 // Returns { id } or { error } (unknown, turned off, or a location that does not sell).
-export async function saleLocation(client, user, requested) {
-  let id = user.user_type !== 1 && user.location_id ? user.location_id : requested;
+export async function saleLocation(client, own, requested) {
+  let id = own || requested;
   if (!id) id = (await settingLocation(client, 'defaultSaleLocation')) || (await defaultLocationId(client));
   const loc = (await client.query(`SELECT id, name, status, can_sell FROM locations WHERE id = $1`, [id])).rows[0];
   if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };
@@ -92,13 +122,16 @@ export async function stockByProduct(client, productIds, locationId) {
 // Where received goods go: the one asked for, else `preferred` (the purchase order's deliver-to, the
 // invoice's location for a return) while it is still turned on, else Settings → Inventory "default
 // receive location", else the default location.
-export async function receiveLocation(client, requested, preferred = null) {
+// needOn: false when no stock moves there (a return restocking nothing), so a turned-off one is fine.
+// offMessage: what to say when it is turned off (staff tied to it can't choose another).
+export async function receiveLocation(client, requested, preferred = null, { needOn = true, offMessage = null } = {}) {
   const kept = !requested && preferred
     ? (await client.query(`SELECT id FROM locations WHERE id = $1 AND status`, [preferred])).rows[0]?.id
     : null;
   const id = requested || kept || (await settingLocation(client, 'defaultReceiveLocation')) || (await defaultLocationId(client));
   const loc = (await client.query(`SELECT id, status FROM locations WHERE id = $1`, [id])).rows[0];
-  if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };
+  if (!loc) return { error: 'Choose a location that is turned on' };
+  if (!loc.status && needOn) return { error: offMessage || 'Choose a location that is turned on' };
   return { id: loc.id };
 }
 

@@ -13,10 +13,11 @@ import {
 } from '../balance.js';
 import { checkInvoiceRules, resolveProblems, recordPass, draftHash, salesRules } from '../rules.js';
 import { rememberPrices } from '../customerPrices.js';
-import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProductOut } from '../invoiceLines.js';
+import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
+import { ownLocation } from '../locationScope.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -122,8 +123,15 @@ const listOut = (i) => ({
   status: i.status,
   invoiceDate: i.invoice_date,
   createdAt: i.created_at,
+  locationId: i.location_id || null,
   ...badgeOut(i),
 });
+// An invoice saved before locations was sold at the default location (as GET /:id says).
+const atDefault = async (list) => {
+  if (!list.some((i) => i.locationId === null)) return list;
+  const def = await defaultLocationId({ query });
+  return list.map((i) => (i.locationId === null ? { ...i, locationId: def } : i));
+};
 
 // Every payment taken against an invoice or that paid part of it, with what it put on this invoice.
 const paymentOut = (p) => ({
@@ -285,7 +293,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
       `SELECT i.*, pb.* FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
     );
-    return ok(res, { invoices: rows.map(listOut), pagination: pagination(total, page, limit) });
+    return ok(res, { invoices: await atDefault(rows.map(listOut)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
   const like = search ? likeEscape(search) : null;
@@ -303,9 +311,9 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     params,
   );
   ok(res, {
-    invoices: rows.map((i) =>
+    invoices: await atDefault(rows.map((i) =>
       i.access_open ? { ...listOut(i), locked: false } : lockedOut(i, i.access_status === 'approved' ? null : i.access_status),
-    ),
+    )),
     pagination: pagination(total, page, limit),
   });
 }));
@@ -386,6 +394,8 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   // for the printed copy: the saved customer's company / tax no. and each line's category / brand
   const extras = await invoicePrintExtras(rows[0]);
   const out = fullOut(rows[0]);
+  // an invoice saved before locations sold from the default one (as the edit check reads it)
+  out.locationId ||= await defaultLocationId({ query });
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
   out.quotationNumber = rows[0].quotation_number || null;
   ok(res, {
@@ -440,7 +450,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     const needed = new Map();
     for (const it of b.items) needed.set(it.productId, (needed.get(it.productId) || 0) + it.quantity);
     // Stock comes out of one location: the stock that counts is what that location holds, not the total.
-    const loc = await saleLocation(client, req.user, b.locationId);
+    const loc = await saleLocation(client, ownLocation(req), b.locationId);
     if (loc.error) return { errors: { locationId: loc.error } };
     const here = await stockByProduct(client, ids, loc.id);
 
@@ -676,15 +686,23 @@ r.get('/:id/edit', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'edit')) return fail(res, 403, noAccessMessage(inv.status, 'edit'));
   if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
+  const elsewhere = await madeElsewhere({ query }, req, inv);
+  if (elsewhere) return fail(res, 403, elsewhere);
   const returned = await returnsFor({ query }, inv.id);
   if (returned.length) return fail(res, 422, `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited`);
   const ids = [...new Set((inv.items || []).map((it) => it.productId).filter(Boolean))];
-  const { rows: products } = await query(
-    `SELECT p.*, m.name AS matrix_name FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
-  );
-  ok(res, { ...fullOut(inv), products: products.map(editProductOut) });
+  const products = await editProducts(req, ids);
+  ok(res, { ...fullOut(inv), products });
 }));
+
+// Staff tied to a location change stock there only, so an invoice sold elsewhere is not theirs to edit.
+async function madeElsewhere(client, req, inv) {
+  const own = ownLocation(req);
+  const at = inv.location_id || (await defaultLocationId(client));
+  if (!own || at === own) return null;
+  const name = (await client.query(`SELECT name FROM locations WHERE id = $1`, [at])).rows[0]?.name || 'another location';
+  return `This invoice was made at ${name}; only staff there or an admin can change it`;
+}
 
 r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
@@ -698,6 +716,8 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     if (!inv) return { status: 404, message: 'Invoice not found' };
     if (!canOnInvoice(req, inv.status, 'edit')) return { status: 403, message: noAccessMessage(inv.status, 'edit') };
     if (!(await lockState(req, inv.id)).open) return { status: 403, message: LOCKED_MESSAGE };
+    const elsewhere = await madeElsewhere(client, req, inv);
+    if (elsewhere) return { status: 403, message: elsewhere };
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited` };
 
@@ -873,6 +893,8 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'delete')) return fail(res, 403, noAccessMessage(inv.status, 'delete'));
   if (!(await lockState(req, inv.id)).open) return fail(res, 403, LOCKED_MESSAGE);
+  const elsewhere = await madeElsewhere({ query }, req, inv);
+  if (elsewhere) return fail(res, 403, elsewhere);
   const pend = await pendingOnInvoice({ query }, inv.id);
   if (pend > 0) {
     return fail(res, 409, `${pend.toFixed(2)} is still pending clearance on ${inv.invoice_number}. Mark the payment cleared, bounced or cancelled first.`);

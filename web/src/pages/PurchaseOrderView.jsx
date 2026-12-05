@@ -13,7 +13,7 @@ const btn = 'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-md cu
 export default function PurchaseOrderView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices } = useAuth();
   const money = useMoney();
   const [po, setPo] = useState(null);
   const [error, setError] = useState('');
@@ -95,7 +95,7 @@ export default function PurchaseOrderView() {
           <div>
             <p className="text-xs font-semibold uppercase text-gray-500">Vendor</p>
             <p className="font-semibold text-gray-950">
-              {po.vendorId ? <Link to={`/admin/vendors/${po.vendorId}`} className="hover:underline">{po.vendorName}</Link> : po.vendorName}
+              {po.vendorId && seesPrices ? <Link to={`/admin/vendors/${po.vendorId}`} className="hover:underline">{po.vendorName}</Link> : po.vendorName}
             </p>
             {po.vendor.company && <p className="text-gray-600">{po.vendor.company}</p>}
             {po.vendor.address && <p className="text-gray-600 whitespace-pre-line">{po.vendor.address}</p>}
@@ -103,6 +103,7 @@ export default function PurchaseOrderView() {
           </div>
           <div className="sm:text-right">
             <p><span className="text-gray-500">Order Date:</span> <b className="text-gray-950">{formatDate(po.orderDate)}</b></p>
+            <p data-testid="po-deliver-to"><span className="text-gray-500">Deliver to:</span> <b className="text-gray-950">{po.locationName || 'Any location'}</b></p>
             {po.emailedAt && (
               <p className="no-print text-xs text-emerald-700">Emailed to {po.emailedTo} on {formatDate(po.emailedAt)}</p>
             )}
@@ -111,6 +112,7 @@ export default function PurchaseOrderView() {
                 <Link to={`/admin/receiving/view/${po.receivingId}`} className="text-purple-600 font-semibold">{po.receivingNumber}</Link>
               </p>
             )}
+            {po.receivedElsewhere && <p className="no-print text-gray-500" data-testid="po-received-elsewhere">Received at another location</p>}
           </div>
         </div>
 
@@ -122,8 +124,10 @@ export default function PurchaseOrderView() {
                 <th className="px-3 py-2">Item</th>
                 <th className="px-3 py-2">Barcode</th>
                 <th className="px-3 py-2 text-right">Qty</th>
-                <th className="px-3 py-2 text-right">Cost</th>
-                <th className="px-3 py-2 text-right">Total</th>
+                {seesPrices && <>
+                  <th className="px-3 py-2 text-right">Cost</th>
+                  <th className="px-3 py-2 text-right">Total</th>
+                </>}
               </tr>
             </thead>
             <tbody>
@@ -133,16 +137,20 @@ export default function PurchaseOrderView() {
                   <td className="px-3 py-2 text-gray-950">{it.name}</td>
                   <td className="px-3 py-2 text-gray-500">{it.barcode || '-'}</td>
                   <td className="px-3 py-2 text-right">{it.quantity}</td>
-                  <td className="px-3 py-2 text-right">{money(it.cost)}</td>
-                  <td className="px-3 py-2 text-right font-semibold">{money(it.amount)}</td>
+                  {seesPrices && <>
+                    <td className="px-3 py-2 text-right">{money(it.cost)}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{money(it.amount)}</td>
+                  </>}
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-gray-300">
-                <td colSpan={3} className="px-3 py-3 text-gray-500">{po.items.length} items · {units} units</td>
-                <td colSpan={2} className="px-3 py-3 text-right font-semibold text-gray-700">Order Total</td>
-                <td className="px-3 py-3 text-right text-lg font-bold text-gray-950">{money(po.total)}</td>
+                <td colSpan={seesPrices ? 3 : 4} className="px-3 py-3 text-gray-500">{po.items.length} items · {units} units</td>
+                {seesPrices && <>
+                  <td colSpan={2} className="px-3 py-3 text-right font-semibold text-gray-700">Order Total</td>
+                  <td className="px-3 py-3 text-right text-lg font-bold text-gray-950">{money(po.total)}</td>
+                </>}
               </tr>
             </tfoot>
           </table>

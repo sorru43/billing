@@ -3,22 +3,56 @@ import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { h, ok } from '../http.js';
-import { ALERT_SQL } from '../stock.js';
+import { ALERT_SQL, LOCATION_ALERT_SQL } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
+import { stockScope, seesPrices, ownLocation, stockedAtSql } from '../locationScope.js';
 
 const r = Router();
 
 r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   const one = async (sql) => (await query(sql)).rows[0];
   const data = {};
+  // Active products only. A user who sees one location (locationScope.js) gets the products stocked
+  // there, with its count and its own alert level, else the product's. Stocked: it holds some (or is
+  // below zero), or stock has moved there; a row that only carries a location's alert is not stock.
+  const scope = await stockScope(req);
+  const qty = scope ? 's.quantity' : 'p.quantity';
+  const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
+  const from = scope ? 'products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
+  const scopeParams = scope ? [scope.id] : [];
+  const stocked = scope ? ` AND ${stockedAtSql('$1')}` : '';
   if (can(req, 'products', 'view')) {
-    data.products = await one(`SELECT count(*)::int total,
-        count(*) FILTER (WHERE quantity <= 0)::int out_of_stock,
-        count(*) FILTER (WHERE quantity > 0 AND quantity <= ${ALERT_SQL})::int low_stock,
-        COALESCE(sum(GREATEST(quantity,0) * cost),0) stock_value
-      FROM products p`);
-    data.lowStock = (await query(`SELECT p.id, p.name, p.quantity, ${ALERT_SQL} AS alert_level FROM products p WHERE p.quantity <= ${ALERT_SQL} ORDER BY p.quantity, p.name LIMIT 5`)).rows;
+    data.stockLocation = scope;
+    const counts = (await query(`SELECT count(*)::int total,
+        count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
+        count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock
+      FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
+    // stock value is at cost, so not for those who don't see prices; like the Inventory report it takes
+    // turned-off products too, since their stock is still on the shelf
+    if (seesPrices(req)) {
+      counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(${qty},0) * p.cost),0) v FROM ${from}`, scopeParams)).rows[0].v;
+    }
+    data.products = counts;
+    data.lowStock = (await query(
+      `SELECT p.id, p.name, ${qty} AS quantity, ${alert} AS alert_level FROM ${from}
+        WHERE p.status AND ${qty} > 0 AND ${qty} <= ${alert} ORDER BY ${qty}, p.name LIMIT 5`,
+      scopeParams,
+    )).rows;
+  }
+  // The latest transfers: someone tied to a location sees those in or out of it (as in routes/transfers.js).
+  if (can(req, 'transfers', 'view')) {
+    const own = ownLocation(req);
+    data.recentTransfers = (await query(
+      `SELECT t.id, t.transfer_number, t.transfer_date, t.total_qty, t.status, f.name AS from_name, tl.name AS to_name
+         FROM stock_transfers t JOIN locations f ON f.id = t.from_location_id JOIN locations tl ON tl.id = t.to_location_id
+        ${own ? 'WHERE t.from_location_id = $1 OR t.to_location_id = $1' : ''}
+        ORDER BY t.transfer_date DESC, t.created_at DESC LIMIT 5`,
+      own ? [own] : [],
+    )).rows.map((t) => ({
+      id: t.id, transferNumber: t.transfer_number, transferDate: String(t.transfer_date).slice(0, 10), totalQty: t.total_qty,
+      status: t.status, fromName: t.from_name, toName: t.to_name,
+    }));
   }
   if (can(req, 'categories', 'view')) data.categories = (await one(`SELECT count(*)::int total FROM categories`)).total;
   // Sales figures and recent invoices are hidden from cashiers who can't open past invoices.
@@ -72,7 +106,11 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
       })),
     };
   }
-  if (can(req, 'users', 'view')) data.users = (await one(`SELECT count(*)::int total FROM users WHERE user_type=2`)).total;
+  if (can(req, 'users', 'view')) {
+    // someone tied to a location counts the staff tied there, as GET /users lists them
+    const own = ownLocation(req);
+    data.users = (await query(`SELECT count(*)::int total FROM users WHERE user_type = 2 ${own ? 'AND location_id = $1' : ''}`, own ? [own] : [])).rows[0].total;
+  }
   ok(res, data);
 }));
 

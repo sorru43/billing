@@ -24,8 +24,12 @@ export const MODULE_GROUPS = [
     moduleName: 'Locations',
     children: [
       { slug: 'locations', moduleName: 'Warehouses & shops', note: 'Edit also covers making a location the default.' },
+      // Staff tied to a location see only its column.
+      { slug: 'stock_locations', moduleName: 'Stock by location', actions: ['view'], note: 'The products × locations grid and its Excel export.' },
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
+      // Correcting a location's count (damaged, lost, found), always with a reason. No existing role has it.
+      { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: "Add or take off stock at a location from the product page, with a reason. It can't go below zero." },
     ],
   },
   {
@@ -89,6 +93,8 @@ export const MODULE_GROUPS = [
       { slug: 'report_cheques', moduleName: 'Cheque register', actions: ['view', 'create'] },
       { slug: 'report_overrides', moduleName: 'Sales rule overrides', actions: ['view', 'create'] },
       { slug: 'report_expenses', moduleName: 'Expenses & salaries', actions: ['view', 'create'], note: 'The salary report also needs Staff view.' },
+      { slug: 'report_stock_movement', moduleName: 'Stock movement', actions: ['view', 'create'] },
+      { slug: 'report_transfers', moduleName: 'Transfers', actions: ['view', 'create'] },
     ],
   },
   {
@@ -103,6 +109,17 @@ export const MODULE_GROUPS = [
 
 export const MODULE_SLUGS = MODULE_GROUPS.flatMap((g) => g.children.map((c) => c.slug));
 export const ACTIONS = ['view', 'create', 'edit', 'delete'];
+
+// REQ-8.10: what a Location Manager never holds, whatever their role is given: billing, payments,
+// expenses and every report about money (prices are never shown to them, and the role has no billing).
+// auth.js loadPermissions drops these rows for them, so every check and the screens (/auth/me) agree.
+// The stock reports stay.
+export const MONEY_MODULES = [
+  'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_prices', 'payment_history', 'payment_clearance',
+  'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff',
+  'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',
+];
+export const NO_MONEY = "A Location Manager doesn't see billing or money; ask office staff";
 
 // Invoice rights per status: an invoice with any balance owed (unpaid or part-paid) is "unpaid".
 export const INVOICE_STATUS_SLUGS = ['invoices_unpaid', 'invoices_paid'];
@@ -121,6 +138,8 @@ export const REPORT_SLUGS = {
   overrides: 'report_overrides',
   expenses: 'report_expenses',
   salaries: 'report_expenses',
+  'stock-movement': 'report_stock_movement',
+  transfers: 'report_transfers',
   // owner only: no role row, so only admins have it
   profit: 'report_profit',
 };

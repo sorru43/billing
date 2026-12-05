@@ -79,7 +79,7 @@ export default function Roles() {
                 <span className={`text-xs font-semibold ${r.status ? 'text-emerald-700' : 'text-gray-500'}`}>{r.status ? 'Active' : 'Inactive'}</span>,
                 formatDate(r.createdAt),
               ]}
-              actions={actions}
+              actions={actions.filter((a) => !(a.label === 'Delete' && r.locationManager))}
             />
           ))}
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No Roles Found" />

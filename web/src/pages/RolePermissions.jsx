@@ -27,7 +27,7 @@ export default function RolePermissions() {
     api
       .get(`/roles/${id}/permissions`)
       .then(({ data }) => {
-        setRole(data.role);
+        setRole({ ...data.role, locationManager: data.locationManager === true });
         setModules(data.modules);
         setPerms(data.permissions);
       })
@@ -81,6 +81,12 @@ export default function RolePermissions() {
       <div className="flex flex-1 bg-white shadow-sm rounded-xl border border-gray-200 mb-6">
         <p className="font-bold text-gray-950 p-4 flex-1">Role Name: {role.roleName}</p>
       </div>
+      {role.locationManager && (
+        <p className="mb-6 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800" data-testid="manager-billing-note">
+          This is the Location Manager role. Billing and money rights (invoices, quotations, returns, payments, expenses,
+          customer credit and the money reports) don't apply to it, whatever is ticked here. Its staff get the stock side only.
+        </p>
+      )}
       <form onSubmit={submit}>
         {modules.map((g) => {
           // Only the columns some row of this group uses, named by the group (Reports: "Send by Email").

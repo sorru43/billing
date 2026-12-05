@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { X } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { PRICE_KEYS, withoutPriceKeys } from '../prices.js';
 import { CancelButton, ConfirmModal, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 
-const PRICE_KEYS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
+const OWN_ALERT_HINT = "Set your location's alert on each variant's stock page.";
+const STOCK_HINT = "Change stock with Adjust stock on the variant's stock page";
 const EMPTY = {
   name: '', category_id: '', brand_id: '', low_stock_alert: '', description: '', status: true,
   attr1_name: 'Flavor', attr1_values: [], attr2_name: '', attr2_values: [],
@@ -75,7 +77,9 @@ function ValuesInput({ values, onChange, placeholder, error }) {
 export default function MatrixForm() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, seesPrices, ownLocation } = useAuth();
+  // staff tied to a location set its alert on each variant's stock page, not the item's or a variant's own
+  const ownAlertOnly = Boolean(id && ownLocation);
   const [form, setForm] = useState(EMPTY);
   // Variant details keyed by option combination; combinations not in the grid are ignored.
   const [variants, setVariants] = useState({});
@@ -85,8 +89,6 @@ export default function MatrixForm() {
   const [loading, setLoading] = useState(Boolean(id));
   const [saving, setSaving] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
-  // Each variant's stock when the form opened: it is only sent back if it was changed here.
-  const loadedQty = useRef(new Map());
 
   useEffect(() => {
     api.get('/categories/options').then((r) => setCategories(r.data)).catch(() => {});
@@ -96,7 +98,6 @@ export default function MatrixForm() {
       .get(`/matrices/${id}`)
       .then(({ data }) => {
         setForm({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, data[k] ?? EMPTY[k]])), category_id: data.category_id || '', brand_id: data.brand_id || '' });
-        loadedQty.current = new Map(data.variants.map((v) => [v.id, Number(v.quantity)]));
         setVariants(Object.fromEntries(data.variants.map((v) => [keyOf(v.option1, v.option2), { ...v, low_stock_alert: v.low_stock_alert ?? '', include: true }])));
       })
       .catch((e) => toast.error(e.message))
@@ -123,8 +124,12 @@ export default function MatrixForm() {
   const applyPrices = () => {
     setVariants((vs) => {
       const next = { ...vs };
-      for (const c of combos)
-        next[c.key] = { ...rowOf(c), ...Object.fromEntries(PRICE_KEYS.map((k) => [k, form[k] === '' ? 0 : form[k]])), low_stock_alert: form.low_stock_alert };
+      for (const c of combos) {
+        const row = rowOf(c);
+        // a tied user's existing variants keep their alert: the server refuses a change
+        const alert = ownAlertOnly && row.id ? row.low_stock_alert : form.low_stock_alert;
+        next[c.key] = { ...row, ...Object.fromEntries(PRICE_KEYS.map((k) => [k, form[k] === '' ? 0 : form[k]])), low_stock_alert: alert };
+      }
       return next;
     });
     toast.success('Default prices and alert level applied to every variant');
@@ -149,17 +154,19 @@ export default function MatrixForm() {
     setConfirmRemove(null);
     setErrors({});
     setSaving(true);
-    const body = {
+    // Prices are left out for someone who doesn't see them; the server keeps the stored ones.
+    const priced = (o) => (seesPrices ? o : withoutPriceKeys(o));
+    const body = priced({
       ...form,
       attr2_name: two ? form.attr2_name : '',
       attr2_values: two ? form.attr2_values : [],
       variants: included.map(({ include, name, description, ...v }) => {
-        const out = { ...v, option2: two ? v.option2 : '' };
-        // An untouched stock number is left out: sending it back would undo sales made since the form opened.
-        if (v.id && Number(v.quantity) === loadedQty.current.get(v.id)) delete out.quantity;
+        const out = priced({ ...v, option2: two ? v.option2 : '' });
+        // An existing variant's stock changes only with Adjust stock on its stock page; a new one takes its opening stock.
+        if (v.id) delete out.quantity;
         return out;
       }),
-    };
+    });
     try {
       if (id) await api.put(`/matrices/${id}`, body);
       else await api.post('/matrices', body);
@@ -195,17 +202,19 @@ export default function MatrixForm() {
       <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={inputCls} />
     </Field>
   );
-  const num = (v, k, step, placeholder, allowNegative) => (
+  // lockedTitle: why the cell can't be changed, which also locks it
+  const num = (v, k, step, placeholder, allowNegative, lockedTitle = '') => (
     <input
       type="number"
       min={allowNegative ? undefined : '0'}
       step={step}
       placeholder={placeholder}
       value={v[k]}
-      disabled={!v.include}
+      disabled={!v.include || Boolean(lockedTitle)}
+      title={lockedTitle || rowError(v, k)}
+      aria-label={lockedTitle ? `${k === 'quantity' ? 'Quantity' : 'Low stock alert'} of ${[v.option1, v.option2].filter(Boolean).join(' ')} (read-only)` : undefined}
       onChange={(e) => setVariant(keyOf(v.option1, v.option2), { [k]: e.target.value })}
-      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''}`}
-      title={rowError(v, k)}
+      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''} ${lockedTitle ? 'bg-gray-50 text-gray-500' : ''}`}
     />
   );
 
@@ -278,24 +287,35 @@ export default function MatrixForm() {
           </div>
         </div>
 
-        <div className="border border-gray-200 rounded-lg p-4 space-y-3">
-          <div className="flex flex-wrap justify-between items-center gap-2">
-            <h2 className="font-bold text-gray-950">Default Prices</h2>
-            <button type="button" onClick={applyPrices} className="text-sm text-purple-600 font-semibold cursor-pointer">
-              Apply to all variants
-            </button>
+        {seesPrices && (
+          <div className="border border-gray-200 rounded-lg p-4 space-y-3">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h2 className="font-bold text-gray-950">Default Prices</h2>
+              <button type="button" onClick={applyPrices} className="text-sm text-purple-600 font-semibold cursor-pointer">
+                Apply to all variants
+              </button>
+            </div>
+            <p className="text-xs text-gray-500">New variants start with these prices and alert level. You can still change any variant below.</p>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              {money('cost', 'Cost')}
+              {money('selling_price', 'Selling Price')}
+              {money('top_customer_price', 'Top Customer Price')}
+              {money('jobber_price', 'Jobber Price')}
+              <Field label="Low Stock Alert at" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
+                <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} readOnly={ownAlertOnly} className={`${inputCls} ${ownAlertOnly ? 'bg-gray-50 text-gray-500' : ''}`} />
+                {ownAlertOnly && <p className="text-xs text-gray-500 mt-1">{OWN_ALERT_HINT}</p>}
+              </Field>
+            </div>
           </div>
-          <p className="text-xs text-gray-500">New variants start with these prices and alert level. You can still change any variant below.</p>
+        )}
+        {!seesPrices && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            {money('cost', 'Cost')}
-            {money('selling_price', 'Selling Price')}
-            {money('top_customer_price', 'Top Customer Price')}
-            {money('jobber_price', 'Jobber Price')}
             <Field label="Low Stock Alert at" htmlFor="low_stock_alert" error={errors.low_stock_alert}>
-              <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} className={inputCls} />
+              <input id="low_stock_alert" type="number" min="0" step="1" placeholder="5" value={form.low_stock_alert} onChange={set('low_stock_alert')} readOnly={ownAlertOnly} className={`${inputCls} ${ownAlertOnly ? 'bg-gray-50 text-gray-500' : ''}`} />
+                {ownAlertOnly && <p className="text-xs text-gray-500 mt-1">{OWN_ALERT_HINT}</p>}
             </Field>
           </div>
-        </div>
+        )}
 
         <div className="border border-gray-200 rounded-lg p-4 space-y-3">
           <div className="flex flex-wrap justify-between items-center gap-2">
@@ -321,10 +341,14 @@ export default function MatrixForm() {
                     {two && <th className="px-2 py-2">{form.attr2_name}</th>}
                     <th className="px-2 py-2 w-48">Barcode</th>
                     <th className="px-2 py-2 w-20">Qty</th>
-                    <th className="px-2 py-2 w-24">Cost</th>
-                    <th className="px-2 py-2 w-24">Selling</th>
-                    <th className="px-2 py-2 w-24">Top Cust.</th>
-                    <th className="px-2 py-2 w-24">Jobber</th>
+                    {seesPrices && (
+                      <>
+                        <th className="px-2 py-2 w-24">Cost</th>
+                        <th className="px-2 py-2 w-24">Selling</th>
+                        <th className="px-2 py-2 w-24">Top Cust.</th>
+                        <th className="px-2 py-2 w-24">Jobber</th>
+                      </>
+                    )}
                     <th className="px-2 py-2 w-20" title="Low stock alert: warn when stock drops to this many (blank = 5)">Alert at</th>
                     <th className="px-2 py-2 w-16 rounded-r-md">Active</th>
                   </tr>
@@ -365,12 +389,23 @@ export default function MatrixForm() {
                             </button>
                           </div>
                         </td>
-                        <td className="px-2 py-1.5">{num(v, 'quantity', '1', '', true)}</td>
-                        <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'selling_price', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'top_customer_price', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'jobber_price', '0.01')}</td>
-                        <td className="px-2 py-1.5">{num(v, 'low_stock_alert', '1', '5')}</td>
+                        <td className="px-2 py-1.5">
+                          {num(v, 'quantity', '1', '', true, v.id ? STOCK_HINT : '')}
+                          {v.id && (
+                            <Link to={`/admin/products/stock/${v.id}`} className="block text-[11px] font-semibold text-purple-600 hover:underline" aria-label={`Stock of ${[c.option1, c.option2].filter(Boolean).join(' ')}`}>
+                              Stock
+                            </Link>
+                          )}
+                        </td>
+                        {seesPrices && (
+                          <>
+                            <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>
+                            <td className="px-2 py-1.5">{num(v, 'selling_price', '0.01')}</td>
+                            <td className="px-2 py-1.5">{num(v, 'top_customer_price', '0.01')}</td>
+                            <td className="px-2 py-1.5">{num(v, 'jobber_price', '0.01')}</td>
+                          </>
+                        )}
+                        <td className="px-2 py-1.5">{num(v, 'low_stock_alert', '1', '5', false, ownAlertOnly && v.id ? OWN_ALERT_HINT : '')}</td>
                         <td className="px-2 py-1.5">
                           <Toggle name={`vs-${c.key}`} checked={v.status} disabled={!v.include} onChange={(s) => setVariant(c.key, { status: s })} />
                         </td>

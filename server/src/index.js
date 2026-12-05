@@ -4,7 +4,7 @@ import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { requireAuth, csrfGuard } from './auth.js';
+import { requireAuth, csrfGuard, noMoney } from './auth.js';
 import { purgeExpiredInvoices } from './archive.js';
 import authRoutes from './routes/auth.js';
 import productRoutes from './routes/products.js';
@@ -34,6 +34,8 @@ import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes }
 import { generateDueExpenses } from './expenses.js';
 import locationRoutes from './routes/locations.js';
 import transferRoutes from './routes/transfers.js';
+import productStockRoutes from './routes/productStock.js';
+import stockRoutes from './routes/stock.js';
 import { stockMismatches } from './stock.js';
 import { query } from './db.js';
 
@@ -71,6 +73,8 @@ api.use(csrfGuard);
 api.use('/auth', authRoutes);
 api.use('/branding', brandingRoutes); // public: logos
 api.use(requireAuth); // everything below needs a session
+// REQ-8.10: billing, payments and expenses are never a Location Manager's (modules.js MONEY_MODULES)
+api.use(['/invoices', '/rule-approvals', '/quotations', '/returns', '/payments', '/expenses', '/expense-categories', '/staff', '/recurring-expenses'], noMoney);
 api.use('/dashboard', dashboardRoutes);
 api.use('/products', productRoutes);
 api.use('/barcode-list', barcodeListRoutes);
@@ -92,6 +96,8 @@ api.use('/receivings', receivingRoutes);
 api.use('/purchase-orders', purchaseOrderRoutes);
 api.use('/locations', locationRoutes);
 api.use('/transfers', transferRoutes);
+api.use('/products', productStockRoutes);
+api.use('/stock', stockRoutes);
 api.use('/returns', returnRoutes);
 api.use('/roles', roleRoutes);
 api.use('/users', userRoutes);

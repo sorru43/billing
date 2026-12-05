@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, requireSuperAdmin, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
-import { buildLines, applyPriceRules, resolveCustomer, editProductOut, round2 } from '../invoiceLines.js';
+import { buildLines, applyPriceRules, resolveCustomer, editProducts, round2 } from '../invoiceLines.js';
 import { autoRates } from '../customerPrices.js';
 import { checkInvoiceRules, salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
@@ -19,6 +19,7 @@ import {
   QUOTE_STATUSES, OPEN_STATUSES, quotationSettings, nextQuoteNumber, expireQuotations, quoteOut, addDays, isPastValidity, convertProblem,
   quoteAsPrintable,
 } from '../quotes.js';
+import { stockScope, ownQtySql } from '../locationScope.js';
 
 const r = Router();
 
@@ -68,9 +69,12 @@ async function loadQuote(id, db = { query }) {
 async function prepare(client, req, b, saved, rules) {
   const customerId = await resolveCustomer(client, b);
   const ids = [...new Set(b.items.map((i) => i.productId))];
+  // Someone who sees one location's stock is told against its count, not the business total.
+  const scope = await stockScope(req);
   const { rows: products } = await client.query(
-    `SELECT p.*, m.status AS matrix_status FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
+    `SELECT p.*, m.status AS matrix_status${scope ? `, ${ownQtySql('$2')} AS own_qty` : ''}
+       FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
+    scope ? [ids, scope.id] : [ids],
   );
   const byId = new Map(products.map((p) => [p.id, p]));
   const had = new Set((saved?.items || []).map((it) => it.productId));
@@ -88,9 +92,10 @@ async function prepare(client, req, b, saved, rules) {
   });
   const needed = new Map();
   for (const it of b.items) needed.set(it.productId, (needed.get(it.productId) || 0) + it.quantity);
+  const inStock = (id) => Number(scope ? byId.get(id).own_qty : byId.get(id).quantity);
   const stockShort = [...needed]
-    .filter(([id, qty]) => qty > Number(byId.get(id).quantity))
-    .map(([id, qty]) => ({ productId: id, product: byId.get(id).name, quantity: qty, inStock: Number(byId.get(id).quantity) }));
+    .filter(([id, qty]) => qty > inStock(id))
+    .map(([id, qty]) => ({ productId: id, product: byId.get(id).name, quantity: qty, inStock: inStock(id) }));
   return {
     customerId, lines, stockShort,
     warnings: problems.map((p) => ({ rule: p.rule, title: p.title, message: p.message, details: p.details })),
@@ -156,11 +161,8 @@ r.get('/:id/edit', requirePerm('quotations', 'edit'), h(async (req, res) => {
   if (!q) return notFound(res);
   if (!OPEN_STATUSES.includes(q.status)) return fail(res, 422, `Quotation ${q.quote_number} is ${q.status}, so it can't be edited. Duplicate it instead.`);
   const ids = [...new Set((q.items || []).map((it) => it.productId).filter(Boolean))];
-  const { rows: products } = await query(
-    `SELECT p.*, m.name AS matrix_name FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
-  );
-  ok(res, { ...quoteOut(q), products: products.map(editProductOut) });
+  const products = await editProducts(req, ids);
+  ok(res, { ...quoteOut(q), products });
 }));
 
 // ---- create / edit ----------------------------------------------------------------------------------
@@ -416,11 +418,8 @@ r.get('/:id/convert-draft', requirePerm('quotation_convert', 'view'), requirePer
   const problem = convertProblem(q, await quotationSettings());
   if (problem) return fail(res, 422, problem);
   const ids = [...new Set((q.items || []).map((it) => it.productId).filter(Boolean))];
-  const { rows: products } = await query(
-    `SELECT p.*, m.name AS matrix_name FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
-    [ids],
-  );
-  ok(res, { ...quoteOut(q), products: products.map(editProductOut) });
+  const products = await editProducts(req, ids);
+  ok(res, { ...quoteOut(q), products });
 }));
 
 export default r;

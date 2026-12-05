@@ -23,11 +23,7 @@ const location = async (extra = {}) => expectStatus(await admin.post('/locations
 const product = async (n, loc, extra = {}) => {
   const name = extra.name || `Trf product ${seq++}`;
   const id = (await fx.product(admin, { name, quantity: 0, categoryId: extra.categoryId || cat.id })).id;
-  if (n) {
-    expectStatus(await admin.put(`/products/${id}`, {
-      name, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: extra.categoryId || cat.id, quantity: n, location_id: loc.id,
-    }), 200, 'count');
-  }
+  if (n) await fx.countAt(admin, id, loc.id, n);
   return { id, name };
 };
 const at = async (p, loc) =>
@@ -110,7 +106,7 @@ describe('moving stock', () => {
 });
 
 describe('history', () => {
-  test('filters by location, From, To, status, dates and product; detail shows who and when', async () => {
+  test('filters by location, From, To, status, dates, product and who made it; detail shows who and when', async () => {
     const p = await product(10, shop, { name: 'Trf Findable Widget' });
     const t = expectStatus(await move(admin, shop, main, [[p, 3]]), 201).data;
     const numbers = async (q) => (await admin.get('/transfers', { limit: 100, ...q })).data.transfers.map((x) => x.transferNumber);
@@ -120,6 +116,14 @@ describe('history', () => {
     assert.deepEqual(await numbers({ search: 'Findable Widget' }), [t.transferNumber]);
     assert.ok((await numbers({ status: 'completed', dateFrom: today(), dateTo: today() })).includes(t.transferNumber));
     assert.deepEqual(await numbers({ status: 'cancelled' }), []);
+    const adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
+    assert.ok((await numbers({ userId: adminId })).includes(t.transferNumber), 'by who made it');
+    const mover = await fx.staff(admin, srv.url, { transfers: { view: true, create: true } });
+    const theirs = expectStatus(await move(mover, shop, main, [[p, 1]]), 201).data;
+    const moverId = (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [mover.username])).rows[0].id;
+    assert.deepEqual(await numbers({ userId: moverId }), [theirs.transferNumber]);
+    assert.ok(!(await numbers({ userId: adminId })).includes(theirs.transferNumber));
+    assert.ok((await mover.get('/transfers/users')).data.some((u) => u.id === moverId), 'names for the By filter with Transfers view');
     const d = expectStatus(await admin.get(`/transfers/${t.id}`), 200).data;
     assert.equal(d.fromName, 'Trf Shop');
     assert.equal(d.toName, main.name);
@@ -167,6 +171,17 @@ describe('stock lookup for the screen', () => {
     const list = (await admin.get('/transfers/stock', { locationId: wh.id, categoryId: c2.id })).data;
     assert.deepEqual(list.map((x) => [x.id, x.available]), [[a.id, 4]], 'only what is there');
     assert.equal((await admin.get('/transfers/stock', { locationId: wh.id })).status, 422);
+  });
+
+  test('every product of a brand with stock at the location', async () => {
+    const brand = expectStatus(await admin.post('/brands', { name: `Trf Brand ${Date.now().toString(36)}` }), 201).data;
+    const a = await product(3, wh);
+    const b = await product(0, wh);
+    const other = await product(2, wh);
+    await srv.db.query(`UPDATE products SET brand_id = $1 WHERE id = ANY($2::uuid[])`, [brand.id, [a.id, b.id]]);
+    const list = (await admin.get('/transfers/stock', { locationId: wh.id, brandId: brand.id })).data;
+    assert.deepEqual(list.map((x) => [x.id, x.available]), [[a.id, 3]], 'only the brand, only what is there');
+    assert.ok(!list.some((x) => x.id === other.id), 'another brand stays out');
   });
 });
 

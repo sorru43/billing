@@ -25,7 +25,7 @@ function Stat({ label, value, tone = 'text-gray-950', sub }) {
 export default function VendorView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, ownLocation } = useAuth();
   const money = useMoney();
   const [data, setData] = useState(null);
   const [orders, setOrders] = useState([]);
@@ -59,6 +59,8 @@ export default function VendorView() {
   const open = rcv.filter((x) => x.status !== 'paid');
   const paid = rcv.filter((x) => x.status === 'paid');
   const canPay = can('receiving', 'edit');
+  // the figures above are their location's (server vendors.js); they pay per receiving, not on account
+  const paysOnAccount = canPay && !ownLocation;
   const tabs = [
     ['open', `Open Receivings (${open.length})`],
     ['paid', `Paid Receivings (${paid.length})`],
@@ -79,7 +81,7 @@ export default function VendorView() {
           <p className="text-sm text-gray-500">{[v.company, v.email, v.phone].filter(Boolean).join(' · ') || 'No contact details'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start">
-          {canPay && (
+          {paysOnAccount && (
             <button
               onClick={() => setPayVendor(true)}
               className="inline-flex items-center gap-1.5 bg-purple-600 hover:bg-gray-950 text-white px-4 py-2 rounded-md shadow cursor-pointer text-sm font-semibold transition-colors"
@@ -110,7 +112,8 @@ export default function VendorView() {
         <Stat label="Total Received" value={money(t.bought || 0)} sub={`${rcv.length} receivings`} />
         <Stat label="Paid" value={money(t.paid || 0)} tone="text-emerald-700" />
         <Stat label="Owed to Vendor" value={money(t.owed || 0)} tone={t.owed > 0 ? 'text-red-600' : 'text-gray-950'} sub={`${open.length} open`} />
-        <Stat label="Credit with Vendor" value={money(t.creditBalance || 0)} tone="text-purple-700" sub="paid in advance" />
+        {/* credit is the office's, on account: not one location's */}
+        {!ownLocation && <Stat label="Credit with Vendor" value={money(t.creditBalance || 0)} tone="text-purple-700" sub="paid in advance" />}
       </div>
 
       <div className="flex gap-1 border-b border-gray-200 overflow-x-auto">

@@ -135,7 +135,7 @@ function LockedInvoice({ inv, onRequested }) {
 export default function InvoiceView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can, company, user } = useAuth();
+  const { can, company, user, ownLocation } = useAuth();
   const money = useMoney();
   const { t } = useI18n();
   const noun = useClearanceNoun();
@@ -150,6 +150,8 @@ export default function InvoiceView() {
   const isAdmin = user?.user_type === 1;
   // Rights per status (Role Permissions: Unpaid / Paid invoices). Part-paid counts as unpaid.
   const statusSlug = inv?.status === 'paid' ? 'invoices_paid' : 'invoices_unpaid';
+  // staff tied to a location edit only invoices sold there (the server refuses the rest)
+  const madeElsewhere = Boolean(ownLocation && inv?.locationId !== ownLocation);
   // Set for cashiers without "See past invoices": the invoice locks for them on first print.
   const restricted = Boolean(inv?.access);
 
@@ -230,7 +232,7 @@ export default function InvoiceView() {
           <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
             <Mail size={16} /> Email
           </button>
-          {can(statusSlug, 'edit') && (
+          {can(statusSlug, 'edit') && !madeElsewhere && (
             <button onClick={() => navigate(`/admin/invoices/edit/${id}`)} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
               <Pencil size={16} /> Edit
             </button>
@@ -254,7 +256,7 @@ export default function InvoiceView() {
               </button>
             )
           )}
-          {can(statusSlug, 'delete') && (
+          {can(statusSlug, 'delete') && !madeElsewhere && (
             <button
               onClick={handleDelete}
               className={`${btn} bg-red-50 text-red-600 border border-red-200 hover:bg-red-100`}

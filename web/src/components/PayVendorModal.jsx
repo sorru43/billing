@@ -3,12 +3,14 @@ import { toast } from 'react-toastify';
 import { DollarSign, Calendar, FileText } from 'lucide-react';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons, paymentSummary } from './PaymentMethods.jsx';
 import { api } from '../api.js';
-import { useMoney } from '../auth.jsx';
+import { useAuth, useMoney } from '../auth.jsx';
 import { DateInput } from './ui.jsx';
 
 
 export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onDone }) {
   const money = useMoney();
+  // from a location, a payment pays this receiving only (server balance.js payVendor onlyAt)
+  const { ownLocation } = useAuth();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('check');
   const [reference, setReference] = useState('');
@@ -21,7 +23,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
     : Math.max(0, Number(vendor?.totals?.owed || 0));
   const credit = Number(vendor?.totals?.creditBalance || 0);
   // Paying one receiving of a saved vendor: extra goes to their other receivings, then credit.
-  const carriesOver = !receiving || Boolean(receiving.vendorId);
+  const carriesOver = !ownLocation && (!receiving || Boolean(receiving.vendorId));
 
   const totalReceived = receiving ? Number(receiving.total) : Number(vendor?.totals?.bought || 0);
   const alreadyPaid = receiving ? Number(receiving.paidAmount || 0) : Number(vendor?.totals?.paid || 0);
@@ -230,7 +232,9 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
             <p className={`text-xs font-semibold ${carriesOver ? 'text-purple-700' : 'text-amber-700'}`}>
               {carriesOver
                 ? `${money(extra)} over this balance: it pays the vendor's other open receivings first, the rest is kept as credit for the next receiving.`
-                : `Only ${money(totalOwed)} is recorded: this receiving has no saved vendor to keep the extra ${money(extra)} for.`}
+                : ownLocation && receiving?.vendorId
+                  ? `A payment from your location pays this receiving only: at most ${money(totalOwed)}.`
+                  : `Only ${money(totalOwed)} is recorded: this receiving has no saved vendor to keep the extra ${money(extra)} for.`}
             </p>
           )}
           {credit > 0 && (

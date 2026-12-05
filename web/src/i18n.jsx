@@ -257,6 +257,10 @@ export const translations = {
     'dash.well_stocked': 'All products are well stocked.',
     'dash.left': 'left',
     'dash.alert_at': 'alert at',
+    'dash.welcome_stock': 'Welcome back! Stay on top of your stock today.',
+    'dash.recent_transfers': 'Recent Transfers',
+    'dash.no_transfers': 'No transfers yet.',
+    'dash.units': 'units',
 
     // Language
     'lang.language': 'Language',
@@ -576,6 +580,10 @@ export const translations = {
     'dash.well_stocked': 'Tous les produits sont bien approvisionnés.',
     'dash.left': 'restant(s)',
     'dash.alert_at': 'alerte à',
+    'dash.welcome_stock': "Bienvenue ! Suivez votre stock aujourd'hui.",
+    'dash.recent_transfers': 'Transferts récents',
+    'dash.no_transfers': 'Aucun transfert pour le moment.',
+    'dash.units': 'unités',
 
     // Language
     'lang.language': 'Langue',

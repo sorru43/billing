@@ -17,13 +17,17 @@ import {
   Wallet,
   CheckCircle2,
   AlertCircle,
+  ArrowRightLeft,
   ExternalLink,
+  History,
   FileCheck,
   Users,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, formatDate } from '../auth.jsx';
-import { DateInput, Field, Loader, Modal, StatusBadge, SubmitButton, inputCls } from '../components/ui.jsx';
+import { DateInput, Field, Loader, Modal, StatusBadge, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
+import { NO_LOCATION_ID, useLocationOptions } from '../components/Locations.jsx';
+import { REASON_LABELS } from '../stockReasons.js';
 
 const ICONS = {
   sales: <ReceiptText size={20} />,
@@ -38,13 +42,16 @@ const ICONS = {
   expenses: <Wallet size={20} />,
   salaries: <Users size={20} />,
   profit: <ChartNoAxesColumn size={20} />,
+  'stock-movement': <History size={20} />,
+  transfers: <ArrowRightLeft size={20} />,
 };
 
 const PRODUCT_REPORTS = ['inventory', 'low-stock', 'out-of-stock', 'price-list'];
-const DATE_REPORTS = ['unpaid', 'paid', 'cheques', 'overrides', 'expenses', 'salaries', 'profit'];
+// reports that can be read at one location
+const STOCK_REPORTS = ['inventory', 'low-stock', 'out-of-stock'];
+const DATE_REPORTS = ['unpaid', 'paid', 'cheques', 'overrides', 'expenses', 'salaries', 'profit', 'stock-movement', 'transfers'];
 // what the date fields mean for each date report
-const DATE_LABEL = { cheques: 'Received', overrides: 'Date', expenses: 'Expense date', salaries: 'Week', profit: 'Date' };
-
+const DATE_LABEL = { cheques: 'Received', overrides: 'Date', expenses: 'Expense date', salaries: 'Week', profit: 'Date', 'stock-movement': 'Date', transfers: 'Transfer date' };
 // Any report but Sales, on screen: its summary cards and table (GET /reports/view).
 function ReportResult({ view, loading }) {
   if (loading && !view) return <Loader className="h-40" />;
@@ -104,6 +111,8 @@ const DESCRIPTIONS = {
   expenses: 'Expenses paid, by category with Fixed and Variable totals and how they were paid (cash, bank...). Due ones are counted apart.',
   salaries: 'Each staff member week by week: salary paid or still due.',
   profit: 'Owner only: sales invoiced, minus refunds on returns, minus expenses paid, for a period. Stock bought is not taken off.',
+  'stock-movement': 'Every stock change (sales, returns, receivings, transfers, adjustments) with units in and out, by location, product, reason and user.',
+  transfers: 'Stock transfers between locations with the units each moved, by From, To, status and user.',
 };
 
 export default function Reports() {
@@ -130,7 +139,15 @@ export default function Reports() {
   const [sendingEmail, setSendingEmail] = useState(false);
 
   // Non-sales report params
-  const [otherParams, setOtherParams] = useState({ categoryId: '', threshold: '', from: '', until: '' });
+  const [otherParams, setOtherParams] = useState({
+    categoryId: '', threshold: '', from: '', until: '', locationId: '', product: '', reason: '', userId: '', fromLocationId: '', toLocationId: '', status: '',
+  });
+  const [productText, setProductText] = useState('');
+  const productSearch = useDebounced(productText.trim());
+  const [users, setUsers] = useState({ movements: [], transfers: [] });
+  // the one location whose stock this user's stock reports show (server stockScope), else null
+  const [stockLocation, setStockLocation] = useState(null);
+  const locations = useLocationOptions();
   const [view, setView] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
 
@@ -139,6 +156,8 @@ export default function Reports() {
       .get('/reports/types')
       .then(({ data }) => {
         setTypes(data.types);
+        setUsers({ movements: data.users || [], transfers: data.transferUsers || [] });
+        setStockLocation(data.stockLocation || null);
         setCanSend(data.canSend || {});
         setEmailTo(data.defaultRecipient || '');
         // only the reports this role may open; Sales first when it is one of them
@@ -209,6 +228,10 @@ export default function Reports() {
       live = false;
     };
   }, [reportType, otherParams]);
+
+  useEffect(() => {
+    setOtherParams((p) => (p.product === productSearch ? p : { ...p, product: productSearch }));
+  }, [productSearch]);
 
   const handlePeriodChange = (p) => {
     setPeriod(p);
@@ -286,6 +309,15 @@ export default function Reports() {
         until: reportType === 'sales' ? salesData?.summary?.until || customUntil : otherParams.until,
         categoryId: otherParams.categoryId,
         threshold: otherParams.threshold,
+        ...(reportType === 'sales' ? {} : {
+          locationId: otherParams.locationId,
+          product: otherParams.product,
+          reason: otherParams.reason,
+          userId: otherParams.userId,
+          fromLocationId: otherParams.fromLocationId,
+          toLocationId: otherParams.toLocationId,
+          status: otherParams.status,
+        }),
       };
       const res = await api.post('/reports/send', payload);
       toast.success(res.message);
@@ -298,6 +330,15 @@ export default function Reports() {
   };
 
   if (!types) return <Loader className="h-64" />;
+
+  const pick = (key, label, id, all, options) => (
+    <Field label={label} htmlFor={id}>
+      <select id={id} value={otherParams[key]} onChange={(e) => setOtherParams((p) => ({ ...p, [key]: e.target.value }))} className={`${inputCls} bg-white h-[42px]`}>
+        <option value="">{all}</option>
+        {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+    </Field>
+  );
 
   const summary = salesData?.summary || {
     totalSales: 0,
@@ -660,6 +701,28 @@ export default function Reports() {
                   </select>
                 </Field>
               )}
+
+              {(STOCK_REPORTS.includes(reportType) || reportType === 'stock-movement') && (stockLocation ? (
+                <Field label="Location" htmlFor="r-loc-own">
+                  <p id="r-loc-own" className="h-[42px] flex items-center text-sm text-gray-950" data-testid="report-own-location">{stockLocation.id === NO_LOCATION_ID ? stockLocation.name : `${stockLocation.name} (your location)`}</p>
+                </Field>
+              ) : pick('locationId', 'Location', 'r-loc', 'All locations', locations))}
+              {reportType === 'transfers' && (
+                <>
+                  {pick('fromLocationId', 'From', 'r-trf-from', 'Anywhere', locations)}
+                  {pick('toLocationId', 'To', 'r-trf-to', 'Anywhere', locations)}
+                  {pick('status', 'Status', 'r-status', 'Completed and cancelled', [{ id: 'completed', name: 'Completed' }, { id: 'cancelled', name: 'Cancelled' }])}
+                </>
+              )}
+              {reportType === 'stock-movement' && (
+                <>
+                  <Field label="Product (name or barcode)" htmlFor="r-product">
+                    <input id="r-product" maxLength={100} value={productText} onChange={(e) => setProductText(e.target.value)} className={inputCls} placeholder="Any product" />
+                  </Field>
+                  {pick('reason', 'Reason', 'r-reason', 'Any reason', Object.entries(REASON_LABELS).map(([id, name]) => ({ id, name })))}
+                </>
+              )}
+              {(reportType === 'stock-movement' || reportType === 'transfers') && pick('userId', 'By', 'r-user', 'Anyone', reportType === 'transfers' ? users.transfers : users.movements)}
 
               {reportType === 'low-stock' && (
                 <Field label="Low Stock Threshold (blank = each product's own alert level)" htmlFor="r-th">

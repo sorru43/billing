@@ -2,7 +2,9 @@
 // from the posted rows, the price rules for staff who may not change prices, the saved customer a
 // document belongs to, and the product rows an edit screen needs.
 import { can } from './auth.js';
+import { query } from './db.js';
 import { autoRates } from './customerPrices.js';
+import { stockScope, ownQtySql } from './locationScope.js';
 
 export const PRICE_FIELD = { selling: 'selling_price', top_customer: 'top_customer_price', jobber: 'jobber_price' };
 export const round2 = (n) => Math.round(n * 100) / 100;
@@ -95,13 +97,24 @@ export async function resolveCustomer(client, b) {
   return m.length === 1 ? m[0].id : null;
 }
 
+// The product rows an edit screen needs. Someone who sees one location gets its count, as on search.
+export async function editProducts(req, ids) {
+  const scope = await stockScope(req);
+  const { rows } = await query(
+    `SELECT p.*, m.name AS matrix_name${scope ? `, ${ownQtySql('$2')} AS own_qty` : ''}
+       FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
+    scope ? [ids, scope.id] : [ids],
+  );
+  return rows.map(editProductOut);
+}
+
 // A product row for an edit screen (with its matrix, from a query that joins product_matrices as m).
-export const editProductOut = (p) => ({
+const editProductOut = (p) => ({
   id: p.id,
   name: p.name,
   barcode: p.barcode || '',
   description: p.description,
-  quantity: p.quantity,
+  quantity: p.own_qty ?? p.quantity,
   selling_price: p.selling_price,
   top_customer_price: p.top_customer_price,
   jobber_price: p.jobber_price,

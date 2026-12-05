@@ -41,7 +41,7 @@ function CustomerLicences({ customerId }) {
 export default function CustomerView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can, user } = useAuth();
+  const { can, user, seesPrices } = useAuth();
   const money = useMoney();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -52,8 +52,10 @@ export default function CustomerView() {
   const isAdmin = user?.user_type === 1;
 
   const load = useCallback(() => {
+    // the server refuses a Location Manager the statement (and the custom prices on it)
+    if (!seesPrices) return setError("A Location Manager doesn't see billing or money; ask office staff");
     api.get(`/customers/${id}/statement`).then((r) => setData(r.data)).catch((e) => setError(e.message));
-  }, [id]);
+  }, [id, seesPrices]);
   useEffect(load, [load]);
   // Mark Cleared / Bounced on this customer's cheques and wires (Payment clearance; cleared ones: admin).
   const { actionsFor, modals: paymentModals } = usePaymentActions(load);
@@ -87,7 +89,7 @@ export default function CustomerView() {
     ['returns', `Returns (${data.returns.length})`],
     show.payments && ['payments', `Payment History (${data.payments?.length || 0})`],
     data.adjustments?.length > 0 && ['adjustments', `Adjustments (${data.adjustments.length})`],
-    ['prices', 'Custom Prices'],
+    seesPrices && ['prices', 'Custom Prices'],
   ].filter(Boolean);
   const current = tabs.some(([k]) => k === tab) ? tab : tabs[0][0];
   const invoices = current === 'paid' ? data.paid : data.unpaid;

@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { payVendor, useVendorCredit, localDay } from '../balance.js';
+import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
+import { ownLocation, seesPrices, withoutCosts } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -46,7 +47,15 @@ const listOut = (x) => ({
   balance: Math.max(0, Math.round((Number(x.total) - Number(x.paid_amount || 0)) * 100) / 100),
   createdAt: x.created_at,
 });
+// Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
+export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
+// For someone who doesn't see prices: no cost, and no paid status (unpaid, partial or paid is vendor money).
+const withoutMoney = (x) => {
+  const { status, ...rest } = withoutCosts(x);
+  return rest;
+};
 
 // New price after a cost change. Prices only move up, and only when the cost went up.
 export function raisedPrice(price, oldCost, newCost, rule) {
@@ -68,22 +77,41 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
     params.push(req.query.vendorId);
     conds.push(`vendor_id = $${params.length}`);
   }
+  // staff tied to a location see the receivings into it only
+  const own = ownLocation(req);
+  if (own) {
+    params.push(own);
+    conds.push(`location_id = $${params.length}`);
+  }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT * FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  ok(res, { receivings: rows.map(listOut), pagination: pagination(total, page, limit) });
+  // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
+  const shown = seesPrices(req) ? listOut : (x) => withoutMoney(listOut(x));
+  ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
-  const { rows } = await query(`SELECT * FROM receivings WHERE id=$1`, [req.params.id]);
+  const own = ownLocation(req);
+  const { rows } = await query(`SELECT * FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
-  ok(res, fullOut(rows[0]));
+  const x = fullOut(rows[0]);
+  ok(res, seesPrices(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
+  // staff tied to a location receive there only, whatever the purchase order says
+  const own = ownLocation(req);
+  if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only receive stock at your own location');
+  // A Location Manager given Receiving create (locationScope.js seesPrices) neither sees nor sets cost:
+  // the cost sent is ignored, the stored one kept, and prices left as they are.
+  const seen = seesPrices(req);
+  const priceRule = seen ? b.priceRule : 'none';
+  // nor pays the vendor: their receiving is saved unpaid, for the office to pay
+  if (!seen) b.status = 'unpaid';
   const result = await tx(async (client) => {
     const ids = [...new Set(b.items.map((i) => i.productId))];
     const { rows: products } = await client.query(`SELECT * FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
@@ -103,9 +131,13 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     if (b.purchaseOrderId) {
       po = (await client.query(`SELECT * FROM purchase_orders WHERE id=$1 FOR UPDATE`, [b.purchaseOrderId])).rows[0];
       if (!po) return { errors: { purchaseOrderId: 'Purchase order not found' } };
+      // staff tied to a location receive the orders delivering there or anywhere, as their list shows
+      if (own && po.location_id && po.location_id !== own) return { errors: { purchaseOrderId: 'Purchase order not found' } };
       if (po.status !== 'open') return { errors: { purchaseOrderId: `Purchase order ${po.po_number} is already ${po.status}` } };
     }
-    const loc = await receiveLocation(client, b.locationId, po?.location_id);
+    const loc = await receiveLocation(client, own || b.locationId, po?.location_id, {
+      offMessage: own ? 'Your location is turned off: ask office staff' : null,
+    });
     if (loc.error) return { errors: { locationId: loc.error } };
 
     let total = 0;
@@ -113,13 +145,16 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     for (const it of b.items) {
       const p = byId.get(it.productId);
       const oldCost = Number(p.cost);
-      const cost = round2(it.cost);
+      // someone who doesn't see prices receives at the stored cost and never moves a price
+      const cost = seen ? round2(it.cost) : oldCost;
       const prices = {};
-      for (const f of PRICE_FIELDS) prices[f] = raisedPrice(Number(p[f]), oldCost, cost, b.priceRule);
-      await client.query(
-        `UPDATE products SET cost = $1, selling_price = $2, top_customer_price = $3, jobber_price = $4, updated_at = now() WHERE id = $5`,
-        [cost, prices.selling_price, prices.top_customer_price, prices.jobber_price, p.id],
-      );
+      for (const f of PRICE_FIELDS) prices[f] = raisedPrice(Number(p[f]), oldCost, cost, priceRule);
+      if (seen) {
+        await client.query(
+          `UPDATE products SET cost = $1, selling_price = $2, top_customer_price = $3, jobber_price = $4, updated_at = now() WHERE id = $5`,
+          [cost, prices.selling_price, prices.top_customer_price, prices.jobber_price, p.id],
+        );
+      }
       const amount = round2(it.quantity * cost);
       total += amount;
       items.push({
@@ -133,7 +168,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
       `INSERT INTO receivings (receiving_number, vendor_id, vendor_name, vendor_invoice_no, received_date, status, price_rule, items, total, notes, created_by,
                                paid_amount, purchase_order_id, location_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-      [`RCV_${String(n[0].n).padStart(6, '0')}`, vendorId, b.vendorName, b.vendorInvoiceNo, b.receivedDate, b.status, b.priceRule,
+      [`RCV_${String(n[0].n).padStart(6, '0')}`, vendorId, b.vendorName, b.vendorInvoiceNo, b.receivedDate, b.status, priceRule,
        JSON.stringify(items), round2(total), b.notes, req.user.id, b.status === 'paid' ? round2(total) : 0, po?.id || null, loc.id],
     );
     const ref = { type: 'receiving', id: rows[0].id, number: rows[0].receiving_number };
@@ -148,49 +183,49 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
     // there, so the history and "Mark Unpaid" had nothing to show or reverse).
     if (b.status === 'paid' && round2(total) > 0) {
       const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
-      await client.query(
+      const pay = (await client.query(
         `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8) RETURNING id`,
         [`VPAY_${String(seq).padStart(6, '0')}`, vendorId, b.vendorName, round2(total), b.receivedDate,
          `Receiving ${rows[0].receiving_number}: saved as paid`, rows[0].id, req.user.id],
-      );
+      )).rows[0];
+      await recordVendorAllocations(client, pay.id, [{ id: rows[0].id, applied: round2(total) }], 0, req.user.id);
     }
     // Credit from an earlier vendor overpayment pays this receiving first.
-    if (vendorId && b.status !== 'paid' && (await useVendorCredit(client, vendorId, rows[0].id)) > 0) {
+    // (from a location, it pays this receiving only, never another location's)
+    if (vendorId && b.status !== 'paid' && (await useVendorCredit(client, vendorId, rows[0].id, Boolean(own))) > 0) {
       return { receiving: (await client.query(`SELECT * FROM receivings WHERE id=$1`, [rows[0].id])).rows[0] };
     }
     return { receiving: rows[0] };
   });
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
-  ok(res, fullOut(result.receiving), 'Inventory received', 201);
+  const x = fullOut(result.receiving);
+  ok(res, seen ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }), 'Inventory received', 201);
 }));
 
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
+  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
+  // staff tied to a location pay only for what came into it, as their list shows
+  const own = ownLocation(req);
+  if (own && !(await query(`SELECT 1 FROM receivings WHERE id = $1 AND location_id = $2`, [req.params.id, own])).rowCount) {
+    return fail(res, 404, 'Receiving not found');
+  }
   const status = req.body?.status;
   if (!['paid', 'unpaid', 'partial'].includes(status)) return fail(res, 422, 'Invalid status');
 
   if (status === 'unpaid') {
-    // "This was not paid after all": what was counted as paid is owed again, and the payment is
-    // reversed in the vendor's payment history (it used to stay there as if paid).
+    // "This was not paid after all": what was counted as paid is owed again. Cash taken against it is
+    // reversed in the payment history; what came from credit or ran on from another payment goes back to
+    // credit (balance.js unpayReceiving).
     const when = isIsoDate(req.body?.paymentDate) ? req.body.paymentDate : localDay();
-    const result = await tx(async (client) => {
-      const rcv = (await client.query(`SELECT * FROM receivings WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
-      if (!rcv) return { status: 404, message: 'Receiving not found' };
-      const paid = round2(Number(rcv.paid_amount) || 0);
-      if (!(paid > 0)) return { status: 422, message: 'Nothing has been paid on this receiving' };
-      await client.query(`UPDATE receivings SET status='unpaid', paid_amount=0 WHERE id=$1`, [rcv.id]);
-      const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
-      await client.query(
-        `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8)`,
-        [`VPAY_${String(seq).padStart(6, '0')}`, rcv.vendor_id, rcv.vendor_name, -paid, when,
-         `Receiving ${rcv.receiving_number} marked unpaid: payment reversed`, rcv.id, req.user?.id || null],
-      );
-      return { reversed: paid };
-    });
+    const result = await tx((client) => unpayReceiving(client, req.params.id, { date: when, userId: req.user?.id }));
     if (result.message) return fail(res, result.status, result.message);
-    return ok(res, result, `Vendor invoice marked unpaid: ${result.reversed.toFixed(2)} is owed again and reversed in the payment history`);
+    const how = [
+      result.reversed > 0 && `${result.reversed.toFixed(2)} reversed in the payment history`,
+      result.toCredit > 0 && `${result.toCredit.toFixed(2)} back to credit with the vendor`,
+    ].filter(Boolean).join(', ');
+    return ok(res, result, `Vendor invoice marked unpaid: ${result.owed.toFixed(2)} is owed again (${how})`);
   }
 
   const { rows } = await query(`SELECT * FROM receivings WHERE id=$1`, [req.params.id]);
@@ -213,29 +248,38 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   if (rcv.vendor_id) {
     // Saved vendor: this receiving first, then older ones, then credit. Nothing is dropped.
     const result = await tx((client) => payVendor(client, {
-      vendorId: rcv.vendor_id, amount: requested, method, date: pDate, reference: ref, notes: memo, userId: req.user?.id, receivingId: rcv.id,
+      vendorId: rcv.vendor_id, amount: requested, method, date: pDate, reference: ref, notes: memo, userId: req.user?.id, receivingId: rcv.id, onlyAt: own,
     }));
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
       clearedReceivings: result.applied.map((a) => ({ receivingNumber: a.number, applied: a.applied, status: a.status })),
       creditAdded: result.creditAdded,
-      creditBalance: result.creditBalance,
+      // the vendor's credit is the office's, not one location's
+      creditBalance: own ? 0 : result.creditBalance,
     }, 'Vendor payment recorded');
   }
 
-  // No saved vendor: nowhere to carry extra money, so cap at what this receiving owes.
-  if (due <= 0) return fail(res, 422, 'This receiving is already paid');
-  const payAmount = Math.min(due, requested);
-  const newPaid = round2(currentPaid + payAmount);
-  const newStatus = newPaid >= total ? 'paid' : 'partial';
-  await query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
-  const pSeq = (await query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
-  await query(
-    `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-     VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
-  );
-  ok(res, null, `Vendor invoice status updated to ${newStatus}`);
+  // No saved vendor: nowhere to carry extra money, so cap at what this receiving owes. The figures come from
+  // the locked row, so two payments at once each count the other.
+  const done = await tx(async (client) => {
+    const row = (await client.query(`SELECT total, coalesce(paid_amount, 0) AS paid_amount FROM receivings WHERE id = $1 FOR UPDATE`, [rcv.id])).rows[0];
+    const owing = Math.max(0, round2(Number(row.total) - Number(row.paid_amount)));
+    if (owing <= 0) return { status: 422, message: 'This receiving is already paid' };
+    const payAmount = Math.min(owing, requested);
+    const newPaid = round2(Number(row.paid_amount) + payAmount);
+    const newStatus = newPaid >= Number(row.total) ? 'paid' : 'partial';
+    await client.query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
+    const pSeq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
+    const pay = (await client.query(
+      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
+    )).rows[0];
+    await recordVendorAllocations(client, pay.id, [{ id: rcv.id, applied: payAmount }], 0, req.user?.id);
+    return { newStatus };
+  });
+  if (done.message) return fail(res, done.status, done.message);
+  ok(res, null, `Vendor invoice status updated to ${done.newStatus}`);
 }));
 
 export default r;

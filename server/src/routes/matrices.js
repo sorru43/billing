@@ -4,7 +4,8 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
-import { setTotalStock, receiveLocation } from '../stock.js';
+import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, unitsElsewhere, elsewhereMessage } from '../stock.js';
+import { stockScope, ownLocation, OWN_ALERT, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
 // variant is stored as an ordinary product row (matrix_id, option1, option2), so
@@ -38,53 +39,61 @@ const variantSchema = z.object({
   low_stock_alert: alertLevel,
 });
 
-const schema = z
-  .object({
-    name: z.string().trim().min(1, 'Name is required').max(150),
-    category_id: z.string().uuid('Category is required'),
-    brand_id: optionalUuid('Choose a brand'),
-    low_stock_alert: alertLevel,
-    description: z.string().max(5000).default(''),
-    status: z.boolean().default(true),
-    attr1_name: optName.min(1, 'Attribute name is required'),
-    attr1_values: z.array(optValue).min(1, 'Add at least one value').max(MAX_VALUES),
-    attr2_name: optName.default(''),
-    attr2_values: z.array(optValue).max(MAX_VALUES).default([]),
-    cost: price('Cost'),
-    selling_price: price('Selling price'),
-    top_customer_price: price('Top customer price'),
-    jobber_price: price('Jobber price'),
-    variants: z.array(variantSchema).min(1, 'Add at least one variant').max(MAX_VARIANTS),
-  })
-  .superRefine((b, ctx) => {
-    const dup = (vals) => vals.find((v, i) => vals.findIndex((x) => x.toLowerCase() === v.toLowerCase()) !== i);
-    const d1 = dup(b.attr1_values);
-    if (d1) ctx.addIssue({ code: 'custom', path: ['attr1_values'], message: `"${d1}" is listed twice` });
-    const d2 = dup(b.attr2_values);
-    if (d2) ctx.addIssue({ code: 'custom', path: ['attr2_values'], message: `"${d2}" is listed twice` });
-    if (b.attr2_name && !b.attr2_values.length) ctx.addIssue({ code: 'custom', path: ['attr2_values'], message: 'Add at least one value' });
-    if (!b.attr2_name && b.attr2_values.length) ctx.addIssue({ code: 'custom', path: ['attr2_name'], message: 'Attribute name is required' });
-    if (b.attr2_name && b.attr2_name.toLowerCase() === b.attr1_name.toLowerCase())
-      ctx.addIssue({ code: 'custom', path: ['attr2_name'], message: 'Use a different name from the first attribute' });
+// Someone who doesn't see prices (locationScope.js seesPrices) sends none: see pricesFor below.
+const variantWithoutPrices = variantSchema.omit(OMIT_PRICES);
 
-    const v1 = new Set(b.attr1_values.map((v) => v.toLowerCase()));
-    const v2 = new Set(b.attr2_values.map((v) => v.toLowerCase()));
-    const seen = new Map();
-    const barcodes = new Map();
-    b.variants.forEach((v, i) => {
-      if (!v1.has(v.option1.toLowerCase())) ctx.addIssue({ code: 'custom', path: ['variants', i, 'option1'], message: `"${v.option1}" is not a ${b.attr1_name} value` });
-      if (b.attr2_name ? !v2.has(v.option2.toLowerCase()) : v.option2)
-        ctx.addIssue({ code: 'custom', path: ['variants', i, 'option2'], message: `"${v.option2}" is not a ${b.attr2_name || 'second attribute'} value` });
-      const key = `${v.option1.toLowerCase()}\u0000${v.option2.toLowerCase()}`;
-      if (seen.has(key)) ctx.addIssue({ code: 'custom', path: ['variants', i, 'option1'], message: 'This combination is listed twice' });
-      seen.set(key, i);
-      if (v.barcode) {
-        const bk = v.barcode.toLowerCase();
-        if (barcodes.has(bk)) ctx.addIssue({ code: 'custom', path: ['variants', i, 'barcode'], message: `Same barcode as another variant` });
-        barcodes.set(bk, i);
-      }
-    });
+const matrixFields = {
+  name: z.string().trim().min(1, 'Name is required').max(150),
+  category_id: z.string().uuid('Category is required'),
+  brand_id: optionalUuid('Choose a brand'),
+  low_stock_alert: alertLevel,
+  description: z.string().max(5000).default(''),
+  status: z.boolean().default(true),
+  attr1_name: optName.min(1, 'Attribute name is required'),
+  attr1_values: z.array(optValue).min(1, 'Add at least one value').max(MAX_VALUES),
+  attr2_name: optName.default(''),
+  attr2_values: z.array(optValue).max(MAX_VALUES).default([]),
+  cost: price('Cost'),
+  selling_price: price('Selling price'),
+  top_customer_price: price('Top customer price'),
+  jobber_price: price('Jobber price'),
+  variants: z.array(variantSchema).min(1, 'Add at least one variant').max(MAX_VARIANTS),
+};
+const checkMatrix = (b, ctx) => {
+  const dup = (vals) => vals.find((v, i) => vals.findIndex((x) => x.toLowerCase() === v.toLowerCase()) !== i);
+  const d1 = dup(b.attr1_values);
+  if (d1) ctx.addIssue({ code: 'custom', path: ['attr1_values'], message: `"${d1}" is listed twice` });
+  const d2 = dup(b.attr2_values);
+  if (d2) ctx.addIssue({ code: 'custom', path: ['attr2_values'], message: `"${d2}" is listed twice` });
+  if (b.attr2_name && !b.attr2_values.length) ctx.addIssue({ code: 'custom', path: ['attr2_values'], message: 'Add at least one value' });
+  if (!b.attr2_name && b.attr2_values.length) ctx.addIssue({ code: 'custom', path: ['attr2_name'], message: 'Attribute name is required' });
+  if (b.attr2_name && b.attr2_name.toLowerCase() === b.attr1_name.toLowerCase())
+    ctx.addIssue({ code: 'custom', path: ['attr2_name'], message: 'Use a different name from the first attribute' });
+
+  const v1 = new Set(b.attr1_values.map((v) => v.toLowerCase()));
+  const v2 = new Set(b.attr2_values.map((v) => v.toLowerCase()));
+  const seen = new Map();
+  const barcodes = new Map();
+  b.variants.forEach((v, i) => {
+    if (!v1.has(v.option1.toLowerCase())) ctx.addIssue({ code: 'custom', path: ['variants', i, 'option1'], message: `"${v.option1}" is not a ${b.attr1_name} value` });
+    if (b.attr2_name ? !v2.has(v.option2.toLowerCase()) : v.option2)
+      ctx.addIssue({ code: 'custom', path: ['variants', i, 'option2'], message: `"${v.option2}" is not a ${b.attr2_name || 'second attribute'} value` });
+    const key = `${v.option1.toLowerCase()}\u0000${v.option2.toLowerCase()}`;
+    if (seen.has(key)) ctx.addIssue({ code: 'custom', path: ['variants', i, 'option1'], message: 'This combination is listed twice' });
+    seen.set(key, i);
+    if (v.barcode) {
+      const bk = v.barcode.toLowerCase();
+      if (barcodes.has(bk)) ctx.addIssue({ code: 'custom', path: ['variants', i, 'barcode'], message: `Same barcode as another variant` });
+      barcodes.set(bk, i);
+    }
   });
+};
+
+const schema = z.object(matrixFields).superRefine(checkMatrix);
+const schemaWithoutPrices = z
+  .object({ ...matrixFields, variants: z.array(variantWithoutPrices).min(1, 'Add at least one variant').max(MAX_VARIANTS) })
+  .omit(OMIT_PRICES)
+  .superRefine(checkMatrix);
 
 const outMatrix = (m) => ({
   id: m.id,
@@ -114,7 +123,7 @@ const outVariant = (p) => ({
   option1: p.option1,
   option2: p.option2,
   barcode: p.barcode || '',
-  quantity: p.quantity,
+  quantity: p.own_qty ?? p.quantity,
   cost: p.cost,
   selling_price: p.selling_price,
   top_customer_price: p.top_customer_price,
@@ -124,14 +133,21 @@ const outVariant = (p) => ({
   low_stock_alert: p.low_stock_alert,
 });
 
-async function loadMatrix(id, db = { query }) {
-  const { rows } = await db.query(
+// The matrix and its variants without cost and the price levels.
+const matrixWithoutPrices = (m) => ({ ...withoutPrices(m), variants: m.variants.map(withoutPrices) });
+
+// locationId: variant quantities are what that location holds instead of the totals.
+export async function loadMatrix(id, { locationId = null } = {}) {
+  const { rows } = await query(
     `SELECT m.*, c.name AS category_name, b.name AS brand_name FROM product_matrices m
        LEFT JOIN categories c ON c.id = m.category_id LEFT JOIN brands b ON b.id = m.brand_id WHERE m.id = $1`,
     [id],
   );
   if (!rows.length) return null;
-  const { rows: variants } = await db.query(`SELECT * FROM products WHERE matrix_id = $1 ORDER BY created_at, name`, [id]);
+  const { rows: variants } = await query(
+    `SELECT p.*${locationId ? `, ${ownQtySql('$2')} AS own_qty` : ''} FROM products p WHERE p.matrix_id = $1 ORDER BY p.created_at, p.name`,
+    locationId ? [id, locationId] : [id],
+  );
   return { ...outMatrix(rows[0]), variants: variants.map(outVariant) };
 }
 
@@ -140,16 +156,19 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const params = search ? [likeEscape(search)] : [];
   const where = search ? `WHERE m.name ILIKE $1 OR c.name ILIKE $1 OR m.attr1_name ILIKE $1 OR m.attr2_name ILIKE $1` : '';
   const total = (await query(`SELECT count(*)::int n FROM product_matrices m LEFT JOIN categories c ON c.id = m.category_id ${where}`, params)).rows[0].n;
+  const scope = await stockScope(req);
+  const qty = scope ? ownQtySql(`$${params.length + 1}`) : 'p.quantity';
   const { rows } = await query(
     `SELECT m.*, c.name AS category_name,
             (SELECT count(*)::int FROM products p WHERE p.matrix_id = m.id) AS variant_count,
-            (SELECT coalesce(sum(quantity), 0)::int FROM products p WHERE p.matrix_id = m.id) AS total_qty
+            (SELECT coalesce(sum(${qty}), 0)::int FROM products p WHERE p.matrix_id = m.id) AS total_qty
        FROM product_matrices m LEFT JOIN categories c ON c.id = m.category_id
        ${where} ORDER BY m.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
-    params,
+    scope ? [...params, scope.id] : params,
   );
+  const prices = seesPrices(req);
   ok(res, {
-    matrices: rows.map((m) => ({ ...outMatrix(m), variantCount: m.variant_count, totalQty: m.total_qty })),
+    matrices: rows.map((m) => ({ ...(prices ? outMatrix(m) : withoutPrices(outMatrix(m))), variantCount: m.variant_count, totalQty: m.total_qty })),
     pagination: pagination(total, page, limit),
   });
 }));
@@ -158,16 +177,18 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
 r.get('/:id/grid', h(async (req, res) => {
   if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   if (!isUuid(req.params.id)) return fail(res, 404, 'Matrix item not found');
-  const m = await loadMatrix(req.params.id);
+  const scope = await stockScope(req);
+  const m = await loadMatrix(req.params.id, { locationId: scope?.id });
   if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
-  ok(res, m);
+  ok(res, seesPrices(req) ? m : matrixWithoutPrices(m));
 }));
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Matrix item not found');
-  const m = await loadMatrix(req.params.id);
+  const scope = await stockScope(req);
+  const m = await loadMatrix(req.params.id, { locationId: scope?.id });
   if (!m) return fail(res, 404, 'Matrix item not found');
-  ok(res, m);
+  ok(res, seesPrices(req) ? m : matrixWithoutPrices(m));
 }));
 
 function pgError(e, res) {
@@ -181,8 +202,36 @@ function pgError(e, res) {
   return true;
 }
 
+// Prices for someone who doesn't see them: an edit keeps what is stored (a new variant takes the matrix
+// item's own prices), a new matrix item starts at 0. Locks the matrix row first.
+async function pricesFor(client, b, id) {
+  const stored = id ? (await client.query(`SELECT * FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0] : null;
+  if (id && !stored) return false;
+  const base = storedPrices(stored);
+  const variants = id
+    ? new Map((await client.query(`SELECT * FROM products WHERE matrix_id = $1 ORDER BY id`, [id])).rows.map((v) => [v.id, v]))
+    : new Map();
+  Object.assign(b, base);
+  for (const v of b.variants) {
+    const was = v.id && variants.get(v.id);
+    Object.assign(v, was ? storedPrices(was) : base);
+  }
+  return true;
+}
+
+const sameAlert = (a, b) => (a ?? null) === (b ?? null);
+
 // Create or update the matrix row and sync its variants in one transaction.
-async function save(client, b, id, isAdmin, userId) {
+// An existing variant's quantity never changes here (Adjust stock does that); the same count passes.
+// shownAt: the one location whose counts the form showed (stockScope), else the form showed totals.
+// own: a tied user's location, where a new variant's opening stock goes, else the default receive location.
+async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null } = {}) {
+  // a tied user keeps the matrix item's and existing variants' own alert levels as stored
+  if (own && id) {
+    const stored = (await client.query(`SELECT low_stock_alert FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    if (!stored) return { notFound: true };
+    if (!sameAlert(b.low_stock_alert, stored.low_stock_alert)) return { alertRefused: true };
+  }
   const vals = [b.name, b.category_id, b.description, b.status, b.attr1_name, JSON.stringify(b.attr1_values), b.attr2_name,
     JSON.stringify(b.attr2_values), b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.brand_id, b.low_stock_alert];
   let matrixId = id;
@@ -204,19 +253,38 @@ async function save(client, b, id, isAdmin, userId) {
     matrixId = rows[0].id;
   }
 
-  const { rows: existing } = await client.query(`SELECT id FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
+  const { rows: existing } = await client.query(`SELECT id, quantity, low_stock_alert FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
   const existingIds = new Set(existing.map((p) => p.id));
   for (const v of b.variants) if (v.id && !existingIds.has(v.id)) return { badVariant: true };
+  if (own) {
+    const alerts = new Map(existing.map((p) => [p.id, p.low_stock_alert]));
+    if (b.variants.some((v) => v.id && !sameAlert(v.low_stock_alert, alerts.get(v.id)))) return { alertRefused: true };
+  }
+
+  const totals = new Map(existing.map((p) => [p.id, p.quantity]));
+  for (const v of b.variants) {
+    if (!v.id || v.quantity === undefined || v.quantity === null) continue;
+    const current = shownAt ? await stockAt(client, v.id, shownAt) : totals.get(v.id);
+    if (v.quantity !== current) return { quantityRefused: true };
+  }
+  // where new variants' opening stock goes: it must be turned on, or nothing is saved
+  let opening = null;
+  if (b.variants.some((v) => !v.id && v.quantity)) {
+    const loc = await receiveLocation(client, own);
+    if (loc.error) return { openingError: loc.error };
+    opening = loc.id;
+  }
 
   const keep = new Set(b.variants.filter((v) => v.id).map((v) => v.id));
   const removed = [...existingIds].filter((pid) => !keep.has(pid));
   if (removed.length && !isAdmin.delete) return { forbidden: true };
+  // a tied user can't remove variants holding stock at locations they don't see
+  const elsewhere = removed.length && own ? await unitsElsewhere(client, removed, own) : 0;
+  if (elsewhere) return { elsewhere };
   if (removed.length) await client.query(`DELETE FROM products WHERE id = ANY($1::uuid[])`, [removed]);
   // Clear barcodes and options first so variants can swap them without tripping the unique indexes.
   await client.query(`UPDATE products SET barcode = NULL, option1 = id::text, option2 = '' WHERE matrix_id = $1`, [matrixId]);
 
-  // Variant quantities are totals: the difference goes to the default receive location.
-  const stockLoc = b.variants.some((v) => v.quantity !== undefined) ? (await receiveLocation(client, null)).id : null;
   for (const v of b.variants) {
     const params = [variantName(b.name, v.option1, v.option2), v.cost, v.selling_price, v.top_customer_price, v.jobber_price,
       v.barcode || null, b.description, b.category_id, v.status, matrixId, v.option1, v.option2, b.brand_id, v.low_stock_alert];
@@ -236,15 +304,17 @@ async function save(client, b, id, isAdmin, userId) {
         params,
       )).rows[0].id;
     }
-    if (v.quantity !== undefined && v.quantity !== null && stockLoc) {
-      await setTotalStock(client, { productId, locationId: stockLoc, quantity: v.quantity, reason: v.id ? 'adjustment' : 'opening', userId });
+    if (!v.id && v.quantity && opening) {
+      await setStockAt(client, { productId, locationId: opening, quantity: v.quantity, reason: 'opening', userId });
     }
   }
   return { id: matrixId };
 }
 
 async function handleSave(req, res, id) {
-  const b = validate(schema, req.body, res);
+  const scope = await stockScope(req);
+  const prices = seesPrices(req);
+  const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
   if (!b) return;
   if (!(await query(`SELECT 1 FROM categories WHERE id=$1`, [b.category_id])).rowCount)
     return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
@@ -253,7 +323,8 @@ async function handleSave(req, res, id) {
   let result;
   try {
     result = await tx(async (client) => {
-      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id);
+      if (!prices && !(await pricesFor(client, b, id))) throw Object.assign(new Error('abort'), { result: { notFound: true } });
+      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, { shownAt: scope?.id, own: ownLocation(req) });
       if (!out.id) throw Object.assign(new Error('abort'), { result: out });
       return out;
     });
@@ -265,6 +336,10 @@ async function handleSave(req, res, id) {
   if (result.notFound) return fail(res, 404, 'Matrix item not found');
   if (result.badVariant) return fail(res, 422, 'A variant does not belong to this matrix item — reload and try again');
   if (result.forbidden) return fail(res, 403, 'Removing variants needs product delete permission');
+  if (result.elsewhere) return fail(res, 422, elsewhereMessage(result.elsewhere), { variants: elsewhereMessage(result.elsewhere) });
+  if (result.alertRefused) return fail(res, 403, OWN_ALERT);
+  if (result.openingError) return fail(res, 422, result.openingError, { variants: result.openingError });
+  if (result.quantityRefused) return fail(res, 422, FORM_CHANGE_REFUSED, { variants: FORM_CHANGE_REFUSED });
   ok(res, { id: result.id }, id ? 'Matrix item updated' : 'Matrix item created', id ? 200 : 201);
 }
 
@@ -289,9 +364,18 @@ r.patch('/:id/status', requirePerm('products', 'edit'), h(async (req, res) => {
 
 r.delete('/:id', requirePerm('products', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Matrix item not found');
-  // Variants go with it (ON DELETE CASCADE); past invoices keep their own line snapshot.
-  const { rowCount } = await query(`DELETE FROM product_matrices WHERE id=$1`, [req.params.id]);
-  if (!rowCount) return fail(res, 404, 'Matrix item not found');
+  // Variants go with it (ON DELETE CASCADE); past invoices keep their own line snapshot. A tied user
+  // can't delete variants holding stock at locations they don't see.
+  const own = ownLocation(req);
+  const out = await tx(async (client) => {
+    if (!(await client.query(`SELECT id FROM product_matrices WHERE id = $1 FOR UPDATE`, [req.params.id])).rows.length) return { status: 404, message: 'Matrix item not found' };
+    const ids = (await client.query(`SELECT id FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [req.params.id])).rows.map((v) => v.id);
+    const n = own && ids.length ? await unitsElsewhere(client, ids, own) : 0;
+    if (n) return { status: 422, message: elsewhereMessage(n) };
+    await client.query(`DELETE FROM product_matrices WHERE id = $1`, [req.params.id]);
+    return {};
+  });
+  if (out.status) return fail(res, out.status, out.message);
   ok(res, null, 'Matrix item deleted');
 }));
 

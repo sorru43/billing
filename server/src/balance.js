@@ -85,13 +85,14 @@ async function moveSaleRecord(client, invoiceId, delta) {
 }
 
 // Apply `amount` to open bills of one owner. Returns { applied: [{ kind, id, number, applied, status }], leftover }.
-async function settle(client, side, ownerId, amount, firstBillId) {
+// onlyFirst: pay the first bill and nothing else (staff tied to a location pay their own receiving only).
+async function settle(client, side, ownerId, amount, firstBillId, onlyFirst = false) {
   const s = SIDES[side];
   const first = firstBillId || '00000000-0000-0000-0000-000000000000';
   const { rows: bills } = await client.query(
     `SELECT id, ${s.number} AS number, total, coalesce(paid_amount, 0) AS paid_amount, ${s.date} AS d, created_at
        FROM ${s.bills}
-      WHERE ${s.ownerCol} = $1 AND status <> 'paid'
+      WHERE ${s.ownerCol} = $1 AND status <> 'paid' ${onlyFirst ? 'AND id = $2' : ''}
       ORDER BY (id = $2) DESC, ${s.date} ASC, created_at ASC
       FOR UPDATE`,
     [ownerId, first],
@@ -476,17 +477,135 @@ export async function markAllocationsReversed(client, invoiceId, amount) {
 
 // --- Vendors and credit -------------------------------------------------------------------------
 
+// What a vendor payment paid: one row per receiving (applied: [{ id, applied }]), and any leftover kept as credit.
+export async function recordVendorAllocations(client, paymentId, applied, leftover = 0, userId = null) {
+  for (const a of applied) {
+    await client.query(
+      `INSERT INTO vendor_payment_allocations (payment_id, receiving_id, amount, created_by) VALUES ($1,$2,$3,$4)`,
+      [paymentId, a.id, round2(a.applied), userId || null],
+    );
+  }
+  if (leftover > 0) {
+    await client.query(
+      `INSERT INTO vendor_payment_allocations (payment_id, amount, to_credit, created_by) VALUES ($1,$2,true,$3)`,
+      [paymentId, round2(leftover), userId || null],
+    );
+  }
+}
+
+// Vendor credit spent on receivings came from earlier payments' leftovers (oldest first), as on the customer
+// side (creditFromPayments): each receiving it paid gets a from_credit row of that payment.
+async function creditFromVendorPayments(client, vendorId, applied) {
+  const { rows: sources } = await client.query(
+    `SELECT a.id, a.payment_id, round(a.amount - a.reversed - a.spent, 2) AS left_amount
+       FROM vendor_payment_allocations a JOIN vendor_payments p ON p.id = a.payment_id
+      WHERE p.vendor_id = $1 AND a.to_credit AND a.amount - a.reversed - a.spent > 0
+      ORDER BY a.created_at, a.id
+      FOR UPDATE OF a`,
+    [vendorId],
+  );
+  let s = 0;
+  for (const bill of applied) {
+    let need = round2(bill.applied);
+    while (need > 0 && s < sources.length) {
+      const src = sources[s];
+      const m = Math.min(need, round2(src.left_amount));
+      if (m > 0) {
+        await client.query(`UPDATE vendor_payment_allocations SET spent = spent + $1 WHERE id = $2`, [m, src.id]);
+        await client.query(
+          `INSERT INTO vendor_payment_allocations (payment_id, receiving_id, amount, from_credit) VALUES ($1,$2,$3,true)`,
+          [src.payment_id, bill.id, m],
+        );
+        src.left_amount = round2(src.left_amount - m);
+        need = round2(need - m);
+      }
+      if (src.left_amount <= 0) s += 1;
+    }
+    if (s >= sources.length) break;
+  }
+}
+
+// "Mark Unpaid" on a receiving: it is owed again. Each part that paid it is taken back by where it came from:
+// money taken against this receiving is reversed as a payment (a negative one in the history); a part that
+// came from credit, or ran on from a payment taken against another receiving or on account, goes back to the
+// vendor's credit, as it was before it paid this. A paid amount no allocation explains (from before them) is
+// reversed as a payment, as it always was.
+export async function unpayReceiving(client, receivingId, { date, userId }) {
+  const head = (await client.query(`SELECT vendor_id FROM receivings WHERE id = $1`, [receivingId])).rows[0];
+  if (!head) return { status: 404, message: 'Receiving not found' };
+  if (head.vendor_id) await lockOwner(client, 'vendor', head.vendor_id);
+  const rcv = (await client.query(`SELECT * FROM receivings WHERE id = $1 FOR UPDATE`, [receivingId])).rows[0];
+  if (!rcv || rcv.vendor_id !== head.vendor_id) return { status: 409, message: 'This receiving changed meanwhile; try again' };
+  const paid = round2(Number(rcv.paid_amount) || 0);
+  if (!(paid > 0)) return { status: 422, message: 'Nothing has been paid on this receiving' };
+  const { rows: parts } = await client.query(
+    `SELECT a.id, a.payment_id, round(a.amount - a.reversed, 2) AS net, a.from_credit, p.receiving_id AS taken_against
+       FROM vendor_payment_allocations a JOIN vendor_payments p ON p.id = a.payment_id
+      WHERE a.receiving_id = $1 AND NOT a.to_credit AND a.amount > a.reversed
+      ORDER BY a.created_at DESC, a.id DESC
+      FOR UPDATE OF a`,
+    [rcv.id],
+  );
+  let left = paid;
+  let cash = 0;
+  let toCredit = 0;
+  for (const a of parts) {
+    if (left <= 0) break;
+    const m = Math.min(left, Number(a.net));
+    await client.query(`UPDATE vendor_payment_allocations SET reversed = reversed + $1 WHERE id = $2`, [m, a.id]);
+    if (rcv.vendor_id && (a.from_credit || a.taken_against !== rcv.id)) {
+      await client.query(
+        `INSERT INTO vendor_payment_allocations (payment_id, amount, to_credit, created_by) VALUES ($1,$2,true,$3)`,
+        [a.payment_id, m, userId || null],
+      );
+      toCredit = round2(toCredit + m);
+    } else {
+      cash = round2(cash + m);
+    }
+    left = round2(left - m);
+  }
+  cash = round2(cash + left);
+  await client.query(`UPDATE receivings SET status = 'unpaid', paid_amount = 0 WHERE id = $1`, [rcv.id]);
+  if (toCredit > 0) await client.query(`UPDATE vendors SET credit_balance = credit_balance + $1 WHERE id = $2`, [toCredit, rcv.vendor_id]);
+  if (cash > 0) {
+    const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
+    await client.query(
+      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'other', '', $6, $7, $8)`,
+      [`VPAY_${String(seq).padStart(6, '0')}`, rcv.vendor_id, rcv.vendor_name, -cash, date,
+       `Receiving ${rcv.receiving_number} marked unpaid: payment reversed`, rcv.id, userId || null],
+    );
+  }
+  return { owed: paid, reversed: cash, toCredit };
+}
+
 // Money paid to a vendor. Same rules as customers (no clearance on this side yet).
-export async function payVendor(client, { vendorId, amount, method, date, reference = '', notes = '', userId, receivingId }) {
+// onlyAt: a location's id when staff tied to it pay. The payment then goes to that one receiving at
+// their location and no further: no other location's receivings, no credit on account.
+export async function payVendor(client, { vendorId, amount, method, date, reference = '', notes = '', userId, receivingId, onlyAt = null }) {
   const vendor = await lockOwner(client, 'vendor', vendorId);
   if (!vendor) return { error: 'Vendor not found', status: 404 };
+  if (receivingId) {
+    const own = (await client.query(`SELECT vendor_id FROM receivings WHERE id = $1`, [receivingId])).rows[0];
+    if (!own || own.vendor_id !== vendor.id) return { error: "That receiving isn't one of this vendor's receivings", status: 422 };
+  }
+  if (onlyAt) {
+    const bill = (await client.query(
+      `SELECT total, coalesce(paid_amount, 0) AS paid_amount FROM receivings WHERE id = $1 AND vendor_id = $2 AND location_id = $3 FOR UPDATE`,
+      [receivingId, vendor.id, onlyAt],
+    )).rows[0];
+    if (!bill) return { error: 'Receiving not found', status: 404 };
+    const due = round2(Number(bill.total) - Number(bill.paid_amount));
+    if (round2(amount) > due) return { error: `Pay at most ${due.toFixed(2)}: a payment from your location pays this receiving only`, status: 422 };
+  }
   const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
   const { rows } = await client.query(
     `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
     [`VPAY_${String(seq).padStart(6, '0')}`, vendor.id, vendor.name, round2(amount), date, method, reference, notes, receivingId || null, userId || null],
   );
-  const { applied, leftover } = await settle(client, 'vendor', vendor.id, amount, receivingId);
+  const { applied, leftover } = await settle(client, 'vendor', vendor.id, amount, receivingId, Boolean(onlyAt));
+  await recordVendorAllocations(client, rows[0].id, applied, leftover, userId);
   if (leftover > 0) {
     await client.query(`UPDATE vendors SET credit_balance = credit_balance + $1 WHERE id = $2`, [leftover, vendor.id]);
   }
@@ -494,13 +613,14 @@ export async function payVendor(client, { vendorId, amount, method, date, refere
 }
 
 // Use up stored credit against open bills (called right after a new invoice/receiving is saved).
-async function useCredit(client, side, ownerId, firstBillId) {
+async function useCredit(client, side, ownerId, firstBillId, onlyFirst = false) {
   const owner = await lockOwner(client, side, ownerId);
   const credit = round2(owner?.credit_balance || 0);
   if (!owner || credit <= 0) return 0;
-  const { applied, leftover } = await settle(client, side, ownerId, credit, firstBillId);
+  const { applied, leftover } = await settle(client, side, ownerId, credit, firstBillId, onlyFirst);
   await client.query(`UPDATE ${SIDES[side].owner} SET credit_balance = $1 WHERE id = $2`, [leftover, ownerId]);
   if (side === 'customer' && applied.length) await creditFromPayments(client, ownerId, applied);
+  if (side === 'vendor' && applied.length) await creditFromVendorPayments(client, ownerId, applied);
   return round2(credit - leftover);
 }
 
@@ -557,4 +677,5 @@ export async function allocationsToCredit(client, invoiceId, amount) {
   }
 }
 export const useCustomerCredit = (client, customerId, invoiceId) => useCredit(client, 'customer', customerId, invoiceId);
-export const useVendorCredit = (client, vendorId, receivingId) => useCredit(client, 'vendor', vendorId, receivingId);
+// onlyThis: the credit pays this receiving and no other (a receiving saved by staff tied to a location)
+export const useVendorCredit = (client, vendorId, receivingId, onlyThis = false) => useCredit(client, 'vendor', vendorId, receivingId, onlyThis);

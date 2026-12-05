@@ -57,7 +57,16 @@ async function dropDb(name) {
 
 // Start a server on a fresh database. Returns { url, db, stop }.
 // keep: leave the database after stop (for looking at it by hand).
-export async function startServer({ name = 'billing_autotest', port = 3799, keep = false } = {}) {
+// TEST_SLOT=1..9 runs a second copy of the suites beside the first on the same Postgres: its databases
+// get a _s<slot> suffix and its servers move up <slot> × 1000 ports.
+const SLOT = Number(process.env.TEST_SLOT || 0);
+
+// env: more variables for the server (SMTP_* for a test that reads the mail sent).
+export async function startServer({ name = 'billing_autotest', port = 3799, keep = false, env: extraEnv = {} } = {}) {
+  if (SLOT) {
+    name = `${name}_s${SLOT}`;
+    port += SLOT * 1000;
+  }
   await recreateDb(name);
   const env = {
     PATH: process.env.PATH,
@@ -75,6 +84,7 @@ export async function startServer({ name = 'billing_autotest', port = 3799, keep
     ADMIN_LAST_NAME: 'Admin',
     INVOICE_RETENTION_HOURS: '48',
     ARCHIVE_EMAIL: '',
+    ...extraEnv,
   };
   // cwd = tests/, so dotenv finds no .env and only the values above are used.
   execFileSync(process.execPath, [path.join(SERVER, 'src', 'migrate.js')], { cwd: TESTS, env, stdio: 'pipe' });

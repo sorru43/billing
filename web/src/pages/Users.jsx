@@ -5,8 +5,9 @@ import { api } from '../api.js';
 import { useAuth, formatDate } from '../auth.jsx';
 import { Avatar, CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 
-const EMPTY = { firstName: '', lastName: '', username: '', email: '', phone: '', roleId: '', password: '', status: true };
+const EMPTY = { firstName: '', lastName: '', username: '', email: '', phone: '', roleId: '', password: '', status: true, locationId: '' };
 // A readable password the admin can read out to the staff member (no look-alike characters).
 const makePassword = () => {
   const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -15,9 +16,13 @@ const makePassword = () => {
 };
 
 export default function Users() {
-  const { can, user: me } = useAuth();
+  const { can: canDo, user: me, ownLocation, seesPrices } = useAuth();
+  // a Location Manager (the one role without prices) adds or changes no login, whatever their role holds
+  // (server users.js); their own profile and password are under Profile
+  const can = (slug, action = 'view') => canDo(slug, action) && (action === 'view' || seesPrices);
   const list = useList('/users', 'users');
   const [roles, setRoles] = useState([]);
+  const locations = useLocationOptions();
   const [editing, setEditing] = useState(null);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -33,7 +38,7 @@ export default function Users() {
   }, []);
 
   const actions = [
-    can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, password: '' })) },
+    can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, locationId: u.locationId || '', savedLocationId: u.locationId || '', savedRoleId: u.roleId, password: '' })) },
     can('users', 'edit') && { label: 'Change Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
     can('users', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
@@ -48,6 +53,8 @@ export default function Users() {
     try {
       const { firstName, lastName, username, email, phone, roleId, password, status } = editing;
       const body = { firstName, lastName, username, email, phone, roleId, password, status };
+      // Sent only when changed: a location turned off since is not in the list, and must not be dropped by a save.
+      if (!editing.id || editing.locationId !== editing.savedLocationId) body.locationId = editing.locationId;
       if (editing.id) await api.put(`/users/${editing.id}`, body);
       else await api.post('/users', body);
       toast.success(editing.id ? 'User updated successfully' : 'User created successfully');
@@ -91,7 +98,7 @@ export default function Users() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Users" actionLabel={can('users', 'create') && 'New User'} onAction={() => (setErrors({}), setEditing({ ...EMPTY }))} />
+      <PageHeader title="Users" actionLabel={can('users', 'create') && 'New User'} onAction={() => (setErrors({}), setEditing({ ...EMPTY, locationId: ownLocation || '' }))} />
       <ListToolbar search={list.search} onSearch={list.setSearch} limit={list.limit} onLimit={list.setLimit} />
       <Table headers={headers}>
         {!list.loading &&
@@ -111,7 +118,7 @@ export default function Users() {
                 <span className={`text-xs font-semibold ${u.status ? 'text-emerald-700' : 'text-gray-500'}`}>{u.status ? 'Active' : 'Disabled'}</span>,
                 formatDate(u.createdAt),
               ]}
-              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id))}
+              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id) && (u.id === me?.id || u.mayChange !== false))}
             />
           ))}
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No Users Found" />
@@ -153,13 +160,20 @@ export default function Users() {
               <Field label="Role" required htmlFor="u-role" error={errors.roleId}>
                 <select id="u-role" required value={editing.roleId || ''} onChange={set('roleId')} className={`${inputCls} bg-white h-[42px]`}>
                   <option value="">Select role</option>
-                  {roles.map((r) => (
+                  {/* someone tied to a location gives only roles within their own rights (server routes/roles.js), and the one a user already has stays listed */}
+                  {roles.filter((r) => r.assignable !== false || r.id === editing.savedRoleId).map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.roleName}
                     </option>
                   ))}
                 </select>
               </Field>
+              {(locations.length > 0 || editing.locationId || errors.locationId) && (
+                <Field label="Location" htmlFor="u-location" error={errors.locationId}>
+                  <LocationSelect id="u-location" disabled={Boolean(ownLocation)} value={editing.locationId} onChange={(v) => setEditing((u) => ({ ...u, locationId: v }))} locations={locations} current={editing.savedLocationId ? { id: editing.savedLocationId, name: editing.locationName || 'Their location' } : ownLocation ? { id: ownLocation, name: me?.locationName || 'Your location' } : null} blank="Not tied to one" className={`${inputCls} bg-white h-[42px]`} />
+                  <p className="text-xs text-gray-500 mt-1">Sees and moves only this location's stock. Billing staff see every location when Settings → Inventory allows it; a Location Manager never does.</p>
+                </Field>
+              )}
               <Field label={editing.id ? 'New Password (leave blank to keep)' : 'Password'} required={!editing.id} htmlFor="u-pass" error={errors.password}>
                 <div className="relative">
                   <input

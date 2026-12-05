@@ -720,8 +720,10 @@ async function classicInvoicePdf(inv, company, { pending = [], watermark = null 
   return toBuffer(doc);
 }
 
-// Purchase order sent to a vendor: our company as the buyer, priced at cost.
-export async function purchaseOrderPdf(po, vendor, company) {
+// Purchase order sent to a vendor: our company as the buyer, priced at cost. prices false (a Location
+// Manager sending it): quantities only, with no cost, line totals or order total.
+// deliverTo: the location row the order delivers to, or null (no Deliver To block).
+export async function purchaseOrderPdf(po, vendor, company, { prices = true, deliverTo = null } = {}) {
   const sym = '$';
   const doc = newDoc();
   const L = doc.page.margins.left;
@@ -747,15 +749,21 @@ export async function purchaseOrderPdf(po, vendor, company) {
     .text([vendor.company, vendor.address, vendor.email, vendor.phone].filter(Boolean).join('\n'), { width: W / 2 });
 
   let y = Math.max(doc.y, leftEnd, boxY + 80) + 16;
+  if (deliverTo) {
+    doc.font('bold').fontSize(11).fillColor(RED).text('Deliver To', L, y);
+    doc.font('body').fontSize(10).fillColor('#111111').text(deliverTo.name, L, y + 16, { width: W / 2 - 10 });
+    const city = [deliverTo.city, deliverTo.state, deliverTo.postal_code].filter(Boolean).join(', ');
+    doc.fillColor(GRAY).text([deliverTo.address_line1, deliverTo.address_line2, city, deliverTo.phone].filter(Boolean).join('\n'), { width: W / 2 - 10 });
+    y = doc.y + 16;
+  }
   y = table(doc, {
     startY: y,
     columns: [
       { key: 'n', label: '#', width: 5 },
-      { key: 'name', label: 'Item', width: 40 },
-      { key: 'barcode', label: 'Barcode', width: 18 },
-      { key: 'quantity', label: 'Qty', width: 9, align: 'right' },
-      { key: 'cost', label: 'Cost', width: 13, align: 'right' },
-      { key: 'amount', label: 'Total', width: 15, align: 'right' },
+      { key: 'name', label: 'Item', width: prices ? 40 : 58 },
+      { key: 'barcode', label: 'Barcode', width: prices ? 18 : 24 },
+      { key: 'quantity', label: 'Qty', width: prices ? 9 : 13, align: 'right' },
+      ...(prices ? [{ key: 'cost', label: 'Cost', width: 13, align: 'right' }, { key: 'amount', label: 'Total', width: 15, align: 'right' }] : []),
     ],
     rows: po.items.map((it, i) => ({
       n: i + 1, name: it.name, barcode: it.barcode || '', quantity: it.quantity, cost: money(sym, it.cost), amount: money(sym, it.amount),
@@ -767,10 +775,12 @@ export async function purchaseOrderPdf(po, vendor, company) {
   }
   const sx = L + W - 230;
   y += 14;
-  doc.moveTo(sx, y).lineTo(sx + 230, y).lineWidth(1.5).strokeColor('#111111').stroke();
-  y += 8;
-  doc.font('bold').fontSize(12).fillColor('#111111').text('Order Total', sx, y, { width: 110 });
-  doc.text(money(sym, po.total), sx + 110, y, { width: 120, align: 'right' });
+  if (prices) {
+    doc.moveTo(sx, y).lineTo(sx + 230, y).lineWidth(1.5).strokeColor('#111111').stroke();
+    y += 8;
+    doc.font('bold').fontSize(12).fillColor('#111111').text('Order Total', sx, y, { width: 110 });
+    doc.text(money(sym, po.total), sx + 110, y, { width: 120, align: 'right' });
+  }
   if (po.notes) {
     doc.font('bold').fontSize(11).fillColor('#111111').text('Notes', L, y + 36);
     doc.font('body').fontSize(10).fillColor(GRAY).text(po.notes, L, doc.y + 4, { width: W });
@@ -866,7 +876,9 @@ export async function reportPdf({ title, subtitle, summary, columns, rows, compa
 export function toCsv(columns, rows) {
   const esc = (v) => {
     let s = String(v ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // stop spreadsheet formula injection
+    // Stop spreadsheet formula injection in text. A number is never a formula, and a quote would turn
+    // a negative stock count into text.
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return [columns.map((c) => esc(c.label)).join(','), ...rows.map((r) => columns.map((c) => esc(r[c.key])).join(','))].join('\n');

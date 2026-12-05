@@ -40,5 +40,16 @@ export const BAD_DATE = 'Use a real date (YYYY-MM-DD)';
 export const uuid = z.string().uuid();
 export const isUuid = (s) => uuid.safeParse(s).success;
 
+// A WHERE clause built up from conditions. `$?` in a condition stands for its one value, however many
+// times it appears. `initial` conditions may use the `params` already given.
+export function conditions(initial = [], params = []) {
+  const conds = [...initial];
+  const add = (sql, v) => { params.push(v); conds.push(sql.replaceAll('$?', `$${params.length}`)); };
+  return { conds, params, add, where: () => (conds.length ? `WHERE ${conds.join(' AND ')}` : '') };
+}
+
+// An optional id in a filter: a uuid, or blank (or left out) for none, given as null.
+export const blankUuid = z.string().uuid().optional().or(z.literal('')).transform((v) => v || null);
+
 // Escape LIKE wildcards in user search input.
 export const likeEscape = (s) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;

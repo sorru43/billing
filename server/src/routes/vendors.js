@@ -2,7 +2,10 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { payVendor, localDay } from '../balance.js';
+import { storeDate } from '../storeDay.js';
 import { requirePerm, can } from '../auth.js';
+import { seesPrices, ownLocation } from '../locationScope.js';
+import { NO_VENDOR_MONEY } from './receivings.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isIsoDate, BAD_DATE } from '../http.js';
 
 // Vendors (suppliers) for inventory receiving. Uses the `receiving` permission.
@@ -18,11 +21,13 @@ const schema = z.object({
   status: z.boolean().default(true),
 });
 
-const TOTALS = `
-  (SELECT coalesce(sum(total), 0) FROM receivings x WHERE x.vendor_id = v.id) AS bought,
-  (SELECT coalesce(sum(paid_amount), 0) FROM receivings x WHERE x.vendor_id = v.id) AS paid,
-  (SELECT coalesce(sum(GREATEST(0, total - paid_amount)), 0) FROM receivings x WHERE x.vendor_id = v.id AND x.status != 'paid') AS owed,
-  v.credit_balance AS credit_balance`;
+// What we bought, paid and owe. `own`: the placeholder of a location's id when staff tied to it ask: then
+// their location's receivings only, and no credit (credit is on account, the office's).
+const totals = (own) => `
+  (SELECT coalesce(sum(total), 0) FROM receivings x WHERE x.vendor_id = v.id ${own ? `AND x.location_id = ${own}` : ''}) AS bought,
+  (SELECT coalesce(sum(paid_amount), 0) FROM receivings x WHERE x.vendor_id = v.id ${own ? `AND x.location_id = ${own}` : ''}) AS paid,
+  (SELECT coalesce(sum(GREATEST(0, total - paid_amount)), 0) FROM receivings x WHERE x.vendor_id = v.id AND x.status != 'paid' ${own ? `AND x.location_id = ${own}` : ''}) AS owed,
+  ${own ? '0' : 'v.credit_balance'} AS credit_balance`;
 
 const out = (v) => ({
   id: v.id, name: v.name, company: v.company, email: v.email, phone: v.phone, address: v.address,
@@ -34,13 +39,21 @@ const out = (v) => ({
   } } : {}),
 });
 
+// What we bought from a vendor, paid and owe is money: a Location Manager given Receiving rights gets the
+// vendor without it (locationScope.js seesPrices).
+const outFor = (req) => (seesPrices(req) ? out : (v) => { const { totals, ...rest } = out(v); return rest; });
+
 r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
   const where = search ? `WHERE v.name ILIKE $1 OR v.company ILIKE $1 OR v.email ILIKE $1 OR v.phone ILIKE $1` : '';
   const params = search ? [likeEscape(search)] : [];
   const total = (await query(`SELECT count(*)::int n FROM vendors v ${where}`, params)).rows[0].n;
-  const { rows } = await query(`SELECT v.*, ${TOTALS} FROM vendors v ${where} ORDER BY v.name LIMIT ${limit} OFFSET ${offset}`, params);
-  ok(res, { vendors: rows.map(out), pagination: pagination(total, page, limit) });
+  const own = ownLocation(req);
+  const { rows } = await query(
+    `SELECT v.*, ${totals(own && `$${params.length + 1}`)} FROM vendors v ${where} ORDER BY v.name LIMIT ${limit} OFFSET ${offset}`,
+    own ? [...params, own] : params,
+  );
+  ok(res, { vendors: rows.map(outFor(req)), pagination: pagination(total, page, limit) });
 }));
 
 // Picker on the receiving screen.
@@ -57,9 +70,10 @@ r.get('/options', h(async (req, res) => {
 
 r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
-  const { rows } = await query(`SELECT v.*, ${TOTALS} FROM vendors v WHERE v.id=$1`, [req.params.id]);
+  const own = ownLocation(req);
+  const { rows } = await query(`SELECT v.*, ${totals(own && '$2')} FROM vendors v WHERE v.id=$1`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Vendor not found');
-  ok(res, out(rows[0]));
+  ok(res, outFor(req)(rows[0]));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
@@ -97,6 +111,8 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
     [req.params.id],
   )).rows[0];
   if (open && (open.n > 0 || Number(open.credit_balance) > 0)) {
+    // someone who doesn't see prices, or sees one location's figures only, is told why without the amounts
+    if (!seesPrices(req) || ownLocation(req)) return fail(res, 409, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
     const parts = [];
     if (open.n > 0) parts.push(`is still owed ${Number(open.owed).toFixed(2)} on ${open.n} receiving${open.n === 1 ? '' : 's'}`);
     if (Number(open.credit_balance) > 0) parts.push(`holds ${Number(open.credit_balance).toFixed(2)} of our credit`);
@@ -111,12 +127,16 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
 // receivings; anything left over is kept as credit for the next receiving.
 const payDate = (v) => v || localDay();
 r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => {
+  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
   const amount = Math.round(Number(req.body?.amount) * 100) / 100;
   if (!(amount > 0) || amount > 1e11) return fail(res, 422, 'Enter a valid payment amount greater than 0');
   // 'bank_account' is the Bank Account button before Check / Zelle / Wire / ACH is picked: not a method
   if (req.body?.paymentMethod === 'bank_account') return fail(res, 422, 'Choose the bank account type: Check, Zelle, Wire or ACH');
+  // staff tied to a location pay one of their own receivings, never the vendor on account
+  const own = ownLocation(req);
+  if (own && !isUuid(req.body?.receivingId)) return fail(res, 403, 'Only office staff can pay a vendor on account');
   const result = await tx((client) => payVendor(client, {
     vendorId: req.params.id, amount,
     method: String(req.body?.paymentMethod || 'cash').slice(0, 30),
@@ -125,34 +145,56 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
     notes: String(req.body?.notes || '').trim().slice(0, 2000),
     userId: req.user?.id,
     receivingId: isUuid(req.body?.receivingId) ? req.body.receivingId : null,
+    onlyAt: own,
   }));
   if (result.error) return fail(res, result.status || 400, result.error);
   ok(res, {
     payment: result.payment,
     clearedReceivings: result.applied.map((a) => ({ receivingNumber: a.number, applied: a.applied, status: a.status })),
     creditAdded: result.creditAdded,
-    creditBalance: result.creditBalance,
+    // the vendor's credit is the office's, not one location's
+    creditBalance: own ? 0 : result.creditBalance,
   }, 'Vendor payment recorded');
 }));
 
 // Vendor statement: returns vendor summary, receivings, and payment history
 r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => {
+  if (!seesPrices(req)) return fail(res, 403, 'Only staff who see prices can read a vendor statement');
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
-  const { rows: vRows } = await query(`SELECT v.*, ${TOTALS} FROM vendors v WHERE v.id=$1`, [req.params.id]);
+  // staff tied to a location get their location's figures and receivings only, as on the Receivings list
+  const own = ownLocation(req);
+  const { rows: vRows } = await query(`SELECT v.*, ${totals(own && '$2')} FROM vendors v WHERE v.id=$1`, own ? [req.params.id, own] : [req.params.id]);
   if (!vRows.length) return fail(res, 404, 'Vendor not found');
   const vendor = out(vRows[0]);
 
   const { rows: receivings } = await query(
     `SELECT id, receiving_number, vendor_invoice_no, received_date, total, paid_amount, status
-     FROM receivings WHERE vendor_id=$1 ORDER BY received_date DESC, created_at DESC`,
-    [vendor.id],
+     FROM receivings WHERE vendor_id=$1 ${own ? 'AND location_id = $2' : ''} ORDER BY received_date DESC, created_at DESC`,
+    own ? [vendor.id, own] : [vendor.id],
   );
 
-  const { rows: payments } = await query(
-    `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at
-     FROM vendor_payments WHERE vendor_id=$1 ORDER BY payment_date DESC, created_at DESC`,
-    [vendor.id],
-  );
+  // and, from a location, the parts of payments (and of credit) that paid those receivings, each at the amount
+  // it paid there: they add up to what the location shows paid. The office gets the payments whole.
+  const { rows: payments } = own
+    ? await query(
+      `SELECT a.id, p.payment_number, round(a.amount - a.reversed, 2) AS amount,
+              CASE WHEN a.from_credit THEN ${storeDate('a.created_at')} ELSE p.payment_date END AS payment_date, p.payment_method, p.reference,
+              CASE WHEN a.from_credit THEN 'Credit spent on ' || r.receiving_number
+                   WHEN p.receiving_id IS DISTINCT FROM a.receiving_id THEN 'Part of a payment, on ' || r.receiving_number
+                   ELSE p.notes END AS notes,
+              a.created_at, r.receiving_number, a.from_credit
+         FROM vendor_payment_allocations a
+         JOIN vendor_payments p ON p.id = a.payment_id
+         JOIN receivings r ON r.id = a.receiving_id
+        WHERE r.vendor_id = $1 AND r.location_id = $2 AND NOT a.to_credit AND a.amount > a.reversed
+        ORDER BY CASE WHEN a.from_credit THEN ${storeDate('a.created_at')} ELSE p.payment_date END DESC, a.created_at DESC, a.id`,
+      [vendor.id, own],
+    )
+    : await query(
+      `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at
+         FROM vendor_payments WHERE vendor_id=$1 ORDER BY payment_date DESC, created_at DESC`,
+      [vendor.id],
+    );
 
   ok(res, { vendor, receivings, payments });
 }));
