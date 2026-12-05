@@ -351,9 +351,10 @@ describe('clear / bounce / cancel / unpaid / delete / return with ACH', () => {
     assert.match(dc.message, /pending clearance/);
     assert.doesNotMatch(d.message, /cheque|wire/i, `delete message: "${d.message}"`);
     assert.equal(d.message, `50.00 is still pending clearance on ${inv.invoiceNumber}. Mark the payment cleared, bounced or cancelled first.`);
-    // once it is cancelled the invoice deletes
+    // once it is cancelled the invoice is unpaid, and only a paid one deletes
     expectStatus(await admin.post(`/payments/${byMethod(await pays(inv.id), 'ach').id}/cancel`, {}), 200, 'cancel');
-    expectStatus(await admin.del(`/invoices/${inv.id}`), 200, 'delete after cancel');
+    const refused = expectStatus(await admin.del(`/invoices/${inv.id}`), 422, 'unpaid after cancel');
+    assert.equal(refused.message, 'Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return.');
   });
 
   test('walk-in return while its ACH is pending is refused; allowed after it clears', async () => {

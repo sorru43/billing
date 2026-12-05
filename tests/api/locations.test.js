@@ -285,66 +285,26 @@ describe('stock at a location', () => {
     assert.equal((await admin.get('/receivings', { search: rcv.receivingNumber })).data.receivings[0].locationName, wh.name);
   });
 
-  test('deleting an invoice puts its stock back where it was sold, less what returns took back, and only once', async () => {
+  test('only a paid invoice can be deleted, and deleting it moves no stock', async () => {
     const wh = await location();
     const p = await product(0);
-    await fx.countAt(admin, p.id, wh.id, 6);
-    const variant = (option1, quantity) => ({ option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
-    const made = expectStatus(await admin.post('/matrices', {
-      name: `Loc Del Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint'], cost: 5, selling_price: 10,
-      top_customer_price: 10, jobber_price: 10, variants: [variant('Mint', 0)],
-    }), 201).data;
-    const mint = { id: (await admin.get(`/matrices/${made.id}`)).data.variants[0].id };
-    await fx.countAt(admin, mint.id, wh.id, 3);
-    const inv = expectStatus(await admin.post('/invoices', {
-      ...sale(p, 4, { locationId: wh.id }), items: [{ productId: p.id, quantity: 4, rate: 10 }, { productId: mint.id, quantity: 2, rate: 10 }],
-    }), 201).data;
-    // one unit came back into Main: that one is settled, so the delete puts back 3 of the 4
-    expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', locationId: main.id, items: [{ productId: p.id, quantity: 1 }] }), 201);
-    assert.deepEqual([await stock(p.id), await stock(mint.id)], [{ [wh.id]: 2, [main.id]: 1 }, { [wh.id]: 1 }]);
-
-    expectStatus(await admin.del(`/invoices/${inv.id}`), 200, 'delete');
-    assert.deepEqual([await stock(p.id), await stock(mint.id)], [{ [wh.id]: 5, [main.id]: 1 }, { [wh.id]: 3 }]);
-    const back = (await srv.db.query(
-      `SELECT product_id, location_id, delta, ref_type, ref_number FROM stock_movements WHERE reason = 'invoice_delete' AND ref_id = $1 ORDER BY delta`, [inv.id],
-    )).rows;
-    assert.deepEqual(back, [
-      { product_id: mint.id, location_id: wh.id, delta: 2, ref_type: 'invoice', ref_number: inv.invoiceNumber },
-      { product_id: p.id, location_id: wh.id, delta: 3, ref_type: 'invoice', ref_number: inv.invoiceNumber },
-    ]);
-    assert.equal((await admin.del(`/invoices/${inv.id}`)).status, 404, 'a second delete');
-    assert.deepEqual(await stock(p.id), { [wh.id]: 5, [main.id]: 1 }, 'nothing more put back');
-
-    // two deletes at once: one wins, the stock goes back once
-    const twice = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: wh.id })), 201).data;
-    const both = await Promise.all([admin.del(`/invoices/${twice.id}`), admin.del(`/invoices/${twice.id}`)]);
-    assert.deepEqual(both.map((x) => x.status).sort(), [200, 404]);
-    assert.deepEqual(await stock(p.id), { [wh.id]: 5, [main.id]: 1 });
-    assert.equal((await srv.db.query(`SELECT count(*)::int n FROM stock_movements WHERE reason = 'invoice_delete' AND ref_id = $1`, [twice.id])).rows[0].n, 1);
-    assert.deepEqual(await mismatches(), []);
-  });
-
-  test("a deleted invoice's stock goes to the default location when its own has been turned off", async () => {
-    const shopB = await location({ type: 'shop' });
-    const p = await product(0);
-    await fx.countAt(admin, p.id, shopB.id, 5);
-    const inv = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: shopB.id })), 201).data;
-    expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: false }), 200);
-    expectStatus(await admin.del(`/invoices/${inv.id}`), 200);
-    assert.deepEqual(await stock(p.id), { [shopB.id]: 3, [main.id]: 2 }, 'as a return would');
-    const m = (await movements(p.id)).at(-1);
-    assert.deepEqual([m.reason, m.location_id, m.delta], ['invoice_delete', main.id, 2]);
-  });
-
-  test('a return that put nothing back still settles its units: the delete leaves them out', async () => {
-    const wh = await location();
-    const p = await product(0);
-    await fx.countAt(admin, p.id, wh.id, 5);
-    const inv = expectStatus(await admin.post('/invoices', sale(p, 4, { locationId: wh.id })), 201).data;
-    expectStatus(await admin.post('/returns', { invoiceId: inv.id, settlement: 'refund', items: [{ productId: p.id, quantity: 1, restock: false }] }), 201);
-    assert.deepEqual(await stock(p.id), { [wh.id]: 1 }, 'the damaged unit was not restocked');
-    expectStatus(await admin.del(`/invoices/${inv.id}`), 200);
-    assert.deepEqual(await stock(p.id), { [wh.id]: 4 }, '3 of the 4 come back');
+    await fx.countAt(admin, p.id, wh.id, 9);
+    const unpaid = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: wh.id })), 201).data;
+    const part = expectStatus(await admin.post('/invoices', sale(p, 2, { locationId: wh.id, payment: { cash: 5 } })), 201).data;
+    assert.equal(part.status, 'partial');
+    for (const inv of [unpaid, part]) {
+      const refused = await admin.del(`/invoices/${inv.id}`);
+      assert.equal(refused.status, 422, inv.status);
+      assert.equal(refused.message, 'Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return.');
+      expectStatus(await admin.get(`/invoices/${inv.id}`), 200, 'still there');
+    }
+    const paid = expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: wh.id, payment: { cash: 30 } })), 201).data;
+    assert.equal(paid.status, 'paid');
+    const before = (await movements(p.id)).length;
+    expectStatus(await admin.del(`/invoices/${paid.id}`), 200, 'a paid one');
+    assert.deepEqual(await stock(p.id), { [wh.id]: 2 }, 'the goods were sold: nothing comes back');
+    assert.equal((await movements(p.id)).length, before, 'no movement');
+    assert.equal((await admin.del(`/invoices/${paid.id}`)).status, 404);
   });
 
   test('selling below zero is for sales only: transfers, adjustments and transfer cancels still stop at zero', async () => {

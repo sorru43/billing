@@ -1360,8 +1360,8 @@ describe('staff tied to a location', () => {
   test('deleting an invoice made at another location is refused to tied staff', async () => {
     const p = await product([[main, 5], [shop, 5]], { name: `Mgr Delete Inv ${seq++}` });
     const away = expectStatus(await admin.post('/invoices', sale(p, 1)), 201).data;
-    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id }), 201).data;
-    const s = await tied(shop, { invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
+    const here = expectStatus(await admin.post('/invoices', { ...sale(p, 1), locationId: shop.id, payment: { cash: 10 } }), 201).data;
+    const s = await tied(shop, { invoices_unpaid: { view: true, delete: true }, invoices_paid: { view: true, delete: true }, invoice_history: { view: true } });
     const r = await s.del(`/invoices/${away.id}`);
     assert.equal(r.status, 403);
     assert.equal(r.message, `This invoice was made at ${main.name}; only staff there or an admin can change it`);
@@ -1827,24 +1827,6 @@ describe('staff tied to a location', () => {
       assert.equal(office.body.errors?.locationId, 'Choose a location that is turned on', 'office staff may choose another');
     } finally {
       expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
-    }
-  });
-
-  test("a tied user's delete of an invoice at their turned-off location is refused, and nothing changes", async () => {
-    const shopB = await location({ name: `Mgr Del Off ${seq++}`, type: 'shop' });
-    const p = await product([[shopB, 5]], { name: `Mgr Del Off Widget ${seq++}` });
-    const cashier = await tied(shopB, { invoices_unpaid: { view: true, delete: true }, invoice_history: { view: true } });
-    const inv = expectStatus(await admin.post('/invoices', { ...sale(p, 2), locationId: shopB.id }), 201).data;
-    expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: false }), 200);
-    try {
-      const refused = await cashier.del(`/invoices/${inv.id}`);
-      assert.equal(refused.status, 422);
-      assert.equal(refused.message, 'Your location is turned off: ask office staff');
-      assert.equal((await admin.get(`/invoices/${inv.id}`)).status, 200, 'the invoice is still there');
-      assert.equal(await at(p.id, shopB), 3, 'no stock moved');
-      assert.equal((await srv.db.query(`SELECT count(*)::int n FROM stock_movements WHERE reason = 'invoice_delete' AND ref_id = $1`, [inv.id])).rows[0].n, 0);
-    } finally {
-      expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: true }), 200);
     }
   });
 

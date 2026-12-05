@@ -164,23 +164,19 @@ test('New Invoice sells below zero only when the setting allows it, at the locat
   noProblems();
 });
 
-test("a deleted invoice's stock coming back reads Invoice deleted in the product's history", async () => {
+test("a deleted paid invoice's sale reads as plain text in the product's history", async () => {
   const id = await product('UI Deleted Sale', [[main, 5]]);
   const inv = expectStatus(await api.post('/invoices', {
     invoiceDate: new Date().toISOString().slice(0, 10), customerName: 'Walk-in', customerId: null, priceLevel: 'selling',
-    items: [{ productId: id, quantity: 2, rate: 10 }], payment: { isNotPaid: true },
+    items: [{ productId: id, quantity: 2, rate: 10 }], payment: { cash: 20 },
   }), 201).data;
   expectStatus(await api.del(`/invoices/${inv.id}`), 200);
-  assert.equal(await at(id, main.id), 5);
+  assert.equal(await at(id, main.id), 3, 'a paid delete moves no stock');
   await page.goto(`${srv.url}/admin/products/stock/${id}`);
-  const back = page.getByTestId('movement-row').filter({ hasText: 'Invoice deleted' });
-  await back.waitFor();
-  assert.match(await back.innerText(), /\+2/);
-  assert.match(await back.innerText(), new RegExp(inv.invoiceNumber));
-  // the invoice is gone, so neither its sale nor its delete links to it
-  const rows = page.getByTestId('movement-row').filter({ hasText: inv.invoiceNumber });
-  assert.equal(await rows.count(), 2);
-  assert.equal(await rows.getByRole('link').count(), 0, 'plain text, no link to a missing invoice');
+  const sold = page.getByTestId('movement-row').filter({ hasText: inv.invoiceNumber });
+  await sold.waitFor();
+  assert.equal(await sold.count(), 1, 'the sale only');
+  assert.equal(await sold.getByRole('link').count(), 0, 'plain text, no link to a missing invoice');
   noProblems();
 });
 

@@ -16,7 +16,7 @@ import { rememberPrices } from '../customerPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
-import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
+import { moveStock, saleLocation, stockByProduct, defaultLocationId } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
@@ -884,45 +884,14 @@ r.post('/:id/access/:userId', requireSuperAdmin, h(async (req, res) => {
   ok(res, null, approve ? 'Access approved' : 'Request declined');
 }));
 
-// Deleting an invoice puts its stock back where it was sold (reason invoice_delete), less what its
-// returns already took back (restocked or not, a return settled those units). Each line is its own
-// product, a matrix variant included; a product deleted since has no stock to put back.
-// `own`: staff tied to a location put it back there only, and are refused (not moved elsewhere) when it
-// is turned off, as a return is. Returns { error } before anything is written.
-async function restockDeleted(client, inv, userId, own) {
-  const back = new Map();
-  for (const it of inv.items || []) {
-    if (it.productId && Number(it.quantity) > 0) back.set(it.productId, (back.get(it.productId) || 0) + Number(it.quantity));
-  }
-  const { rows: returns } = await client.query(
-    `SELECT items FROM returns WHERE invoice_id = $1 OR (invoice_id IS NULL AND invoice_number = $2)`, [inv.id, inv.invoice_number],
-  );
-  for (const ret of returns) {
-    for (const it of ret.items || []) if (back.has(it.productId)) back.set(it.productId, back.get(it.productId) - Number(it.quantity));
-  }
-  const ids = [...back.keys()].filter((id) => back.get(id) > 0).sort();
-  if (!ids.length) return {};
-  // back where it was sold, or (that location turned off since) the default receive location, as a return
-  const loc = await receiveLocation(client, own || null, inv.location_id || null, {
-    offMessage: own ? 'Your location is turned off: ask office staff' : null,
-  });
-  if (loc.error) return { error: loc.error };
-  const ref = { type: 'invoice', id: inv.id, number: inv.invoice_number };
-  for (const productId of ids) {
-    const n = back.get(productId);
-    await moveStock(client, { productId, locationId: loc.id, delta: n, reason: 'invoice_delete', ref, userId });
-  }
-  return {};
-}
-
-// Delete invoice from active invoices table (Admin only).
+// Delete invoice from active invoices table. Only a paid invoice is deleted, and like the archive it
+// moves no stock: the goods were sold.
 // Sale record is permanently retained in customer_sales_records so total sale value is never lost.
+const DELETE_PAID_ONLY = 'Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return.';
 r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const result = await tx(async (client) => {
-    // its customer, the invoice, then products by id (moveStock): the order every stock change locks in.
-    // The checks read the locked row, as an edit does; a second delete waits here and finds no invoice,
-    // so the stock goes back once.
+    // its customer, then the invoice; the checks read the locked row, as an edit does
     const locked = await lockInvoice(client, req.params.id);
     if (!locked) return { status: 404, message: 'Invoice not found' };
     if (!canOnInvoice(req, locked.status, 'delete')) return { status: 403, message: noAccessMessage(locked.status, 'delete') };
@@ -933,8 +902,7 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
     if (pend > 0) {
       return { status: 409, message: `${pend.toFixed(2)} is still pending clearance on ${locked.invoice_number}. Mark the payment cleared, bounced or cancelled first.` };
     }
-    const back = await restockDeleted(client, locked, req.user.id, ownLocation(req));
-    if (back.error) return { status: 422, message: back.error };
+    if (locked.status !== 'paid') return { status: 422, message: DELETE_PAID_ONLY };
     // Mark sales ledger record as deleted invoice, keeping the sale value permanently recorded
     await client.query(
       `UPDATE customer_sales_records SET invoice_deleted = true WHERE invoice_id = $1 OR (invoice_id IS NULL AND invoice_number = $2)`,

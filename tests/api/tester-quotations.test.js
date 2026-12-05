@@ -754,6 +754,7 @@ describe('convert to invoice', () => {
     });
     assert.equal(edit.status, 200, edit.message);
     assert.equal((await admin.get(`/invoices/${inv.id}`)).data.quotationNumber, q.quoteNumber, 'number kept after edit');
+    expectStatus(await admin.patch(`/invoices/${inv.id}/status`, { status: 'paid', paymentMethod: 'cash' }), 200, 'paid, so it may be deleted');
     expectStatus(await admin.del(`/invoices/${inv.id}`), 200);
     assert.equal((await admin.get(`/quotations/${q.id}`)).status, 404);
     assert.equal((await R.converter.post('/invoices', invoiceFrom(q))).status, 404, 'not converted twice');
