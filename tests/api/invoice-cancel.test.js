@@ -393,6 +393,9 @@ describe('who may cancel', () => {
       const refused = await cancel(inv, cashier);
       assert.equal(refused.status, 422);
       assert.equal(refused.message, 'Your location is turned off: ask office staff');
+      assert.equal((await cashier.get(`/invoices/${inv.id}`)).data.cancelSecondsLeft, null, 'not offered on the invoice');
+      assert.equal((await cashier.get('/invoices', { search: inv.invoiceNumber })).data.invoices[0].cancelSecondsLeft, null, 'nor in the list');
+      assert.ok((await admin.get(`/invoices/${inv.id}`)).data.cancelSecondsLeft > 0, 'office staff still may');
       assert.equal(await statusOf(inv), 'unpaid');
       assert.deepEqual(await stock(p.id), { [shopB.id]: 3 });
       assert.deepEqual(await cancelMoves(inv), []);

@@ -124,14 +124,18 @@ const CANCEL_LEFT_SQL = `(CASE WHEN i.status = 'unpaid' AND coalesce(i.paid_amou
       AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.invoice_id = i.id)
       AND NOT EXISTS (SELECT 1 FROM returns rt WHERE rt.invoice_id = i.id)
     THEN ceil(extract(epoch FROM i.created_at + interval '${CANCEL_MINUTES} minutes' - now()))::int END) AS cancel_seconds`;
-// Only for someone who may cancel it: Edit on unpaid invoices and, tied to a location, sold there.
+// Only for someone who may cancel it: Edit on unpaid invoices and, tied to a location, sold there while
+// that location is turned on (the cancel refuses them once it is off). One location lookup per request.
 // `inv` is listOut / fullOut with its location filled in (atDefault).
-const cancelFor = (req) => (inv) => {
-  if (inv.cancelSecondsLeft == null) return inv;
+async function cancelFor(req) {
   const own = ownLocation(req);
-  const may = canOnInvoice(req, inv.status, 'edit') && (!own || inv.locationId === own);
-  return may ? inv : { ...inv, cancelSecondsLeft: null };
-};
+  const ownOn = own ? Boolean((await query(`SELECT status FROM locations WHERE id = $1`, [own])).rows[0]?.status) : true;
+  return (inv) => {
+    if (inv.cancelSecondsLeft == null) return inv;
+    const may = canOnInvoice(req, inv.status, 'edit') && (!own || (ownOn && inv.locationId === own));
+    return may ? inv : { ...inv, cancelSecondsLeft: null };
+  };
+}
 
 const listOut = (i) => ({
   id: i.id,
@@ -320,7 +324,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
       `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL} FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
     );
-    return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(cancelFor(req)), pagination: pagination(total, page, limit) });
+    return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(await cancelFor(req)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
   const like = search ? likeEscape(search) : null;
@@ -340,7 +344,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   ok(res, {
     invoices: (await atDefault(rows.map((i) =>
       i.access_open ? { ...listOut(i), locked: false } : lockedOut(i, i.access_status === 'approved' ? null : i.access_status),
-    ))).map(cancelFor(req)),
+    ))).map(await cancelFor(req)),
     pagination: pagination(total, page, limit),
   });
 }));
@@ -426,7 +430,7 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
   out.quotationNumber = rows[0].quotation_number || null;
   ok(res, {
-    ...cancelFor(req)(out), customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
+    ...(await cancelFor(req))(out), customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
     ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
   });
 }));
