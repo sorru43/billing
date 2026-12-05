@@ -1,0 +1,176 @@
+# Traceability
+
+Each requirement in [REQUIREMENTS.md](REQUIREMENTS.md) → where it lives → the tests that prove it. A requirement is **Done** only with a passing test. Test files are under `tests/api` (`*.test.js`) and `tests/ui` (`*.ui.test.js`); names below are the start of the test title.
+
+Status: **Done**, **Partial** (gap noted), **Missing**, **Waits M8** (needs multi-location inventory), **Open** (question for the client).
+
+Last checked: 2026-12-03.
+
+## Non-functional
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| NFR-01 | Partial | `web/src/i18n.jsx` | Module 1 screens are in French (ui/tester-clearance "French: the Phase 1 screens…"). Modules 2–7 screens, popups and server rule messages are English only. |
+| NFR-02 | Done | `server/src/migrate.js` | Covered by every money test. |
+| NFR-03 | Done | `server/src/balance.js` localDay | api/expenses "moving the week start day…"; api/tester-licences "the invoice date counts, not today…" |
+| NFR-04 | Partial | `web/src/components/ui.jsx` DateInput | Used on module 1 screens. 20 raw date inputs remain (quotations, expenses, staff, licences, reports, receivings, purchase orders, pay vendor). |
+| NFR-05 | Done | route transactions | api/quotations "two converts at once: one invoice"; api/tester-credit "one approval, two saves at the same time…" |
+| NFR-06 | Done | `server/src/modules.js`, `auth.js` | Role tests in every module's API suite. |
+| NFR-07 | Done | `server/src/migrate.js` | Every suite migrates a fresh database; migrations re-run on start. |
+| NFR-08 | Done | `server/src/pdf.js`, `CompactInvoicePrint.jsx` | ui/compact-print "print and PDF agree…" |
+| NFR-09 | Partial | | Phone width tested per module (ui "phone width (390 px)…"). Only Chrome is automated. |
+
+## 1. Payment clearance
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-1.01 | Done | `balance.js` receiveCustomerPayment, clearPayment | api/payment-clearance "cheque on a $1,000 invoice keeps it unpaid…" |
+| REQ-1.02 | Done | `migrate.js`, `balance.js` | api/tester-clearance "clear / bounce / cancel / bulk with bad bodies are 4xx" |
+| REQ-1.03 | Partial | `customer_payments.deposited_at` | Column only; nothing records or shows it. |
+| REQ-1.04 | Done | `routes/settings.js` /payments | api/payment-clearance "admin setting decides which methods wait…"; api/tester-types "fresh database: Check, Wire and ACH wait…" |
+| REQ-1.05 | Done | `payment_allocations`, `payment_status_log` | api/payment-clearance "a payment from before allocations existed…" |
+| REQ-1.06 | Done | `balance.js` clearPayment | api/payment-clearance "Mark Cleared → invoice paid, retention starts now…" |
+| REQ-1.07 | Done | `balance.js` reversePayment | api/payment-clearance "cleared cheque bounced by admin after the invoice was archived…" |
+| REQ-1.08 | Done | `routes/payments.js` cancel | api/tester-types "cancel a pending ACH: nothing changes…" |
+| REQ-1.09 | Done | `routes/payments.js` bounce | ui/payment-clearance "Mark Bounced with a bounce charge adds it to the customer" |
+| REQ-1.10 | Done | `routes/invoices.js`, `PaymentMethods.jsx` | api/tester-clearance "bounced badge shows for 30 days only" |
+| REQ-1.11 | Done | `Invoices.jsx` | ui/payment-clearance "Invoice list: 'Has pending payment' tab and badges" |
+| REQ-1.12 | Done | `PaymentActions.jsx` | ui/payment-clearance "Invoice page: Mark Cleared turns it Paid" |
+| REQ-1.13 | Done | `pdf.js`, `CompactInvoicePrint.jsx` | ui/payment-clearance "Printing hides the payments table but keeps the pending line" |
+| REQ-1.14 | Done | `routes/payments.js` /pending, /clear-bulk | ui/payment-clearance "Pending Payments: totals, select all, bulk Mark Cleared"; api/payment-clearance "pending list filters…" (customer by search) |
+| REQ-1.15 | Done | `routes/dashboard.js` | ui/payment-clearance "Dashboard shows the pending payments card…" |
+| REQ-1.16 | Done | `routes/payments.js` | api/payment-clearance "Payment History: status column, filter and totals split" |
+| REQ-1.17 | Done | `routes/reports.js` | api/payment-clearance "reports: unpaid shows pending, sales splits…" |
+| REQ-1.18 | Done | `modules.js` | api/payment-clearance "without Payment clearance…" |
+| REQ-1.19 | Open | | Open question 1. |
+| REQ-1.20 | Done | `balance.js` | api/payment-clearance "cash payment is paid at once…" |
+| REQ-1.21 | Done | `balance.js` | api/payment-clearance "partial: $600 cash + $400 cheque pending…" |
+| REQ-1.22 | Done | `balance.js` | api/payment-clearance "Mark Bounced on a pending cheque…" |
+
+## 2. Expenses and staff salaries
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-2.01 | Done | `migrate.js`, `routes/expenseSetup.js` | api/expenses "the starting categories; Salaries is fixed…" |
+| REQ-2.02 | Done | `routes/expenses.js` | api/expenses "a paid variable expense: number, kind copied, method; validation" |
+| REQ-2.03 | Done | `routes/expenses.js` attachment | api/expenses "a receipt: photo or PDF only…"; ui/expenses "Add Expense: a cheque payment asks for the check number…" |
+| REQ-2.04 | Done | `routes/expenses.js` | api/expenses "list: tabs, filters, totals and the cards" |
+| REQ-2.05 | Done | `routes/expenses.js` pay, pay-bulk | ui/expenses "Expenses list: Due tab, pick several and Pay selected" |
+| REQ-2.06 | Done | `expenses.js` generateDueExpenses | api/expenses "a $700/week staff member: one due salary this week…"; "moving the week start day adds no second salary…"; "a salary paid by hand this week stops the automatic one" |
+| REQ-2.07 | Done | `expenses.js` | api/expenses "no salary for someone inactive…" |
+| REQ-2.08 | Done | `expenses.js` | api/expenses "rent $3,000 monthly…"; "weekly and yearly…"; "a recurring expense that ends before its due day is not made" |
+| REQ-2.09 | Done | `routes/settings.js` /expenses | api/expenses "Settings → Expenses: week start and pay day…" |
+| REQ-2.10 | Done | `routes/reports.js` | api/expenses "profit snapshot (admin)…"; ui/expenses "Settings → Expenses: pay day; the Expense report on screen" |
+| REQ-2.11 | Done | `modules.js`, `expenses.js` seesSalaries | api/expenses "salaries are hidden from roles without Staff view"; "how many salaries were paid is hidden without Staff view" |
+| REQ-2.12 | Waits M8 | `location_id` columns exist | |
+| REQ-2.13 | Done | | ui/expenses "Staff: $700 a week is due this week; Pay it in cash…" |
+
+## 3. Customer credit limit
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-3.01 | Done | `routes/customers.js` | api/credit-limit "admin sets it; values are checked…" |
+| REQ-3.02 | Done | `rules.js` | api/credit-limit "count limit 3: the 4th open invoice is refused…" |
+| REQ-3.03 | Done | `rules.js` | api/tester-credit "discount and tax: exactly at the limit passes, one cent over does not" |
+| REQ-3.04 | Done | `rules.js` creditStatus | api/credit-limit "paid now in cleared money: passes; a pending cheque does not count…" |
+| REQ-3.05 | Done | `rules.js` | api/credit-limit "walk-in invoices and customers without a limit are never checked" |
+| REQ-3.06 | Done | `routes/invoices.js`, `rules.js` | api/credit-limit "editing an invoice: checked only when it owes more…"; api/tester-quotations "credit limit: block refuses…" |
+| REQ-3.07 | Done | `routes/quotations.js` | api/quotations "credit limit and licence give warnings only" |
+| REQ-3.08 | Done | `SalesRules.jsx` CreditBar | api/credit-limit "credit-status: limit, outstanding…"; ui/credit-limit "customer form: admin sets 'Max amount owed'…" |
+| REQ-3.09 | Done | `SalesRules.jsx` | ui/tester-credit "popup per mode and role…" |
+| REQ-3.10 | Done | `Customers.jsx`, `CustomerView.jsx` | ui/tester-credit "customer form: Max unpaid invoices, No limit…" |
+| REQ-3.11 | Missing | | No column or filter on the customer list. |
+| REQ-3.12 | Done | `modules.js` | api/tester-credit "setting limits: customer_credit_limit edit…" |
+| REQ-3.13 | Done | `rules.js` | api/credit-limit "mode warn: anyone saves after confirming…" |
+
+## 4. Customer licences
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-4.01 | Done | `routes/licenceTypes.js` | api/licences "created with their categories; names unique…" |
+| REQ-4.02 | Done | `routes/customers.js` licences | api/licences "saved as a list; each shows valid / expiring / expired…" |
+| REQ-4.03 | Done | `rules.js` checkLicences | api/licences "no Tobacco Licence: a cigarette line is refused…" |
+| REQ-4.04 | Done | `rules.js` | api/licences "a licence that expired yesterday…"; api/tester-licences "the invoice date counts…" |
+| REQ-4.05 | Done | `rules.js` | api/tester-licences "a category linked to two types needs both…" |
+| REQ-4.06 | Done | `rules.js` | api/licences "a walk-in buying a licensed item has no licence" |
+| REQ-4.07 | Done | `rules.js` | api/licences "editing: lines already on the invoice are not checked again…" |
+| REQ-4.08 | Done | `SalesRules.jsx` | ui/licences "no licence: the popup lists the line; 'Remove these lines'…" |
+| REQ-4.09 | Done | `Licences.jsx` | ui/tester-licences "customer page chips…" |
+| REQ-4.10 | Done | `routes/dashboard.js`, `Licences.jsx` | ui/tester-licences "New Invoice: the note shows as soon as the customer is picked…" |
+| REQ-4.11 | Done | `Licences.jsx`, `Categories.jsx` | ui/licences "Settings → Licence Types: add one…" |
+| REQ-4.12 | Missing | | Customer form has Add licence only. |
+| REQ-4.13 | Open | | Later phase. |
+| REQ-4.14 | Done | `modules.js` | api/tester-licences "who may read and replace customer licences" |
+| REQ-4.15 | Done | `rules.js` | api/licences "warn: anyone saves after confirming (logged)…" |
+| REQ-4.16 | Open | | Open question 8. |
+
+## 5. Invoice watermark
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-5.01 | Done | `watermark.js`, `routes/settings.js` | api/watermark "saving checks every value"; api/tester-watermark "opacity: 0.03 and 0.30 accepted…" |
+| REQ-5.02 | Done | `routes/settings.js` logo | api/watermark "PNG / JPG only…" |
+| REQ-5.03 | Done | `Watermark.jsx` | ui/watermark "Settings → Watermark: off by default; the preview follows every change" |
+| REQ-5.04 | Done | `Watermark.jsx` | ui/watermark "the text watermark prints on every page of a 3-page invoice…" |
+| REQ-5.05 | Done | `pdf.js` | api/watermark "text: on every page of a 3-page invoice…" |
+| REQ-5.06 | Done | `pdf.js`, `Watermark.jsx` | api/watermark "image: one more picture on every page, centred…" |
+| REQ-5.07 | Done | | ui/watermark "turning it off removes it from the print"; api/tester-watermark "turning it off removes every trace…" |
+
+## 6. Quotations
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-6.01 | Done | `quotes.js`, `routes/settings.js` | api/quotations "defaults; a partial save keeps the rest…" |
+| REQ-6.02 | Done | `routes/quotations.js` | api/tester-quotations "create, edit, every status… leave stock / invoices / sales / payments / credit untouched" |
+| REQ-6.03 | Done | `routes/quotations.js` | api/quotations "price rules as on invoices…" |
+| REQ-6.04 | Done | `routes/quotations.js` | api/quotations "draft → sent → approved; locked after…" |
+| REQ-6.05 | Done | `quotes.js` expireQuotations | api/quotations "past its valid-until date it expires…" |
+| REQ-6.06 | Done | `quotes.js` | api/quotations "only approved ones (or sent, when the setting allows)…" |
+| REQ-6.07 | Done | `routes/invoices.js` | api/tester-quotations "three converts at once: exactly one invoice, stock taken once" |
+| REQ-6.08 | Waits M8 | | |
+| REQ-6.09 | Done | `Quotations.jsx` | ui/quotations "the list: status tabs and search; a sidebar link"; ui/tester-quotations "the list: tabs, date filters…" |
+| REQ-6.10 | Done | `pdf.js` | api/quotations "PDF: QUOTATION, valid until, terms, no balance due" |
+| REQ-6.11 | Done | `routes/quotations.js` email | api/tester-quotations "email: … marks a draft sent…" |
+| REQ-6.12 | Done | `modules.js` | api/tester-quotations "rights: convert needs quotation_convert AND New invoices" |
+
+## 7. Compact wholesale print
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-7.01 | Done | `pdf.js`, `CompactInvoicePrint.jsx` | api/compact-print "30 lines → one page…"; ui/compact-print "30 lines print on one A4 page…" |
+| REQ-7.02 | Done | | api/compact-print "100 lines → at most 3 pages…"; ui/compact-print "100 lines: at most 3 pages…" |
+| REQ-7.03 | Done | `printSettings.js` | api/compact-print "long names stay on one line…" |
+| REQ-7.04 | Done | | api/compact-print "Disc and Tax columns only when some line has one" |
+| REQ-7.05 | Done | | ui/compact-print "print and PDF agree…" |
+| REQ-7.06 | Partial | `pdf.js` | PDF only; the browser print has no page numbers. |
+| REQ-7.07 | Done | `CompactInvoicePrint.jsx` | api/tester-print "pending ACH + pending cheque + cash…" |
+| REQ-7.08 | Done | `routes/settings.js` /print | api/compact-print "settings: category / brand next to the name…" |
+| REQ-7.09 | Done | | api/tester-quotations "classic invoice layout: the quotation stays compact…" |
+| REQ-7.10 | Waits M8 | | |
+
+## 8. Multi-location inventory
+
+Not built yet. REQ-8.01 – REQ-8.15: planned.
+
+## 9. Rule check and admin approval
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-9.01 | Done | `rules.js` | api/tester-credit "a refused save changes nothing…" |
+| REQ-9.02 | Done | `rules.js` | api/credit-limit "mode block: nobody can save it…" |
+| REQ-9.03 | Done | `rules.js` | api/tester-credit "…the warning acknowledge is required…" |
+| REQ-9.04 | Done | `rules.js` | ui/credit-limit "admin over the limit: 'Approve & continue' needs a reason…" |
+| REQ-9.05 | Done | `rules.js`, `routes/invoices.js` | api/credit-limit "staff ask → admin approves → staff save that exact invoice once…"; api/tester-credit "forged, malformed and other-customer approval ids are refused" |
+| REQ-9.06 | Done | `routes/ruleApprovals.js`, `SalesRules.jsx` | ui/tester-credit "the staff screen picks up the decision by itself (checks every 10 s)" |
+| REQ-9.07 | Done | `rules.js` | api/tester-credit "the approval stays valid for the minutes set in Sales Rules" |
+| REQ-9.08 | Done | `routes/settings.js` /sales-rules | api/credit-limit "Sales Rules: defaults, checks, only settings editors save" |
+| REQ-9.09 | Done | `routes/reports.js` | api/credit-limit "Overrides report lists each invoice let through…" |
+| REQ-9.10 | Done | `rules.js` | api/licences "credit limit and licence together: both listed…" |
+
+## Differences from the plan's wording
+
+- Credit, licence and approval settings are one `sales_rules` settings key rather than three.
+- The approval request route is `POST /api/invoices/rule-approvals`.
+- Quotation expiry runs every 5 minutes, not daily.
+- Settings is one page of cards rather than tabs.
+- Pending cheques always count as unpaid for the credit limit; there is no switch for it.
