@@ -75,7 +75,7 @@ r.get('/', requirePerm('locations', 'view'), h(async (req, res) => {
 
 // Turned-on locations for pickers (invoice, receiving, returns, purchase orders, product form).
 r.get('/options', h(async (req, res) => {
-  const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid', 'expenses', 'staff'].some((s) => can(req, s, 'view'))
+  const allowed = ['locations', 'products', 'receiving', 'returns', 'invoices_unpaid', 'invoices_paid', 'expenses', 'staff', 'transfers'].some((s) => can(req, s, 'view'))
     || can(req, 'invoices', 'create') || can(req, 'expenses', 'create');
   if (!allowed) return fail(res, 403, 'You do not have permission to do this');
   const { rows } = await query(
@@ -104,9 +104,9 @@ async function managerProblem(id) {
 }
 
 // canSell left out: a new warehouse does not sell; an existing one keeps what it had.
-const values = (b, currentCanSell = false) => [
+const values = (b, currentCanSell = false, currentManager = null) => [
   b.code.toUpperCase(), b.name, b.type, b.addressLine1, b.addressLine2, b.city, b.state, b.postalCode, b.country, b.phone, b.email,
-  b.contactPerson, b.managerUserId ?? null, b.mapUrl, b.openingHours, b.type === 'shop' ? true : b.canSell ?? currentCanSell, b.notes, b.status,
+  b.contactPerson, b.managerUserId === undefined ? currentManager : b.managerUserId, b.mapUrl, b.openingHours, b.type === 'shop' ? true : b.canSell ?? currentCanSell, b.notes, b.status,
 ];
 
 r.post('/', requirePerm('locations', 'create'), h(async (req, res) => {
@@ -133,9 +133,9 @@ r.put('/:id', requirePerm('locations', 'edit'), h(async (req, res) => {
   if (!b) return;
   const bad = await managerProblem(b.managerUserId);
   if (bad) return fail(res, 422, bad, { managerUserId: bad });
-  const current = (await query(`SELECT is_default, can_sell FROM locations WHERE id = $1`, [req.params.id])).rows[0];
+  const current = (await query(`SELECT is_default, can_sell, manager_user_id FROM locations WHERE id = $1`, [req.params.id])).rows[0];
   if (!current) return fail(res, 404, 'Location not found');
-  const v = values(b, current.can_sell);
+  const v = values(b, current.can_sell, current.manager_user_id);
   if (current.is_default && !b.status) return fail(res, 422, 'The default location cannot be turned off', { status: 'Make another location the default first' });
   if (current.is_default && !v[15]) return fail(res, 422, 'The default location must sell', { canSell: 'Make another location the default first' });
   try {

@@ -2,6 +2,20 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-03 · Stock transfers (Module 8, phase B)
+
+**One step, no "in transit".** A transfer takes the stock out of From and puts it into To in the same transaction (the plan leaves in-transit transfers out). The same product on two lines is one line.
+
+**Never below zero.** The products are locked in id order, then From's stock rows, before anything is checked, so two transfers (or a transfer and a sale) of the last units cannot both pass. Out-of-stock selling never applies to transfers.
+
+**Who.** A new "Stock transfers" permission (view, create). No existing role gets it; the admin hands it out. Staff tied to a location move stock only in or out of their own location and see only those transfers. Cancelling is admin only, so the permission has no delete. What a location holds (the "At From" column and adding a whole category) is shown only to people who can make transfers. Staff tied to a shop can see what another location holds, because they may pull stock into their own location from anywhere; whether a shop's staff should pull from the main warehouse without a manager is a question for the client (REQ-8.10).
+
+**Cancelling** puts every line back in one go, and only while all of it is still at To; otherwise it says which items have left and asks to move them back first. A product deleted since is skipped, since its stock went with it. It is recorded as `transfer_cancel` movements on both sides, with the reason.
+
+**Adding a whole category or brand** adds every product From holds of it, at the quantity From holds, to be trimmed before saving.
+
+**Warehouses & Shops screen.** Built with transfers, since there was no other way to add a second location. A new warehouse does not sell until ticked; a shop always sells. The manager picker waits for the Location Manager role.
+
 ## 2026-12-03 · Locations outside stock
 
 **Expenses, staff and recurring expenses.** The location is optional: blank is "Whole business" (head-office rent, the accountant), and existing records stay blank rather than being put at the default location. A week's salary is booked at the staff member's location, a recurring entry at the recurring expense's. A turned-off location stays on the records that already have it but cannot be picked anew. A location with expenses or staff is turned off, never deleted, like one with stock history. The field and the list filter appear only once there is more than one location.

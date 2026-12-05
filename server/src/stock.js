@@ -9,7 +9,7 @@ export const DEFAULT_ALERT = 5;
 export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
 
 // Why stock moved. Shown in the history and the stock movement report.
-export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'return', 'receiving', 'transfer_out', 'transfer_in', 'adjustment'];
+export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
 
 // What is at one location (0 when it never had any).
 export async function stockAt(client, productId, locationId) {

@@ -204,7 +204,7 @@ async function save(client, b, id, isAdmin, userId) {
     matrixId = rows[0].id;
   }
 
-  const { rows: existing } = await client.query(`SELECT id FROM products WHERE matrix_id = $1 FOR UPDATE`, [matrixId]);
+  const { rows: existing } = await client.query(`SELECT id FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
   const existingIds = new Set(existing.map((p) => p.id));
   for (const v of b.variants) if (v.id && !existingIds.has(v.id)) return { badVariant: true };
 

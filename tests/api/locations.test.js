@@ -227,6 +227,15 @@ describe('stock at a location', () => {
     assert.equal(expectStatus(await admin.put(`/locations/${wh.id}`, { ...rest, name: 'Renamed WH' }), 200).data.canSell, true);
   });
 
+  test('editing without managerUserId keeps the manager; null clears it', async () => {
+    const managerId = (await srv.db.query(`SELECT id FROM users WHERE user_type = 1 LIMIT 1`)).rows[0].id;
+    const wh = await location({ managerUserId: managerId });
+    const { managerUserId, managerName, ...rest } = expectStatus(await admin.get(`/locations/${wh.id}`), 200).data;
+    assert.equal(managerUserId, managerId);
+    assert.equal(expectStatus(await admin.put(`/locations/${wh.id}`, { ...rest, phone: '555-0101' }), 200).data.managerUserId, managerId);
+    assert.equal(expectStatus(await admin.put(`/locations/${wh.id}`, { ...rest, managerUserId: null }), 200).data.managerUserId, null);
+  });
+
   test('staff tied to a location always sell from it, whatever they ask for', async () => {
     const shop = await location({ type: 'shop' });
     const p = await product(5);

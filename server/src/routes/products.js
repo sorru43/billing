@@ -91,7 +91,9 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
 
 // Product picker for the invoice editor: active products matching name or barcode.
 r.get('/search', h(async (req, res) => {
-  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create') && !can(req, 'transfers', 'create') && !writesQuotes(req)) {
+    return fail(res, 403, 'You do not have permission to do this');
+  }
   const q = String(req.query.q || '').trim().slice(0, 100);
   const { rows } = await query(
     `${SELECT} WHERE p.status = true AND (p.matrix_id IS NULL OR m.status) AND ($1 = '' OR p.name ILIKE $2 OR p.barcode = ANY($3::text[]))
@@ -119,7 +121,9 @@ r.get('/search', h(async (req, res) => {
 // A 12-digit UPC and its 13-digit EAN form (leading 0) are the same code, so either matches.
 // When only an inactive product has it, say so: the cashier can't sell it and can't add it again.
 r.get('/scan', h(async (req, res) => {
-  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
+  if (!can(req, 'invoices', 'create') && !can(req, 'products', 'view') && !can(req, 'receiving', 'create') && !can(req, 'transfers', 'create') && !writesQuotes(req)) {
+    return fail(res, 403, 'You do not have permission to do this');
+  }
   const code = String(req.query.code || '').trim().slice(0, 64);
   if (!code) return fail(res, 422, 'Scan or enter a barcode');
   const { rows } = await query(
@@ -502,6 +506,11 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     for (const p of existingProds) {
       if (p.lbarcode) byBarcode.set(p.lbarcode, p);
       if (p.lname) byName.set(p.lname, p);
+    }
+    // The rows the file updates are locked in id order up front, as every other stock path locks them.
+    if (mode === 'update') {
+      const toUpdate = [...new Set(singles.map((i) => ((i.barcodeKey && byBarcode.get(i.barcodeKey)) || byName.get(i.nameKey))?.id).filter(Boolean))].sort();
+      await client.query(`SELECT id FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [toUpdate]);
     }
 
     // 3. Matrix items, then plain products.

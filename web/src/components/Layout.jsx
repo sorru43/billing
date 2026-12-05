@@ -1,7 +1,7 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, Box, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, ArrowRightLeft, Box, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
 } from 'lucide-react';
 import { useAuth, Logo } from '../auth.jsx';
 import { useI18n, LanguageSelector } from '../i18n.jsx';
@@ -81,6 +81,17 @@ const MENU = [
       { to: '/admin/receiving', key: 'nav.receivings', title: 'Receivings', slug: 'receiving', addPath: '/admin/receiving/new' },
       { to: '/admin/purchase-orders', key: 'nav.purchase_orders', title: 'Purchase Orders', slug: 'receiving', addPath: '/admin/purchase-orders/new' },
       { to: '/admin/vendors', key: 'nav.vendors', title: 'Vendors', slug: 'receiving' },
+    ],
+  },
+  {
+    type: 'collapsible',
+    id: 'locations',
+    key: 'nav.locations',
+    icon: <ArrowRightLeft size={16} />,
+    title: 'Locations',
+    children: [
+      { to: '/admin/locations', key: 'nav.warehouses_shops', title: 'Warehouses & Shops', slug: 'locations' },
+      { to: '/admin/transfers', key: 'nav.transfers', title: 'Transfers', slug: 'transfers', addPath: '/admin/transfers/new' },
     ],
   },
   {

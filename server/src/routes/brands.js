@@ -30,7 +30,7 @@ r.get('/', requirePerm('categories', 'view'), h(async (req, res) => {
 
 // Minimal list for dropdowns and filters.
 r.get('/options', h(async (req, res) => {
-  if (!['products', 'categories', 'reports', 'receiving'].some((s) => can(req, s, 'view'))) {
+  if (!['products', 'categories', 'reports', 'receiving'].some((s) => can(req, s, 'view')) && !can(req, 'transfers', 'create')) {
     return fail(res, 403, 'You do not have permission to do this');
   }
   const { rows } = await query(`SELECT id, name FROM brands WHERE status = true ORDER BY lower(name)`);
