@@ -94,7 +94,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
   const cols = 6 + (hasDisc ? 1 : 0) + (hasTax ? 1 : 0);
   const total = Number(inv.total) || 0;
   const paid = Number(inv.paidAmount) || 0;
-  const due = inv.status === 'paid' ? 0 : Math.max(0, Math.round((total - paid) * 100) / 100);
+  const due = inv.status === 'paid' || inv.status === 'cancelled' ? 0 : Math.max(0, Math.round((total - paid) * 100) / 100);
   const pending = (inv.payments || []).filter((p) => p.status === 'pending');
   const totalQty = items.reduce((a, it) => a + (Number(it.quantity) || 0), 0);
   const money = (n) => `${sym}${num(n)}`;
@@ -201,7 +201,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
           </div>
         </div>
         <div className="cp-meta">
-          <div className="cp-title">{quote ? 'QUOTATION' : 'INVOICE'}</div>
+          <div className="cp-title">{quote ? 'QUOTATION' : inv.status === 'cancelled' ? 'CANCELLED INVOICE' : 'INVOICE'}</div>
           <div className="cp-number">{inv.invoiceNumber}</div>
           <div className="cp-muted">Date: {formatDate(inv.invoiceDate)}</div>
           {quote?.validUntil && <div className="cp-muted">Valid until: {formatDate(quote.validUntil)}</div>}

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowLeft, Download, KeyRound, Lock, Mail, Pencil, Printer, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, Download, KeyRound, Lock, Mail, Pencil, Printer, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { confirmUnpaidInvoice, localToday } from '../unpaid.js';
 import { useAuth, useMoney, formatDate, Logo } from '../auth.jsx';
@@ -13,6 +13,7 @@ import { usePaymentActions } from '../components/PaymentActions.jsx';
 import { useI18n } from '../i18n.jsx';
 import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
 import PrintWatermark from '../components/Watermark.jsx';
+import { CancelInvoiceModal, useCancelWindows } from '../components/CancelInvoice.jsx';
 
 // Every payment taken against this invoice or that paid part of it, with its clearance status.
 // Pending cheques / wires can be marked cleared or bounced here (Payment clearance: edit); a cleared
@@ -146,6 +147,8 @@ export default function InvoiceView() {
   const [emailing, setEmailing] = useState(false);
   const [paying, setPaying] = useState(false);
   const [printed, setPrinted] = useState(false); // a locked-out cashier just printed / downloaded / emailed it
+  const [cancelling, setCancelling] = useState(false);
+  const mayCancel = useCancelWindows(useMemo(() => (inv && !inv.locked ? [inv] : []), [inv]));
 
   const isAdmin = user?.user_type === 1;
   // Rights per status (Role Permissions: Unpaid / Paid invoices). Part-paid counts as unpaid.
@@ -197,6 +200,8 @@ export default function InvoiceView() {
   if (!inv) return <Loader className="h-64" />;
 
   if (inv.locked) return <LockedInvoice inv={inv} onRequested={load} />;
+  // kept for the record: it can be opened, printed and downloaded, nothing else
+  const cancelled = inv.status === 'cancelled';
 
   const print = async () => {
     if (restricted) {
@@ -229,15 +234,17 @@ export default function InvoiceView() {
           <button onClick={print} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
             <Printer size={16} /> Print
           </button>
-          <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
-            <Mail size={16} /> Email
-          </button>
-          {can(statusSlug, 'edit') && !madeElsewhere && (
+          {!cancelled && (
+            <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
+              <Mail size={16} /> Email
+            </button>
+          )}
+          {!cancelled && can(statusSlug, 'edit') && !madeElsewhere && (
             <button onClick={() => navigate(`/admin/invoices/edit/${id}`)} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
               <Pencil size={16} /> Edit
             </button>
           )}
-          {can(statusSlug, 'edit') && (
+          {!cancelled && can(statusSlug, 'edit') && (
             inv.status === 'paid' ? (
               isAdmin && (
                 <button
@@ -256,7 +263,12 @@ export default function InvoiceView() {
               </button>
             )
           )}
-          {can(statusSlug, 'delete') && !madeElsewhere && (
+          {mayCancel(inv) && (
+            <button onClick={() => setCancelling(true)} className={`${btn} bg-red-50 text-red-600 border border-red-200 hover:bg-red-100`}>
+              <Ban size={16} /> Cancel invoice
+            </button>
+          )}
+          {inv.status === 'paid' && can(statusSlug, 'delete') && !madeElsewhere && (
             <button
               onClick={handleDelete}
               className={`${btn} bg-red-50 text-red-600 border border-red-200 hover:bg-red-100`}
@@ -267,6 +279,16 @@ export default function InvoiceView() {
           )}
         </div>
       </div>
+
+      {cancelled && (
+        <div className="no-print flex items-start gap-2 p-3 rounded-lg border text-sm bg-red-50 border-red-200 text-red-800" data-testid="cancelled-note">
+          <Ban size={16} className="mt-0.5 shrink-0" />
+          <p>
+            This invoice was cancelled{inv.cancelledAt ? ` on ${new Date(inv.cancelledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}.
+            Its stock went back and nothing is owed on it. It is kept for the record.
+          </p>
+        </div>
+      )}
 
       {restricted && (
         <div
@@ -294,7 +316,7 @@ export default function InvoiceView() {
         <div className="flex justify-between items-start">
           <Logo kind="invoice" className="w-36" />
           <div className="text-right">
-            <h1 className="text-2xl font-bold text-gray-950">INVOICE</h1>
+            <h1 className="text-2xl font-bold text-gray-950">{cancelled ? 'CANCELLED INVOICE' : 'INVOICE'}</h1>
             <p className="text-sm text-gray-600">{inv.invoiceNumber}</p>
             {inv.quotationNumber && (
               <p className="text-[11px] text-gray-500 no-print" data-testid="from-quotation">From quotation {inv.quotationNumber}</p>
@@ -386,7 +408,7 @@ export default function InvoiceView() {
                 <span className="font-semibold whitespace-nowrap shrink-0">{money(p.amount)}</span>
               </div>
             ))}
-            {Number(inv.total) > (Number(inv.paidAmount) || 0) && inv.status !== 'paid' && (
+            {Number(inv.total) > (Number(inv.paidAmount) || 0) && inv.status !== 'paid' && !cancelled && (
               <div className="flex justify-between text-sm font-bold text-red-600 border-t border-gray-200 pt-1">
                 <span>Balance Due</span>
                 <span>{money(round2(Number(inv.total) - (Number(inv.paidAmount) || 0)))}</span>
@@ -402,6 +424,7 @@ export default function InvoiceView() {
 
       <InvoicePayments inv={inv} onChange={load} />
 
+      <CancelInvoiceModal invoice={cancelling ? inv : null} onClose={() => setCancelling(false)} onDone={load} />
       <EmailInvoiceModal invoice={emailing ? inv : null} onClose={() => setEmailing(false)} onSent={() => restricted && setPrinted(true)} />
       <MarkPaidModal
         isOpen={paying}
