@@ -9,6 +9,7 @@ import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMet
 import { resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
 import { WatermarkArt, resetWatermarkSettings, watermarkCapped } from '../components/Watermark.jsx';
 import { LicenceTypesSettings } from '../components/Licences.jsx';
+import StockReasonsSettings from '../components/StockReasonsSettings.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -96,6 +97,7 @@ export function CompanySettings() {
         />
       </div>
       <InventorySettings editable={editable} />
+      <StockReasonsSettings editable={editable} />
       <PaymentSettings editable={editable} />
       <SalesRulesSettings editable={editable} />
       <LicenceTypesSettings editable={editable} />

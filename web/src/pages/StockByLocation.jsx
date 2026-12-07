@@ -1,21 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ArrowRightLeft, FileSpreadsheet } from 'lucide-react';
+import { ArrowRightLeft, ClipboardList, FileSpreadsheet } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { ListToolbar, PageHeader, Pagination, Table, TableState } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
 import { NO_LOCATION_ID } from '../components/Locations.jsx';
+import { StockCountModal } from '../components/StockCount.jsx';
 
 // Products × locations (server routes/stock.js). Low cells are amber, empty ones grey. "Transfer" opens
-// New Transfer with the product, and with the shop and warehouse the refill filter suggests.
+// New Transfer with the product, and with the shop and warehouse the refill filter suggests. Those who
+// hold Stock adjustments click a count to type the new one (components/StockCount.jsx), or start a stock take.
 // two filters a row on a phone, side by side from md up
 const selectCls = 'border border-gray-300 rounded-md px-2 py-2 text-sm bg-white text-gray-950 min-w-0 grow basis-[calc(50%-0.25rem)] md:grow-0 md:basis-auto';
 const FILTERS = ['location', 'category', 'brand', 'filter'];
 
 export default function StockByLocation() {
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, ownLocation } = useAuth();
+  // { product, locationId }: the count box, opened from a cell
+  const [counting, setCounting] = useState(null);
+  const mayCount = can('stock_adjustments', 'create');
   const list = useList('/stock', 'products', FILTERS);
   const [cats, setCats] = useState([]);
   const [brands, setBrands] = useState([]);
@@ -67,6 +72,11 @@ export default function StockByLocation() {
   return (
     <div className="space-y-4">
       <PageHeader title="Stock by Location">
+        {mayCount && (
+          <Link to="/admin/stock/count" className="flex items-center gap-1 px-3 py-1 text-sm font-medium rounded-md border border-purple-600 text-purple-700 hover:bg-purple-50">
+            <ClipboardList size={14} /> Stock take
+          </Link>
+        )}
         <a href={exportHref} download className="flex items-center gap-1 px-3 py-1 text-sm font-medium rounded-md border border-purple-600 text-purple-700 hover:bg-purple-50">
           <FileSpreadsheet size={14} /> Export to Excel
         </a>
@@ -101,10 +111,17 @@ export default function StockByLocation() {
               {columns.map((l) => {
                 const n = p.stock[l.id];
                 const low = p.low.includes(l.id);
+                // staff tied to a location count only there, even when they see every column
+                const countable = mayCount && (!ownLocation || ownLocation === l.id);
                 return (
                   <td key={l.id} data-testid="stock-cell" title={low ? 'Low stock' : undefined}
                     className={`px-3 py-2 text-sm text-right tabular-nums ${low ? 'bg-amber-50 text-amber-800 font-semibold' : n <= 0 ? 'text-gray-400' : 'text-gray-700'}`}>
-                    {n}
+                    {countable ? (
+                      <button type="button" onClick={() => setCounting({ product: p, locationId: l.id })} title={`Count ${p.name} at ${l.name}`}
+                        className="px-1.5 py-0.5 -mx-1.5 rounded cursor-pointer underline decoration-dotted underline-offset-4 hover:ring-1 hover:ring-purple-300">
+                        {n}
+                      </button>
+                    ) : n}
                   </td>
                 );
               })}
@@ -122,6 +139,15 @@ export default function StockByLocation() {
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText={ownOff ? 'Your location is turned off' : 'No products match'} />
       </Table>
       <Pagination pagination={list.pagination} onPage={list.setPage} />
+      {counting && (
+        <StockCountModal
+          product={counting.product}
+          locations={columns.map((l) => ({ id: l.id, name: l.name, quantity: counting.product.stock[l.id] }))}
+          locationId={counting.locationId}
+          onClose={() => setCounting(null)}
+          onDone={list.reload}
+        />
+      )}
     </div>
   );
 }

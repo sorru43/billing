@@ -1,6 +1,6 @@
 // The product page's stock in a headless browser: stock per location with the low-stock alert, Adjust
-// (too much refused, then saved with a reason), the history row it adds, the history filters and the
-// link to a transfer, the Adjust button only for those with the right, and phone width.
+// (the count box: the difference, a reason and a note needed, then saved), the history row it adds, the
+// history filters and the link to a transfer, the Adjust button only for those with the right, and phone width.
 // Own database and port: billing_autotest_stock_adjust_ui on 3747.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,23 +53,27 @@ test('product page: stock per location with the low-stock alert, and the total; 
   noProblems();
 });
 
-test('Adjust from the product page: too much is refused, then it saves and the history shows the row', async () => {
+test('Adjust from the product page: the count box shows the difference, needs a reason and a note, then saves and the history shows the row', async () => {
   await go(`/admin/products/edit/${productId}`);
   await page.getByRole('button', { name: 'Adjust' }).click();
-  const form = page.getByTestId('adjust-form');
+  const form = page.getByTestId('count-form');
+  assert.equal(await form.getByTestId('count-product').innerText(), 'UI Adj Widget');
   await form.getByLabel('Location').selectOption(wh.id);
-  await form.getByLabel(/Change/).fill('-13');
-  await form.getByLabel('Reason').fill('Damaged in the van');
-  assert.equal(await page.getByTestId('adjust-preview').innerText(), "12 → -1 Stock can't go below zero.");
-  await form.getByRole('button', { name: 'Save Adjustment' }).click();
-  await form.getByText('Only 12 of "UI Adj Widget" at UI Adj Warehouse: the stock can\'t go below zero').waitFor();
+  assert.equal(await form.getByTestId('count-difference').innerText(), 'In stock: 12');
+  await form.getByLabel('Counted').fill('9');
+  assert.equal(await form.getByTestId('count-difference').innerText(), '12 → 9 (−3)');
+  await form.getByRole('button', { name: 'Save Count' }).click();
+  await form.getByText('Choose a reason', { exact: true }).last().waitFor();
+  await form.getByText('Add a note: say what happened').waitFor();
   assert.equal(await at(wh.id), 12, 'nothing changed');
 
-  await form.getByLabel(/Change/).fill('-3');
-  await form.getByText(/^Only 12 of/).waitFor({ state: 'detached' });
-  assert.equal(await page.getByTestId('adjust-preview').innerText(), '12 → 9');
+  await form.getByLabel('Reason').locator('option', { hasText: 'Theft' }).waitFor({ state: 'attached' });
+  assert.deepEqual(await form.getByLabel('Reason').locator('option').allInnerTexts(), ['Choose a reason', 'Count correction', 'Damaged', 'Expired', 'Theft', 'Other']);
+  await form.getByLabel('Reason').selectOption({ label: 'Damaged' });
+  await form.getByLabel('Note').fill('Damaged in the van');
+  await form.getByText('Add a note: say what happened').waitFor({ state: 'detached' });
   await shot(page, 'adj-01-modal');
-  await form.getByRole('button', { name: 'Save Adjustment' }).click();
+  await form.getByRole('button', { name: 'Save Count' }).click();
   await toast(page, /UI Adj Widget at UI Adj Warehouse: 12 → 9/);
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="stock-row"]')]
     .some((r) => r.innerText.includes('UI Adj Warehouse') && r.querySelector('[data-testid="stock-qty"]').innerText === '9'));
@@ -77,7 +81,7 @@ test('Adjust from the product page: too much is refused, then it saves and the h
   assert.equal(await page.locator('#quantity').inputValue(), '9', 'the form quantity follows the new total');
   const newest = history().first();
   await newest.filter({ hasText: 'Damaged in the van' }).waitFor();
-  assert.match(await newest.innerText(), /UI Adj Warehouse\s+−3\s+9\s+Adjustment · Damaged in the van[\s\S]*Test Admin/);
+  assert.match(await newest.innerText(), /UI Adj Warehouse\s+−3\s+9\s+Adjustment: Damaged · Damaged in the van[\s\S]*Test Admin/);
   assert.equal(await at(wh.id), 9);
   await shot(page, 'adj-02-history');
   noProblems();
@@ -102,19 +106,20 @@ test('history filters by reason and location, and a transfer row links to the tr
   noProblems();
 });
 
-test('edit form: Quantity is read-only; "Adjust stock" opens Adjust, and the field follows the saved change', async () => {
+test('edit form: Quantity is read-only; "Adjust stock" opens the count box, and the field follows the saved count', async () => {
   await go(`/admin/products/edit/${productId}`);
   await stockRow('UI Adj Warehouse').waitFor();
   const qty = page.locator('#quantity');
   assert.equal(await qty.getAttribute('readonly'), '', 'read-only');
   const before = Number(await qty.inputValue());
   await page.getByRole('link', { name: 'Adjust stock' }).click();
-  const form = page.getByTestId('adjust-form');
+  const form = page.getByTestId('count-form');
   await form.waitFor();
   await form.getByLabel('Location').selectOption(wh.id);
-  await form.getByLabel(/Change/).fill('2');
-  await form.getByLabel('Reason').fill('Found in the count');
-  await form.getByRole('button', { name: 'Save Adjustment' }).click();
+  await form.getByLabel('Counted').fill(String((await at(wh.id)) + 2));
+  await form.getByLabel('Reason').selectOption({ label: 'Count correction' });
+  await form.getByLabel('Note').fill('Found in the count');
+  await form.getByRole('button', { name: 'Save Count' }).click();
   await toast(page, /UI Adj Widget at UI Adj Warehouse/);
   await page.waitForFunction((n) => document.querySelector('#quantity').value === String(n), before + 2);
 
@@ -168,7 +173,7 @@ test('the Adjust button shows only with Stock adjustments; phone width has no si
   await phone.context().close();
 });
 
-test('the Adjust box offers a tied user only their own location, and says so when it is turned off', async () => {
+test('the count box offers a tied user only their own location, and says so when it is turned off', async () => {
   const shop = expectStatus(await api.post('/locations', { code: 'UIADJS', name: 'UI Adj Own Shop', type: 'shop' }), 201).data;
   const keeper = await fx.staff(api, srv.url, { products: { view: true }, stock_adjustments: { create: true }, invoices: { create: true } });
   await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, keeper.username]);
@@ -179,24 +184,25 @@ test('the Adjust box offers a tied user only their own location, and says so whe
     await go(`/admin/products/stock/${productId}`, tied);
     await stockRow('UI Adj Warehouse', tied).waitFor();
     await tied.getByRole('button', { name: 'Adjust' }).click();
-    const form = tied.getByTestId('adjust-form');
+    const form = tied.getByTestId('count-form');
     const options = await form.getByLabel('Location').locator('option').allInnerTexts();
     assert.deepEqual(options, ['UI Adj Own Shop (0)'], 'their own location only, chosen');
-    await form.getByLabel(/Change/).fill('3');
-    await form.getByLabel('Reason').fill('Delivery counted');
-    await form.getByRole('button', { name: 'Save Adjustment' }).click();
+    await form.getByLabel('Counted').fill('3');
+    await form.getByLabel('Reason').selectOption({ label: 'Count correction' });
+    await form.getByLabel('Note').fill('Delivery counted');
+    await form.getByRole('button', { name: 'Save Count' }).click();
     await toast(tied, /UI Adj Widget at UI Adj Own Shop: 0 → 3/);
     assert.equal(await at(shop.id), 3);
 
-    expectStatus(await api.post('/stock/adjust', { productId, locationId: shop.id, change: -3, reason: 'Moved out' }), 201);
+    await fx.countAt(api, productId, shop.id, 0, 'Moved out');
     const shopRow = (await api.get(`/locations/${shop.id}`)).data;
     expectStatus(await api.put(`/locations/${shop.id}`, { code: shopRow.code, name: shopRow.name, type: 'shop', status: false }), 200, 'turn off');
     await tied.reload();
     await stockRow('UI Adj Warehouse', tied).waitFor();
     await tied.getByRole('button', { name: 'Adjust' }).click();
-    await tied.getByTestId('adjust-own-off').getByText('Your location is turned off').waitFor();
-    assert.equal(await tied.getByTestId('adjust-form').locator('select').count(), 0, 'no empty picker');
-    assert.equal(await tied.getByRole('button', { name: 'Save Adjustment' }).count(), 0);
+    await tied.getByTestId('count-own-off').getByText('Your location is turned off').waitFor();
+    assert.equal(await tied.getByTestId('count-form').locator('#count-location').count(), 0, 'no empty picker');
+    assert.equal(await tied.getByRole('button', { name: 'Save Count' }).count(), 0);
     noProblems(tied);
   } finally {
     expectStatus(await api.put('/settings/inventory', { staffSeeAllLocations: false }), 200);
