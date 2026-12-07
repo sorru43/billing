@@ -29,7 +29,8 @@ before(async () => {
   const brand = expectStatus(await api.post('/brands', { name: 'QA UI Brand' }), 201, 'brand').data;
   const mk = async (key, name, barcode, withBrand = false) => {
     const r = await api.post('/products', {
-      name, cost: 1, selling_price: 5, top_customer_price: 5, jobber_price: 5, quantity: 10000000, category_id: cat.id, brand_id: withBrand ? brand.id : null, barcode,
+      // no cost: these invoices are about print, and any price is then at or above the minimum price
+      name, cost: 0, selling_price: 5, top_customer_price: 5, jobber_price: 5, quantity: 10000000, category_id: cat.id, brand_id: withBrand ? brand.id : null, barcode,
     });
     P[key] = expectStatus(r, 201, `product ${key}`).data;
   };
