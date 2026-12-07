@@ -220,7 +220,7 @@ Source: client feedback point 1 (answers of 7 December 2026, 1a–1i).
 | REQ-11.07 | Anyone with the permission, and the admin, may save below the minimum without asking, but must type a note. Every sale below the minimum is logged (who, when, line, price, minimum, note) and shows in the Sales rule overrides report. | M |
 | REQ-11.08 | Quotations follow the same rule: a quotation line below the minimum needs the permission and a note, an approval on the spot, or Pending approval. | M |
 | REQ-11.09 | The product form shows a yellow warning beside any price level below the minimum. It still saves. | M |
-| REQ-11.10 | Permission `product_cost` ("See cost prices"): cost, minimum and cost values are shown only with it. Existing roles that can view products get it once, so nothing they see today disappears. | M |
+| REQ-11.10 | Permission `product_cost` ("See cost prices"): cost, minimum and cost values are shown only with it, on products, purchase orders, receivings, vendor balances, stock values and the product export. Existing roles that can view products, receive stock, or see the stock reports, the locations list or Import / Export get it once, so nothing they see today disappears. | M |
 
 ## 12. Staff pay
 
@@ -354,3 +354,4 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
 | 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |
+| 2026-12-08 | REQ-11.10 reworded when section 11 was built: "See cost prices" also covers purchase orders, receivings, vendor balances, stock values and the product export, and the roles that saw those got it once. |
