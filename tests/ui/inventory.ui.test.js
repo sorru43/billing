@@ -115,26 +115,46 @@ test('a card lists its goods; low stock, search and a scanned barcode narrow the
   noProblems();
 });
 
-test('change qty: the new count needs a note; saved, the row, the card and the history follow', async () => {
+test('change qty: the count box of Stock by Location; it needs a reason and a note; saved, the row, the card and the history follow', async () => {
   await go(`/admin/inventory?location=${shop.id}`);
   await row('Inv Widget').getByRole('button', { name: 'Change qty of Inv Widget' }).click();
-  const form = page.getByTestId('qty-form');
-  await form.locator('#qty-count').fill('3');
-  assert.match(await form.getByTestId('qty-preview').innerText(), /5[\s\S]*3[\s\S]*2/);
-  await form.locator('#qty-reason').selectOption('Damaged');
+  const form = page.getByTestId('count-form');
+  assert.equal(await form.getByTestId('count-product').innerText(), 'Inv Widget');
+  assert.equal(await form.locator('#count-location').inputValue(), shop.id, 'the card\'s location');
+  await form.locator('#count-count').fill('3');
+  assert.match(await form.getByTestId('count-difference').innerText(), /5 → 3 \(−2\)/);
+  // the reasons are the list Settings holds
+  assert.deepEqual(await form.locator('#count-reason option').allInnerTexts(), ['Choose a reason', 'Count correction', 'Damaged', 'Expired', 'Theft', 'Other']);
+  await form.locator('#count-reason').selectOption('damaged');
   await form.getByRole('button', { name: 'Save Count' }).click();
-  await form.getByText(/note/i).last().waitFor();
+  await form.getByText('Add a note: say what happened').waitFor();
   assert.equal(await at(widget.id, shop.id), 5, 'nothing changes without a note');
-  await form.locator('#qty-note').fill('two crushed in the back room');
+  await form.locator('#count-note').fill('two crushed in the back room');
   await shot(page, 'inv-03-qty');
   await form.getByRole('button', { name: 'Save Count' }).click();
   await form.waitFor({ state: 'detached' });
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="inv-row"]')].some((r) => r.innerText.includes('Inv Widget') && r.querySelector('[data-testid="inv-qty"]').innerText.trim() === '3'));
   assert.equal(await at(widget.id, shop.id), 3);
   assert.match(await card('Inv Shop').getByTestId('inv-card-goods').innerText(), /5 units/);
-  const move = (await srv.db.query(`SELECT delta, note FROM stock_movements WHERE product_id = $1 AND location_id = $2 ORDER BY created_at DESC LIMIT 1`, [widget.id, shop.id])).rows[0];
-  assert.equal(move.delta, -2);
-  assert.equal(move.note, 'Damaged: two crushed in the back room');
+  const move = (await srv.db.query(`SELECT delta, adjust_reason, note FROM stock_movements WHERE product_id = $1 AND location_id = $2 ORDER BY created_at DESC LIMIT 1`, [widget.id, shop.id])).rows[0];
+  assert.deepEqual([move.delta, move.adjust_reason, move.note], [-2, 'Damaged', 'two crushed in the back room']);
+  noProblems();
+});
+
+test('change qty: a sale meanwhile is caught; the box shows the new qty and nothing is saved until counted again', async () => {
+  await go(`/admin/inventory?location=${shop.id}`);
+  await row('Inv Gadget').getByRole('button', { name: 'Change qty of Inv Gadget' }).click();
+  const form = page.getByTestId('count-form');
+  await form.locator('#count-count').fill('4');
+  await form.locator('#count-reason').selectOption('count_correction');
+  await form.locator('#count-note').fill('found two more');
+  await fx.countAt(api, gadget.id, shop.id, 1);
+  await form.getByRole('button', { name: 'Save Count' }).click();
+  assert.match(await form.getByTestId('count-changed').innerText(), /changed to 1 meanwhile\. Nothing was saved/);
+  assert.equal(await at(gadget.id, shop.id), 1);
+  assert.match(await form.getByTestId('count-difference').innerText(), /1 → 4 \(\+3\)/);
+  await fx.countAt(api, gadget.id, shop.id, 2);
+  await form.getByRole('button', { name: 'Cancel' }).click();
   noProblems();
 });
 
@@ -143,7 +163,12 @@ test('change price: with prices per location off it is the product\'s price ever
   await row('Inv Widget').getByRole('button', { name: 'Change price of Inv Widget' }).click();
   const form = page.getByTestId('price-form');
   assert.match(await form.getByTestId('price-scope').innerText(), /at every location/);
+  // it costs 4.00: a price under that is warned in yellow, as on the product form, and may still be saved
+  await form.locator('#price-selling_price').fill('3.5');
+  assert.match(await form.getByTestId('below-minimum-selling_price').innerText(), /Below the minimum price \$4\.00\. Selling at it needs approval/);
+  assert.equal(await form.locator('[data-testid^="below-minimum-"]').count(), 1, 'the other levels are above it');
   await form.locator('#price-selling_price').fill('11');
+  assert.equal(await form.locator('[data-testid^="below-minimum-"]').count(), 0);
   await form.getByRole('button', { name: 'Save Changes' }).click();
   await form.waitFor({ state: 'detached' });
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="inv-row"]')].some((r) => r.innerText.includes('Inv Widget') && r.querySelector('[data-testid="inv-price"]').innerText.includes('11.00')));
@@ -158,7 +183,10 @@ test('prices per location on: the shop gets its own price, the product keeps its
     await row('Inv Widget').getByRole('button', { name: 'Change price of Inv Widget' }).click();
     const form = page.getByTestId('price-form');
     assert.match(await form.getByTestId('price-scope').innerText(), /Only at Inv Shop/);
+    await form.locator('#price-selling_price').fill('3');
+    await form.getByTestId('below-minimum-selling_price').waitFor();
     await form.locator('#price-selling_price').fill('14.5');
+    assert.equal(await form.locator('[data-testid^="below-minimum-"]').count(), 0);
     await shot(page, 'inv-04-location-price');
     await form.getByRole('button', { name: 'Save Changes' }).click();
     await form.waitFor({ state: 'detached' });
@@ -207,7 +235,7 @@ test('the transfer icon moves a product to another location from the row', async
 });
 
 test('staff tied to a location see their own card only, no cost value without "See cost prices", and no price icon without Products edit', async () => {
-  const s = await fx.staff(api, srv.url, { inventory: { view: true }, products: { view: true }, transfers: { view: true, create: true } });
+  const s = await fx.staff(api, srv.url, { inventory: { view: true }, products: { view: true }, transfers: { view: true, create: true }, product_cost: {} });
   await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, s.username]);
   const pg = await newPage(browser);
   try {

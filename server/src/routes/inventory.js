@@ -4,18 +4,17 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, blankUuid, conditions } from '../http.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL, saleLocation } from '../stock.js';
-import { ownLocation, seesPrices } from '../locationScope.js';
+import { ownLocation, seesPrices, seesCost } from '../locationScope.js';
+import { MINIMUM_SQL } from '../minPrice.js';
 import { PRICE_LEVELS, pricesPerLocation, locationPriceMap } from '../locationPrices.js';
 import { barcodeVariants } from '../barcodeLookup.js';
 
 // The Inventory page (REQ-18.01 to 18.04, 18.06): a card per turned-on location with its goods and their
 // value, the goods of one card, and the price that applies there. Staff tied to a location get their own
 // card only. Money follows the usual rules: no values or prices for a Location Manager (seesPrices), cost
-// values only with "See cost prices". Stock on a card is what is on the shelf: a count below zero (sold
+// values and a product's minimum price only with "See cost prices" (seesCost). Stock on a card is what is on the shelf: a count below zero (sold
 // before it was received) adds no units and no value.
 const r = Router();
-
-const seesCost = (req) => seesPrices(req) && can(req, 'product_cost', 'view');
 
 // A selling location's own selling price over the product's, for stock row `s` at location `l`, product `p`
 // and its left joined location_prices row `lp`. `$1` is whether prices per location is on.
@@ -143,7 +142,7 @@ r.get('/goods', requirePerm('inventory', 'view'), h(async (req, res) => {
     `SELECT p.id, p.name, p.barcode, p.status, p.cost, p.matrix_id, ${PRICE_LEVELS.map((level) => `p.${level}`).join(', ')},
             c.name AS category_name, br.name AS brand_name, m.name AS matrix_name,
             coalesce(held.qty, 0) AS qty, coalesce(held.units, 0) AS units, coalesce(held.retail_value, 0) AS retail_value,
-            coalesce(held.low, false) AS low, coalesce(held.alert, ${ALERT_SQL}) AS alert
+            coalesce(held.low, false) AS low, coalesce(held.alert, ${ALERT_SQL}) AS alert, ${MINIMUM_SQL} AS minimum
        ${from}
        LEFT JOIN categories c ON c.id = p.category_id
        LEFT JOIN brands br ON br.id = p.brand_id
@@ -189,7 +188,8 @@ r.get('/goods', requirePerm('inventory', 'view'), h(async (req, res) => {
         prices: Object.fromEntries(PRICE_LEVELS.map((k) => [k, level(k)])),
         retailValue: Number(p.retail_value),
       } : {}),
-      ...(cost ? { cost: Number(p.cost), costValue: Math.round(p.units * Number(p.cost) * 100) / 100 } : {}),
+      // minimum: what the price box warns below (REQ-11.09)
+      ...(cost ? { cost: Number(p.cost), costValue: Math.round(p.units * Number(p.cost) * 100) / 100, minimum: Number(p.minimum) } : {}),
     };
   });
   ok(res, {

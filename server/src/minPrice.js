@@ -12,6 +12,9 @@ import { query, tx } from './db.js';
 import { can, loadPermissions } from './auth.js';
 import { seesCost } from './locationScope.js';
 
+// A product's minimum, over products `p` left joined to their category `c`.
+export const MINIMUM_SQL = `round(p.cost * (1 + coalesce(c.min_margin_percent, 0) / 100), 2)`;
+
 // All that staff without the right are told: never the cost or the minimum (REQ-11.06).
 export const BELOW_MINIMUM = 'Below minimum price, needs approval';
 const NEEDS_NOTE = 'Below the minimum price: add a note to save it';
@@ -49,7 +52,7 @@ const lineNet = (it) => {
 export async function checkMinimumPrice(client, items, agreed = []) {
   const ids = [...new Set(items.map((it) => it.productId))];
   const { rows } = await client.query(
-    `SELECT p.id, p.name, p.cost, round(p.cost * (1 + coalesce(c.min_margin_percent, 0) / 100), 2) AS minimum
+    `SELECT p.id, p.name, p.cost, ${MINIMUM_SQL} AS minimum
        FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ANY($1::uuid[])`,
     [ids],
   );

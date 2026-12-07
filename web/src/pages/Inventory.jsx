@@ -8,7 +8,9 @@ import { CancelButton, Field, ListToolbar, Loader, Modal, PageHeader, Pagination
 import { useList } from '../components/useList.js';
 import { LOCATION_TYPES } from '../components/Locations.jsx';
 import { ScanBar, beep, useStoredFlag } from '../components/BarcodeScan.jsx';
-import QuantityEdit from '../components/QuantityEdit.jsx';
+import { StockCountModal } from '../components/StockCount.jsx';
+import { refreshReminders } from '../components/Reminders.jsx';
+import { isBelowMinimum } from '../prices.js';
 
 // Inventory (server routes/inventory.js): a card per location with its goods and their value, and the
 // goods of the card picked, where a qty or a price is changed and stock is sent to another location.
@@ -61,6 +63,10 @@ function PriceEdit({ product, location, perLocation, onClose, onDone }) {
   const [form, setForm] = useState(() => Object.fromEntries(Object.entries(start).map(([k, v]) => [k, String(v)])));
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const money = useMoney();
+  // A price under the minimum (cost + the category's margin; sent only with "See cost prices") still
+  // saves, as on the product form: selling at it needs approval. A blank level sells at the product's.
+  const low = (k) => isBelowMinimum(form[k].trim() === '' && own ? product.prices[k].product : form[k], product.minimum ?? null);
   const submit = async (e) => {
     e.preventDefault();
     const changed = Object.fromEntries(LEVELS.filter(([k]) => form[k].trim() !== String(start[k])).map(([k]) => [k, form[k].trim()]));
@@ -97,8 +103,13 @@ function PriceEdit({ product, location, perLocation, onClose, onDone }) {
               value={form[k]}
               onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))}
               placeholder={own ? `Product's: ${product.prices[k].product.toFixed(2)}` : undefined}
-              className={inputCls}
+              className={`${inputCls} ${low(k) ? 'border-yellow-500 bg-yellow-50' : ''}`}
             />
+            {low(k) && (
+              <p className="mt-1 text-xs text-yellow-800" data-testid={`below-minimum-${k}`}>
+                Below the minimum price {money(product.minimum)}. Selling at it needs approval.
+              </p>
+            )}
           </Field>
         ))}
         <div className="flex justify-end gap-2">
@@ -135,6 +146,7 @@ function SendStock({ product, places, from, twoStep, onClose, onDone }) {
     try {
       const r = await api.post('/transfers', { fromLocationId: form.fromLocationId, toLocationId: form.toLocationId, items: [{ productId: product.id, quantity: Number(form.quantity) }] });
       toast.success(r.message);
+      refreshReminders();
       onDone();
       onClose();
     } catch (err) {
@@ -320,7 +332,7 @@ function Goods({ cards, locations, perLocation, twoStep, onChanged }) {
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No goods match" />
       </Table>
       <Pagination pagination={list.pagination} onPage={list.setPage} />
-      {acting?.kind === 'qty' && <QuantityEdit product={acting.product} locations={held(acting.product)} onClose={() => setActing(null)} onDone={changed} />}
+      {acting?.kind === 'qty' && <StockCountModal product={acting.product} locations={held(acting.product)} locationId={location?.id} onClose={() => setActing(null)} onDone={changed} />}
       {acting?.kind === 'price' && <PriceEdit product={acting.product} location={location} perLocation={perLocation} onClose={() => setActing(null)} onDone={changed} />}
       {acting?.kind === 'send' && (
         <SendStock product={acting.product} places={spread(acting.product)} from={location?.id || ''} twoStep={twoStep} onClose={() => setActing(null)} onDone={changed} />

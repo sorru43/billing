@@ -1,6 +1,6 @@
 // The Inventory page (REQ-18.01 to 18.06): the card per location with its goods and their value, who sees
-// which card and which money, the goods list with its filters and sorts, changing a qty (the stock
-// adjustment path) and a price from the list, and prices per location on invoices and quotations.
+// which card and which money, the goods list with its filters and sorts, changing a qty (a stock
+// count, REQ-15) and a price from the list, and prices per location on invoices and quotations.
 // Own database billing_autotest_inventory, port 3811.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -86,7 +86,7 @@ describe('cards', () => {
 
   test('cost value only with See cost prices; a role without it still gets the retail value', async () => {
     const p = await product({ price: 10, cost: 4 }, [shop, 2]);
-    const plain = await fx.staff(admin, srv.url, { inventory: { view: true } });
+    const plain = await fx.staff(admin, srv.url, { inventory: { view: true }, product_cost: {} });
     const costs = await fx.staff(admin, srv.url, { inventory: { view: true }, product_cost: { view: true } });
     const seen = (await cards(plain)).of(shop);
     assert.ok(seen.retailValue > 0);
@@ -272,33 +272,47 @@ describe('goods of a card', () => {
 });
 
 describe('changing a qty from the list', () => {
-  const adjust = (api, p, loc, change, reason = 'Damaged: fell off the shelf') => api.post('/stock/adjust', { productId: p.id, locationId: loc.id, change, reason });
+  // the row's count box saves a stock count (routes/stock.js POST /stock/count)
+  const count = (api, p, loc, n, seen, extra = {}) => api.post('/stock/count', {
+    lines: [{ productId: p.id, locationId: loc.id, count: n, seen, reasonKey: 'damaged', note: 'fell off the shelf', ...extra }],
+  });
 
   test('needs Stock adjustments; the reason and note are kept on the movement and the list shows the new count', async () => {
     const p = await product({}, [shop, 10]);
     const viewer = await fx.staff(admin, srv.url, { inventory: { view: true } });
     const counter = await fx.staff(admin, srv.url, { inventory: { view: true }, stock_adjustments: { create: true } });
-    assert.equal((await adjust(viewer, p, shop, -2)).status, 403, 'seeing the Inventory page is not enough');
-    const r = expectStatus(await adjust(counter, p, shop, -2), 201, 'adjust');
+    assert.equal((await count(viewer, p, shop, 8, 10)).status, 403, 'seeing the Inventory page is not enough');
+    const r = expectStatus(await count(counter, p, shop, 8, 10), 201, 'count');
     assert.match(r.message, /10 → 8/);
     assert.equal((await goods(counter, { location: shop.id, search: p.name })).goods[0].quantity, 8);
-    const m = (await srv.db.query(`SELECT delta, reason, note FROM stock_movements WHERE product_id = $1 ORDER BY created_at DESC LIMIT 1`, [p.id])).rows[0];
-    assert.deepEqual([m.delta, m.reason, m.note], [-2, 'adjustment', 'Damaged: fell off the shelf']);
+    const m = (await srv.db.query(`SELECT delta, reason, adjust_reason, adjust_reason_key, note FROM stock_movements WHERE product_id = $1 ORDER BY created_at DESC LIMIT 1`, [p.id])).rows[0];
+    assert.deepEqual([m.delta, m.reason, m.adjust_reason, m.adjust_reason_key, m.note], [-2, 'adjustment', 'Damaged', 'damaged', 'fell off the shelf']);
   });
 
-  test('a reason is required, and the count never goes below zero', async () => {
+  test('a reason from the list and a note are required, and a count is never below zero', async () => {
     const p = await product({}, [shop, 2]);
-    assert.equal((await adjust(admin, p, shop, -1, '  ')).body.errors.reason, 'Say why the stock changes');
-    assert.match((await adjust(admin, p, shop, -3)).body.errors.change, /can't go below zero/);
+    assert.equal((await count(admin, p, shop, 1, 2, { reasonKey: '' })).body.errors['lines.0.reasonKey'], 'Choose a reason');
+    assert.equal((await count(admin, p, shop, 1, 2, { reasonKey: 'lost in space' })).body.errors['lines.0.reasonKey'], 'Choose a reason from the list');
+    assert.equal((await count(admin, p, shop, 1, 2, { note: '  ' })).body.errors['lines.0.note'], 'Add a note: say what happened');
+    assert.equal((await count(admin, p, shop, -1, 2)).status, 422);
     assert.equal((await goods(admin, { location: shop.id, search: p.name })).goods[0].quantity, 2);
+  });
+
+  test('a count typed against a qty that changed meanwhile saves nothing and answers the new qty', async () => {
+    const p = await product({}, [shop, 6]);
+    await fx.countAt(admin, p.id, shop.id, 4);
+    const r = await count(admin, p, shop, 5, 6);
+    assert.equal(r.status, 409);
+    assert.deepEqual(r.body.changed.map((c) => [c.productId, c.locationId, c.quantity]), [[p.id, shop.id, 4]]);
+    assert.equal((await goods(admin, { location: shop.id, search: p.name })).goods[0].quantity, 4);
   });
 
   test('staff tied to a location change qty there only', async () => {
     const p = await product({}, [shop, 5], [wh, 5]);
     const tied = await fx.staff(admin, srv.url, { inventory: { view: true }, stock_adjustments: { create: true } });
     await tie(tied, shop);
-    assert.equal((await adjust(tied, p, wh, 1)).status, 403);
-    expectStatus(await adjust(tied, p, shop, 1), 201, 'own location');
+    assert.equal((await count(tied, p, wh, 6, 5)).status, 403);
+    expectStatus(await count(tied, p, shop, 6, 5), 201, 'own location');
     assert.equal((await goods(tied, { search: p.name })).goods[0].quantity, 6);
   });
 });
@@ -417,6 +431,23 @@ describe('changing a price from the list', () => {
   });
 });
 
+describe('the minimum price on the goods list', () => {
+  test('each row carries its minimum (cost + the category margin) with "See cost prices", and not without', async () => {
+    const margin = await fx.category(admin);
+    expectStatus(await admin.put(`/categories/${margin.id}`, { name: margin.name, status: true, minMarginPercent: 25 }), 200, 'margin');
+    const p = await product({ price: 9, cost: 8, categoryId: margin.id }, [shop, 2]);
+    const plain = await product({ price: 9, cost: 8 }, [shop, 2]);
+    const of = async (api, x) => (await goods(api, { location: shop.id, search: x.name })).goods[0];
+    assert.equal((await of(admin, p)).minimum, 10);
+    assert.equal((await of(admin, plain)).minimum, 8, 'no margin: the cost itself');
+    const rights = { inventory: { view: true }, products: { view: true, edit: true } };
+    const withCost = await fx.staff(admin, srv.url, rights);
+    assert.deepEqual([(await of(withCost, p)).minimum, (await of(withCost, p)).cost], [10, 8]);
+    const noCost = await of(await fx.staff(admin, srv.url, { ...rights, product_cost: {} }), p);
+    assert.deepEqual([noCost.minimum, noCost.cost, noCost.costValue, noCost.price], [undefined, undefined, undefined, 9]);
+  });
+});
+
 describe('prices per location on invoices and quotations', () => {
   // staff who may not change prices: each line must be the price the app sets by itself
   const SELLER = { invoices: { create: true }, invoices_unpaid: { view: true, edit: true }, quotations: { view: true, create: true, edit: true }, invoice_history: { view: true } };
@@ -502,6 +533,20 @@ describe('prices per location on invoices and quotations', () => {
     } finally {
       await settings({ defaultSaleLocation: null });
     }
+  });
+
+  test('the minimum price is checked against the location\'s price: a shop priced below cost + margin needs approval there only', async () => {
+    const p = await product({ price: 10, cost: 8 }, [shop, 5], [main, 5]);
+    await own(p, shop, { selling_price: 7 });
+    const low = await bill(seller, p, 7, { locationId: shop.id });
+    assert.equal(low.status, 409);
+    assert.equal(low.message, 'Below minimum price, needs approval');
+    expectStatus(await bill(seller, p, 10, { locationId: main.id }), 201, "the product's price is above the minimum");
+    assert.equal((await quote(atShop, p, 7)).status, 409, 'a quotation priced at the shop too');
+    const held = expectStatus(await bill(seller, p, 7, { locationId: shop.id, belowMinimum: { pending: true, note: 'Shop price' } }), 201, 'held').data;
+    assert.equal(held.status, 'pending_approval');
+    await own(p, shop, { selling_price: 8 });
+    expectStatus(await bill(seller, p, 8, { locationId: shop.id }), 201, 'at the minimum');
   });
 
   test('the screens get the location\'s own levels: the one named, else where the user would sell from', async () => {
