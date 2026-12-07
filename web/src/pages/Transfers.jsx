@@ -161,6 +161,8 @@ export function TransferView() {
   const moves = can('transfers', 'create');
   const mayDispatch = moves && (!ownLocation || ownLocation === t.fromLocationId);
   const mayReceive = moves && (!ownLocation || ownLocation === t.toLocationId);
+  // a draft is changed or discarded by the sending end, or by whoever made it
+  const mayChangeDraft = mayDispatch || (moves && t.createdById === user?.id);
   const dispatch = async () => {
     setBusy(true);
     try {
@@ -190,7 +192,7 @@ export function TransferView() {
       <div className="flex flex-wrap justify-between gap-2">
         <button onClick={() => navigate('/admin/transfers')} className={`${btn} text-gray-600 hover:bg-gray-100`}><ArrowLeft size={16} /> Transfers</button>
         <div className="flex flex-wrap gap-2">
-          {t.status === 'draft' && moves && (
+          {t.status === 'draft' && mayChangeDraft && (
             <>
               <button onClick={() => setDoing('discard')} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}><Trash2 size={16} /> Discard</button>
               <button onClick={() => navigate(`/admin/transfers/edit/${t.id}`)} className={`${btn} border border-purple-600 text-purple-700 hover:bg-purple-50`}><Pencil size={16} /> Edit Draft</button>

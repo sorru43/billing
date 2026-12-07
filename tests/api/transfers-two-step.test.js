@@ -381,6 +381,34 @@ describe('with "Transfers need Dispatched / Received" on', () => {
       assert.deepEqual(await stock(p), [8, 0, 8]);
     });
 
+    test('a draft is changed or discarded by the sending location or by whoever made it, not by the receiving end', async () => {
+      const atWh = await mover(wh);
+      const atShop = await mover(shop);
+      const untied = await mover();
+      const p = await product(10, wh);
+      // the warehouse prepares a draft for the shop
+      const prepared = expectStatus(await draft(atWh, wh, shop, [[p, 3]]), 201, 'draft by the sender').data;
+      const rewrite = await atShop.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 9]]), status: 'draft' });
+      assert.equal(rewrite.status, 403);
+      assert.match(rewrite.message, /was prepared at Step Warehouse: only staff there or an admin can change or discard it/);
+      assert.equal((await atShop.del(`/transfers/${prepared.id}`)).status, 403);
+      const seen = expectStatus(await atShop.get(`/transfers/${prepared.id}`), 200, 'the receiving end still sees it').data;
+      assert.deepEqual([seen.status, seen.totalQty], ['draft', 3]);
+      // the sender's own staff, staff not tied anywhere and the admin change it
+      expectStatus(await atWh.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 4]]), status: 'draft' }), 200, 'the sender edits');
+      expectStatus(await untied.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 5]]), status: 'draft' }), 200, 'untied staff edit');
+      expectStatus(await admin.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 6]]), status: 'draft' }), 200, 'the admin edits');
+      expectStatus(await atWh.del(`/transfers/${prepared.id}`), 200, 'the sender discards');
+      // a request for stock made at the receiving end is theirs to change and discard
+      const asked = expectStatus(await draft(atShop, wh, shop, [[p, 2]]), 201, 'draft into own').data;
+      assert.equal(asked.createdById, (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [atShop.username])).rows[0].id);
+      expectStatus(await atShop.put(`/transfers/${asked.id}`, { ...body(wh, shop, [[p, 1]]), status: 'draft' }), 200, 'its maker edits');
+      const colleague = await mover(shop);
+      assert.equal((await colleague.del(`/transfers/${asked.id}`)).status, 403, 'someone else at the receiving end');
+      expectStatus(await atShop.del(`/transfers/${asked.id}`), 200, 'its maker discards');
+      assert.deepEqual(await stock(p), [10, 0, 10]);
+    });
+
     test('and receive only at it; staff of a third location don\'t see the transfer', async () => {
       const atWh = await mover(wh);
       const atShop = await mover(shop);

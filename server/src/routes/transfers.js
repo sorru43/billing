@@ -69,6 +69,7 @@ const out = (t) => ({
   lineCount: Array.isArray(t.items) ? t.items.length : 0,
   status: t.status,
   notes: t.notes,
+  createdById: t.created_by,
   createdByName: t.created_by_name || '',
   createdAt: t.created_at,
   cancelledByName: t.cancelled_by_name || '',
