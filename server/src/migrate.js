@@ -1199,6 +1199,11 @@ ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS resolve_note text NOT NULL 
 -- what is on its way to a location, and the discrepancies still open
 CREATE INDEX IF NOT EXISTS stock_transfers_transit_idx ON stock_transfers(to_location_id) WHERE status = 'dispatched';
 CREATE INDEX IF NOT EXISTS stock_transfers_discrepancy_idx ON stock_transfers(id) WHERE discrepancy = 'open';
+
+-- 2026-12-08: what a paid day was paid as overtime. Days of a week marked after its later days were paid
+-- push those paid days past the overtime line; the premium still owed on them is the difference from this.
+-- NULL on days paid before the column: they are taken as paid in full.
+ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_minutes integer;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

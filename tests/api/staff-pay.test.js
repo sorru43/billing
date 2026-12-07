@@ -702,3 +702,88 @@ describe('existing data', () => {
     assert.deepEqual([s.payType, s.weeklySalary, s.dueTotal], ['weekly', 480, 480]);
   });
 });
+
+describe('a week paid out of day order', () => {
+  test('earlier days marked after the later ones were paid: the overtime premium owed on the paid days is paid with them', async () => {
+    await settings();
+    const whole = await hourly();
+    const parts = await hourly();
+    // Monday, Tuesday, Thursday, Friday and Saturday, 12 hours each: 60 h, 20 of them overtime
+    const early = ['2026-03-02', '2026-03-03'];
+    const late = ['2026-03-05', '2026-03-06', '2026-03-07'];
+    for (const day of [...early, ...late]) await present(whole, day, '08:00', '20:00');
+    const one = await pay(whole, '2026-03-02', '2026-03-08');
+    assert.equal(one.amount, 1400, '40 h × $20 + 20 h × $30');
+
+    for (const day of late) await present(parts, day, '08:00', '20:00');
+    const first = await pay(parts, '2026-03-05', '2026-03-07');
+    assert.equal(first.amount, 720, '36 h, none over 40 yet');
+    for (const day of early) await present(parts, day, '08:00', '20:00');
+    const p = await worked(parts, '2026-03-02', '2026-03-03');
+    assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.regularPay], [1440, 0, 480], 'Monday and Tuesday are the first 24 h of the week');
+    assert.deepEqual([p.owedOvertimeMinutes, p.owedOvertimePay, p.total], [1200, 200, 680], '20 h of the paid days are overtime now: $10 more an hour');
+    assert.equal(p.owedDays, undefined);
+    const second = await pay(parts, '2026-03-02', '2026-03-03');
+    assert.equal(first.amount + second.amount, one.amount);
+    assert.match(second.notes, /overtime premium on 20\.00 h of days already paid/);
+    // the premium is owed once
+    const after = await worked(parts, '2026-03-02', '2026-03-08');
+    assert.deepEqual([after.days.length, after.owedOvertimeMinutes, after.total], [0, 0, 0]);
+    assert.equal((await payOut(admin, parts, '2026-03-02', '2026-03-08', { computedTotal: 0, amount: 1 })).status, 422);
+  });
+
+  test('a premium owed with no unpaid day left in the dates can still be paid out', async () => {
+    await settings();
+    const s = await hourly();
+    for (const day of ['2026-03-05', '2026-03-06', '2026-03-07']) await present(s, day, '08:00', '20:00');
+    await pay(s, '2026-03-05', '2026-03-07');
+    for (const day of ['2026-03-02', '2026-03-03']) await present(s, day, '08:00', '20:00');
+    const p = await worked(s, '2026-03-05', '2026-03-07');
+    assert.deepEqual([p.days.length, p.owedOvertimeMinutes, p.total], [0, 1200, 200]);
+    const e = await pay(s, '2026-03-05', '2026-03-07');
+    assert.equal(e.amount, 200);
+    const rest = await worked(s, '2026-03-02', '2026-03-03');
+    assert.deepEqual([rest.owedOvertimeMinutes, rest.total], [0, 480], 'Monday and Tuesday are paid at the plain rate');
+  });
+});
+
+describe('hourly pay and a salary already booked', () => {
+  const lastWeek = () => addDays(today(), -7);
+
+  test('a day inside the booked week of someone switched from Weekly to Hourly is not marked or paid by the hour', async () => {
+    await settings();
+    const s = expectStatus(await admin.post('/staff', { name: 'Weekly Then Hourly', weeklySalary: 800, startDate: '2026-01-01' }), 201).data;
+    const [salary] = await entries(s);
+    assert.equal(salary.amount, 800);
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'hourly', hourlyRate: 20, shiftFrom: '09:00', shiftTo: '17:00' }), 200, 'to hourly');
+    const r = await mark(admin, s, today());
+    assert.equal(r.status, 422);
+    assert.match(r.message, /salary for .* is already booked, so that day can't be paid by the hour/);
+    const row = (await dayView(admin, today())).staff.find((x) => x.id === s.id);
+    assert.deepEqual([row.salaryBooked, row.marked], [true, null]);
+    // the week before has no booked salary: hourly from there on
+    expectStatus(await mark(admin, s, lastWeek()), 200, 'a day of last week');
+    assert.equal((await dayView(admin, lastWeek())).staff.find((x) => x.id === s.id).salaryBooked, false);
+    const p = await worked(s, lastWeek(), today());
+    assert.deepEqual([p.days.map((d) => d.day), p.total], [[lastWeek()], 160]);
+    // a cancelled salary frees its days
+    expectStatus(await admin.del(`/expenses/${salary.id}`), 200, 'cancel the salary');
+    expectStatus(await mark(admin, s, today()), 200, 'today, once the salary is cancelled');
+  });
+
+  test('hours marked before a switch to Weekly are not paid out on top of the week that was booked', async () => {
+    await settings();
+    const s = await hourly();
+    expectStatus(await mark(admin, s, today()), 200, 'mark today');
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'weekly', weeklySalary: 800 }), 200, 'to weekly');
+    await runJob();
+    assert.equal((await entries(s)).length, 1, 'the week is booked');
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'hourly', hourlyRate: 20 }), 200, 'back to hourly');
+    const p = await worked(s, today(), today());
+    assert.deepEqual([p.days, p.salaried, p.total], [[], [today()], 0]);
+    const r = await payOut(admin, s, today(), today(), { computedTotal: 0, amount: 160 });
+    assert.equal(r.status, 422);
+    assert.match(r.message, /inside a salary that is already booked/);
+    assert.equal((await entries(s)).length, 1);
+  });
+});

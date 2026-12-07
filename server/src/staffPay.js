@@ -37,38 +37,58 @@ export function shiftMinutes(from, to, settings, ownBreak = null) {
   return minutes;
 }
 
-// What the unpaid days between `from` and `to` come to. `days`: every present day ({ day, from, to, paid })
-// of the salary weeks the range touches. Overtime is counted through each whole week in day order, days
-// already paid and days outside the range included, so a week paid in two parts has the same overtime
-// minutes as the week paid in one.
+// What the unpaid days between `from` and `to` come to. `days`: every present day ({ day, from, to, paid,
+// paidOvertime }) of the salary weeks the range touches. Overtime is counted through each whole week in day
+// order, days already paid and days outside the range included, so a week paid in two parts has the same
+// overtime minutes as the week paid in one.
+// A day marked after later days of its week were paid pushes those paid days over the line: they were paid
+// at the plain rate (`paidOvertime` is what each was paid as overtime), so the difference is owed as the
+// overtime premium alone (`owed`), whichever part of the week is paid first.
 export function payFor(days, { from, to, rate, ownBreak = null }, settings, week) {
   const limit = Math.round(settings.overtimeAfterHours * 60);
   const worked = new Map(); // week start -> minutes so far
   const lines = [];
+  const owedDays = [];
   let regular = 0;
   let overtime = 0;
+  let owed = 0;
   for (const d of [...days].sort((a, b) => (a.day < b.day ? -1 : 1))) {
     const minutes = shiftMinutes(d.from, d.to, settings, ownBreak);
     const start = salaryWeek(d.day, week).start;
     const before = worked.get(start) || 0;
     worked.set(start, before + minutes);
     const over = Math.max(0, before + minutes - limit) - Math.max(0, before - limit);
-    if (d.day < from || d.day > to || d.paid) continue;
+    if (d.paid) {
+      // a day paid before overtime was kept per day was paid as it counts now
+      const short = over - (d.paidOvertime ?? over);
+      if (short > 0) {
+        owed += short;
+        owedDays.push({ day: d.day, overtimeMinutes: over });
+      }
+      continue;
+    }
+    if (d.day < from || d.day > to) continue;
     regular += minutes - over;
     overtime += over;
     lines.push({ day: d.day, from: d.from, to: d.to, minutes, overtimeMinutes: over });
   }
   // whole cents and hundredths of the multiplier, so the halves round up exactly
   const rateCents = Math.round(rate * 100);
+  const multiplier = Math.round(settings.overtimeMultiplier * 100);
   const regularPay = Math.round((regular * rateCents) / 60) / 100;
-  const overtimePay = Math.round((overtime * rateCents * Math.round(settings.overtimeMultiplier * 100)) / 6000) / 100;
+  const overtimePay = Math.round((overtime * rateCents * multiplier) / 6000) / 100;
+  const owedPay = Math.round((owed * rateCents * (multiplier - 100)) / 6000) / 100;
   return {
     days: lines,
     regularMinutes: regular,
     overtimeMinutes: overtime,
     regularPay,
     overtimePay,
-    total: Math.round((regularPay + overtimePay) * 100) / 100,
+    // overtime on days already paid at the plain rate: the premium that is still owed on them
+    owedOvertimeMinutes: owed,
+    owedOvertimePay: owedPay,
+    owedDays,
+    total: Math.round((regularPay + overtimePay + owedPay) * 100) / 100,
   };
 }
 

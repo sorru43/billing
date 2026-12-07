@@ -34,7 +34,7 @@ function DayRow({ person, day, canMark, canPay, onMarked, onPayOut }) {
     setFrom(marked?.from || '');
     setTo(marked?.to || '');
   }, [marked]);
-  const locked = !canMark || busy || Boolean(marked?.paid);
+  const locked = !canMark || busy || Boolean(marked?.paid) || person.salaryBooked;
   const save = async (body) => {
     setBusy(true);
     try {
@@ -80,7 +80,9 @@ function DayRow({ person, day, canMark, canPay, onMarked, onPayOut }) {
         <input type="time" aria-label={`To, ${person.name}`} value={to} disabled={locked} onChange={(e) => setTo(e.target.value)} onBlur={saveTimes} className={timeCls} />
       </td>
       <td className="px-3 py-2 whitespace-nowrap" data-testid="day-hours">
-        {marked?.present ? hoursText(marked.minutes) : marked ? <span className="text-gray-500">Absent</span> : <span className="text-gray-400">Not marked</span>}
+        {person.salaryBooked && !marked
+          ? <span className="text-gray-500" data-testid="salary-booked">Paid by a salary already booked</span>
+          : marked?.present ? hoursText(marked.minutes) : marked ? <span className="text-gray-500">Absent</span> : <span className="text-gray-400">Not marked</span>}
         {marked?.paid && <span className="ml-2 inline-flex px-2 py-0.5 rounded-sm text-xs font-medium bg-green-100 text-green-800">Paid{marked.expenseNumber ? ` · ${marked.expenseNumber}` : ''}</span>}
       </td>
       {canPay && (
@@ -125,6 +127,8 @@ function PayOutModal({ person, day, onClose, onPaid }) {
   }, [person, from, to]);
   useEffect(workOut, [workOut]);
   const refOf = VENDOR_METHODS.find((m) => m.id === method) || { ref: 'Reference #', ph: '' };
+  // unpaid days, or a premium owed on paid ones
+  const payable = Boolean(pay && (pay.days.length || pay.owedOvertimeMinutes));
   const save = async (e) => {
     e.preventDefault();
     if (method === BANK_ACCOUNT) return toast.error(BANK_TYPE_ERROR);
@@ -156,8 +160,12 @@ function PayOutModal({ person, day, onClose, onPaid }) {
           </Field>
         </div>
         {problem && <p className="text-sm text-red-600">{problem}</p>}
-        {pay && !pay.days.length && <p className="text-sm text-gray-600" data-testid="pay-out-empty">No unpaid hours between these dates.</p>}
-        {pay && pay.days.length > 0 && (
+        {pay && !payable && (
+          <p className="text-sm text-gray-600" data-testid="pay-out-empty">
+            {pay.salaried.length ? 'The marked days between these dates are inside a salary that is already booked.' : 'No unpaid hours between these dates.'}
+          </p>
+        )}
+        {payable && (
           <>
             <div className="border border-gray-200 rounded-lg overflow-x-auto max-h-56 overflow-y-auto">
               <table className="w-full text-sm" data-testid="pay-out-days">
@@ -192,6 +200,12 @@ function PayOutModal({ person, day, onClose, onPaid }) {
                   <dd>{money(pay.overtimePay)}</dd>
                 </div>
               )}
+              {pay.owedOvertimeMinutes > 0 && (
+                <div className="flex justify-between" data-testid="pay-out-owed-overtime">
+                  <dt>Overtime premium on {hoursText(pay.owedOvertimeMinutes)} of days already paid</dt>
+                  <dd>{money(pay.owedOvertimePay)}</dd>
+                </div>
+              )}
               <div className="flex justify-between font-bold text-gray-950 border-t border-gray-200 pt-1">
                 <dt>Total</dt>
                 <dd>{money(pay.total)}</dd>
@@ -218,7 +232,7 @@ function PayOutModal({ person, day, onClose, onPaid }) {
         )}
         <div className="flex justify-end gap-2">
           <CancelButton onClick={onClose} />
-          <SubmitButton isLoading={busy} isDisabled={!pay?.days.length} mode="edit">{busy ? 'Paying...' : `Pay ${money(amount || 0)}`}</SubmitButton>
+          <SubmitButton isLoading={busy} isDisabled={!payable} mode="edit">{busy ? 'Paying...' : `Pay ${money(amount || 0)}`}</SubmitButton>
         </div>
       </form>
     </Modal>
