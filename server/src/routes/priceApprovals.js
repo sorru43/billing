@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { h, ok, fail, validate, isUuid } from '../http.js';
 import { lockInvoice, useCustomerCredit } from '../balance.js';
 import { recordPass } from '../rules.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 import { pinApprovers } from '../minPrice.js';
 import { moveStock, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation, seesCost } from '../locationScope.js';
@@ -107,6 +108,8 @@ async function decideInvoice(client, req, id, invoiceId, b) {
     await recordPass(client, passOf(req, a, b.note), {
       invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId: inv.customer_id, customerName: inv.customer_name, problems: [a.problem],
     });
+    // the customer is billed only now; a rejected one was never a bill, so they hear nothing of it
+    await queueBalanceEmail(client, inv.customer_id, { type: 'bill', invoiceId: inv.id });
   } else {
     const back = new Map();
     for (const it of inv.items || []) {
