@@ -137,6 +137,13 @@ describe('cards', () => {
       const row = (await goods(mgr, { search: p.name, sort: 'value' })).goods[0];
       assert.equal(row.quantity, 3);
       for (const k of ['price', 'prices', 'retailValue', 'cost', 'costValue']) assert.ok(!(k in row), `${k} is left out`);
+      // asking for the dearest first is not answered either: the list stays in name order
+      const dear = await product({ name: `Zz dear product ${seq++}`, price: 900, cost: 4 }, [shop, 3]);
+      const listed = names(await goods(mgr, { sort: 'value' }));
+      assert.deepEqual(listed, names(await goods(mgr)), 'by name');
+      assert.notEqual(names(await goods(admin, { location: shop.id, sort: 'value' }))[0], listed[0], 'the admin does get the dearest first');
+      assert.equal(names(await goods(admin, { location: shop.id, sort: 'value' }))[0], dear.name);
+      assert.equal((await mgr.get('/inventory/prices', { location: shop.id })).status, 403, "no location's price list");
       const r = await setPrice(mgr, p, { target: 'product', prices: { selling_price: 1 } });
       assert.equal(r.status, 403);
       assert.equal(r.message, 'Only staff who see prices can change a price');
