@@ -168,3 +168,24 @@ test('a cancel the server refuses says why on screen, and the button goes', asyn
   assert.equal((await api.get(`/invoices/${inv.id}`)).data.status, 'partial');
   noProblems();
 });
+
+test('editing a quantity on an invoice whose location was turned off says why it is not saved', async () => {
+  const shop = expectStatus(await api.post('/locations', { code: 'EDOFF', name: 'Edit Off Shop', type: 'shop', canSell: true }), 201, 'shop').data;
+  const p = await fx.product(api, { name: 'UI Edit Off Widget', quantity: 0 });
+  await fx.countAt(api, p.id, shop.id, 10);
+  const inv = await invoice({ locationId: shop.id, items: [{ productId: p.id, quantity: 2, rate: 10 }] });
+  expectStatus(await api.patch(`/locations/${shop.id}/status`, { status: false }), 200, 'turn the shop off');
+  try {
+    await page.goto(`${srv.url}/admin/invoices/edit/${inv.id}`);
+    await page.getByRole('heading', { name: /Edit Invoice/ }).waitFor();
+    await page.locator('tbody tr').first().locator('input[type="number"]').first().fill('5');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await toast(page, /^Choose a location that is turned on$/);
+    assert.equal((await fx.getInvoice(api, inv.id)).items[0].quantity, 2);
+    const { rows } = await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [p.id, shop.id]);
+    assert.equal(rows[0].quantity, 8);
+  } finally {
+    expectStatus(await api.patch(`/locations/${shop.id}/status`, { status: true }), 200, 'turn the shop on');
+  }
+  noProblems();
+});

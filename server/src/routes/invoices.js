@@ -850,6 +850,12 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const byId = new Map(products.map((p) => [p.id, p]));
     // an invoice keeps the location it was saved with
     const locationId = inv.location_id || (await defaultLocationId(client));
+    // A turned-off location sells nothing and takes nothing back: a changed quantity is refused as a new
+    // invoice is there. An edit that moves no stock (a price, the customer, notes) still saves.
+    if (ids.some((id) => (newQty.get(id) || 0) !== (oldQty.get(id) || 0))) {
+      const on = (await client.query(`SELECT status FROM locations WHERE id = $1`, [locationId])).rows[0]?.status;
+      if (!on) return { status: 422, message: 'Please fix the highlighted items', errors: { locationId: 'Choose a location that is turned on' } };
+    }
     await atLocationPrices(client, products, locationId);
     const here = await stockByProduct(client, ids, locationId);
 
