@@ -4,6 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, likeEscape, isIsoDate, isoDate, isUuid, BAD_DATE } from '../http.js';
 import { clearPayment, reversePayment, CUSTOMER_METHODS, PAYMENT_STATUSES, round2, localDay } from '../balance.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 
 // Payment History: every payment received from customers (customer_payments), newest first, with its
 // clearance status (pending / cleared / bounced / cancelled). View with "Payment History".
@@ -259,6 +260,16 @@ const reversedOut = (r) => ({
   lost: r.lost,
 });
 
+// The customer's balance email for a bounced or cancelled payment (balanceEmail.js).
+async function tellCustomer(client, done, type) {
+  if (!done.error) {
+    await queueBalanceEmail(client, done.payment.customer_id, {
+      type, paymentId: done.payment.id, amount: done.payment.amount, charge: done.charge?.amount,
+    });
+  }
+  return done;
+}
+
 r.post('/:id/bounce', requirePerm('payment_clearance', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Payment not found');
   const b = validate(bounceSchema, req.body, res);
@@ -266,7 +277,7 @@ r.post('/:id/bounce', requirePerm('payment_clearance', 'edit'), h(async (req, re
   const r = await tx((client) => reversePayment(client, req.params.id, {
     to: 'bounced', date: b.bouncedAt, reason: b.reason || 'Bounced', userId: req.user.id, isAdmin: req.user.user_type === 1,
     bounceCharge: round2(b.bounceCharge),
-  }));
+  }).then((done) => tellCustomer(client, done, 'payment_returned')));
   if (r.error) return fail(res, r.status, r.error);
   ok(res, reversedOut(r), reversedMessage(r, 'marked bounced'));
 }));
@@ -277,7 +288,7 @@ r.post('/:id/cancel', requirePerm('payment_clearance', 'edit'), h(async (req, re
   if (!b) return;
   const r = await tx((client) => reversePayment(client, req.params.id, {
     to: 'cancelled', date: b.cancelledAt, reason: b.reason || 'Entered by mistake', userId: req.user.id, isAdmin: req.user.user_type === 1,
-  }));
+  }).then((done) => tellCustomer(client, done, 'payment_reversed')));
   if (r.error) return fail(res, r.status, r.error);
   ok(res, reversedOut(r), reversedMessage(r, 'cancelled'));
 }));

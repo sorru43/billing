@@ -18,6 +18,7 @@ import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -580,6 +581,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     }
     rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
     await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });
+    await queueBalanceEmail(client, customerId, { type: 'bill', invoiceId });
 
     return { invoice: rows[0], remembered, pendingAmount };
   });
@@ -630,6 +632,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
         [`PAY_${String(pSeq).padStart(6, '0')}`, inv.customer_id, inv.customer_name, -reversed, pDate,
          `Invoice ${inv.invoice_number} marked unpaid: payment reversed`, req.user?.id || null, inv.id],
       );
+      await queueBalanceEmail(client, inv.customer_id, { type: 'payment_reversed', amount: reversed });
       return { reversed, kept, newStatus };
     });
     if (result.message) return fail(res, result.status, result.message);
@@ -663,10 +666,14 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (inv.customer_id) {
     // Saved customer: this invoice first, then older bills, then credit. Nothing is dropped.
     // A cheque / wire waits as pending and settles when it is marked cleared.
-    const result = await tx((client) => receiveCustomerPayment(client, {
-      customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
-      userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
-    }));
+    const result = await tx(async (client) => {
+      const paid = await receiveCustomerPayment(client, {
+        customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
+        userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
+      });
+      if (!paid.error) await queueBalanceEmail(client, inv.customer_id, { type: 'payment', paymentId: paid.payment.id, amount: requested });
+      return paid;
+    });
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
       paymentNumber: result.payment.payment_number,
@@ -861,6 +868,13 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     }
     const saved = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [inv.id])).rows[0];
     await recordPass(client, verdict.pass, { invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId, customerName: b.customerName, problems });
+    if (customerId === inv.customer_id) {
+      await queueBalanceEmail(client, customerId, { type: 'bill_changed', invoiceId: inv.id, previousTotal: inv.total });
+    } else {
+      // moved to another customer: gone for the one, a new bill for the other
+      await queueBalanceEmail(client, inv.customer_id, { type: 'bill_cancelled', invoiceId: inv.id, amount: inv.total });
+      await queueBalanceEmail(client, customerId, { type: 'bill', invoiceId: inv.id });
+    }
     return { invoice: saved, creditAdded, remembered };
   });
 
@@ -978,6 +992,7 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
       [inv.id, req.user.id, config.invoiceRetentionHours],
     );
     await client.query(`DELETE FROM customer_sales_records WHERE invoice_id = $1`, [inv.id]);
+    await queueBalanceEmail(client, inv.customer_id, { type: 'bill_cancelled', invoiceId: inv.id, amount: inv.total });
     return { number: inv.invoice_number };
   });
   if (result.status) return fail(res, result.status, result.message);
