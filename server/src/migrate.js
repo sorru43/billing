@@ -962,6 +962,33 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
   END IF;
 END $$;
+
+-- 2026-12-08: staff pay (REQ-12, staffPay.js). A staff member is paid by the hour, the week or the month,
+-- each with its own amount; everyone so far stays Weekly with the salary they have (the column default).
+-- "Automatic salary entries" off stops the weekly / monthly job for that person. Hourly staff have preset
+-- daily hours and, when theirs differs from the Settings, their own break length (NULL: the Settings').
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS pay_type text NOT NULL DEFAULT 'weekly';   -- hourly | weekly | monthly
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS hourly_rate numeric(14,2) NOT NULL DEFAULT 0;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS monthly_salary numeric(14,2) NOT NULL DEFAULT 0;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS auto_salary boolean NOT NULL DEFAULT true;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS shift_from text NOT NULL DEFAULT '';        -- 'HH:MM', '' = no preset
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS shift_to text NOT NULL DEFAULT '';
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS break_minutes smallint;
+-- One marked day per hourly staff member: present with From / To on the store's clock (To earlier than
+-- From ends the next day; the shift belongs to the day it starts), or absent. A pay-out ties the days it
+-- paid to its expense; deleting that expense frees them to be paid again.
+CREATE TABLE IF NOT EXISTS staff_days (
+  staff_id    uuid NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  work_day    date NOT NULL,
+  present     boolean NOT NULL,
+  time_from   text NOT NULL DEFAULT '',
+  time_to     text NOT NULL DEFAULT '',
+  expense_id  uuid REFERENCES expenses(id) ON DELETE SET NULL,
+  marked_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (staff_id, work_day)
+);
+CREATE INDEX IF NOT EXISTS staff_days_expense_idx ON staff_days(expense_id) WHERE expense_id IS NOT NULL;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
