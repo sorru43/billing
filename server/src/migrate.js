@@ -962,6 +962,25 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
   END IF;
 END $$;
+
+-- 2026-12-08: the staff search finds a customer by phone however it was typed (REQ-14.04). The phone is
+-- kept a second time as digits only, without the leading 1 of an 11-digit number, so "+1 (555) 123-4567",
+-- "15551234567" and "5551234567" are stored alike. The trigram index makes "these digits anywhere in the
+-- phone" an index lookup; a database whose user may not add pg_trgm searches the column without it.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone_digits text
+  GENERATED ALWAYS AS (regexp_replace(regexp_replace(phone, '[^0-9]', '', 'g'), '^1([0-9]{10})$', '\\1')) STORED;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS customer_phone_digits text
+  GENERATED ALWAYS AS (regexp_replace(regexp_replace(customer_phone, '[^0-9]', '', 'g'), '^1([0-9]{10})$', '\\1')) STORED;
+DO $$ BEGIN
+  BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+  EXCEPTION WHEN insufficient_privilege OR undefined_file OR feature_not_supported THEN NULL;
+  END;
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
+    CREATE INDEX IF NOT EXISTS customers_phone_digits_trgm ON customers USING gin (phone_digits gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS invoices_customer_phone_digits_trgm ON invoices USING gin (customer_phone_digits gin_trgm_ops);
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

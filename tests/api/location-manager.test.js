@@ -69,7 +69,11 @@ describe('the Location Manager role', () => {
     assert.ok(role, 'seeded');
     const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
     const granted = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, Object.keys(p).filter((a) => p[a])]));
-    assert.deepEqual(granted, { dashboard: ['view'], products: ['view'], stock_locations: ['view'], transfers: ['view', 'create'] });
+    // the December permission rows follow what the role already sees: cost with Products view (dropped again
+    // for a manager when their rights load), the Inventory page with Stock by location view
+    assert.deepEqual(granted, {
+      dashboard: ['view'], products: ['view'], product_cost: ['view'], stock_locations: ['view'], inventory: ['view'], transfers: ['view', 'create'],
+    });
     const modules = (await admin.get('/roles/modules')).data.flatMap((g) => g.children.map((c) => c.slug));
     assert.ok(modules.includes('stock_locations'), 'the slug is on the Role Permissions screen');
 
@@ -633,7 +637,10 @@ describe('staff tied to a location', () => {
     const c = await fx.customer(admin, { name: `Mgr Export Customer ${seq++}` });
     await srv.db.query(`UPDATE customers SET credit_limit_type = 'amount', credit_limit_value = 4321.98 WHERE id = $1`, [c.id]);
     expectStatus(await admin.post('/invoices', { ...sale(p, 3), customerId: c.id, customerName: c.name, locationId: shop.id }), 201);
-    const mgr = await fx.locationManager(admin, srv.url, shop, { import_export: { view: true, create: true }, customers: { view: true }, products: { view: true } });
+    // the export is the whole list, so it also takes "See full invoice and customer lists" (REQ-14)
+    const mgr = await fx.locationManager(admin, srv.url, shop, {
+      import_export: { view: true, create: true }, customers: { view: true }, products: { view: true }, full_lists: { view: true },
+    });
     try {
       const res = await mgr.get('/customers/export');
       assert.equal(res.status, 200);
