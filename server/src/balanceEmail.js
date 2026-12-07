@@ -243,7 +243,19 @@ async function compose(db, row) {
 
 // Back to waiting for another try, or failed for good. A newer waiting email for the same customer takes
 // this one's lines instead: it carries the balance as it is then.
+// When the connection was lost after the whole message was handed to the mail server (mailer.js), nobody
+// knows whether it went out: it is not tried again and its lines join no other email, since the customer
+// is never told the same thing twice.
+const NOT_KNOWN = 'The mail server did not confirm this email after taking it; it may have gone out, so it was not sent again';
 async function sendFailed(row, mail, error) {
+  if (error?.mayHaveBeenSent) {
+    await query(
+      `UPDATE customer_balance_emails SET status = 'failed', last_error = $2, recipient = $3, subject = $4, body = $5 WHERE id = $1 AND status = 'sending'`,
+      [row.id, NOT_KNOWN, mail?.recipient || '', mail?.subject || '', mail?.text || ''],
+    );
+    console.error(`balance email ${row.id}: not confirmed by the mail server, not sent again`);
+    return;
+  }
   const why = String(error?.message || error).slice(0, 500);
   for (let pass = 0; ; pass++) {
     try {

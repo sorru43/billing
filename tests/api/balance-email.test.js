@@ -549,6 +549,29 @@ describe('sending (REQ-19.02)', () => {
     assert.equal(mailsTo(smtp, c.email).length, 1, 'only the first bill');
   });
 
+  test('a connection lost after the mail server took the message: not sent again, and its lines join no later email', async () => {
+    const { c } = await owing(120);
+    smtp.dropAfterData = true;
+    let row;
+    try {
+      await payOnAccount(c, 50);
+      row = await attempt(c, 1);
+    } finally {
+      smtp.dropAfterData = false;
+    }
+    assert.equal(row.status, 'failed');
+    assert.match(row.last_error, /did not confirm this email after taking it; it may have gone out, so it was not sent again/);
+    assert.equal(row.recipient, c.email);
+    assert.equal(mailsTo(smtp, c.email).length, 2, 'the mail server has it');
+    await srv.db.query(`UPDATE customer_balance_emails SET send_after = now() WHERE customer_id = $1`, [c.id]);
+    await sleep(1500);
+    assert.deepEqual([(await emailRows(srv.db, c)).at(-1).status, mailsTo(smtp, c.email).length], ['failed', 2], 'no second copy');
+    // the next change is told on its own: the payment is not repeated in it
+    const next = await told(c, () => payOnAccount(c, 20));
+    assert.equal(next.says, 'Payment received $20.00. Balance owed $50.00.');
+    assert.match(srv.log(), new RegExp(`balance email ${row.id}: not confirmed by the mail server, not sent again`));
+  });
+
   test('a change while a send is failing: its lines join the next email', async () => {
     const { c } = await owing(120);
     let open;
