@@ -53,7 +53,7 @@ r.get('/', requirePerm('staff_attendance', 'view'), withSettings, h(async (req, 
   if (!settings.dailyMarking) return ok(res, { day, today, dailyMarking: false, staff: [] });
   const own = ownLocation(req);
   const { rows } = await query(
-    `SELECT s.id, s.name, s.job_title, s.hourly_rate, s.shift_from, s.shift_to, s.break_minutes, l.name AS location_name,
+    `SELECT s.id, s.name, s.job_title, s.hourly_rate, s.pay_method, s.shift_from, s.shift_to, s.break_minutes, l.name AS location_name,
             d.present, d.time_from, d.time_to, d.expense_id, e.expense_number
        FROM staff s
        LEFT JOIN locations l ON l.id = s.location_id
@@ -76,7 +76,7 @@ r.get('/', requirePerm('staff_attendance', 'view'), withSettings, h(async (req, 
       locationName: s.location_name || '',
       shiftFrom: s.shift_from,
       shiftTo: s.shift_to,
-      ...(money ? { hourlyRate: Number(s.hourly_rate) } : {}),
+      ...(money ? { hourlyRate: Number(s.hourly_rate), payMethod: s.pay_method } : {}),
       marked: s.present === null ? null : { ...dayOut(s, settings, s.break_minutes), ...(money && s.expense_number ? { expenseNumber: s.expense_number } : {}) },
     })),
   });
@@ -144,7 +144,6 @@ async function workOut(db, s, { from, to }, settings, lock = false) {
 const payOut = (s, b, pay, settings) => ({
   staffId: s.id,
   staffName: s.name,
-  payMethod: s.pay_method,
   from: b.from,
   to: b.to,
   hourlyRate: Number(s.hourly_rate),

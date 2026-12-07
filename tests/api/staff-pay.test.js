@@ -193,7 +193,7 @@ describe('marking a day', () => {
     const view = await dayView(admin, '2026-03-04');
     const mine = view.staff.filter((x) => x.name.startsWith(tag));
     assert.deepEqual(mine.map((x) => x.name), [`${tag} working`]);
-    assert.deepEqual(mine[0], { id: working.id, name: `${tag} working`, jobTitle: '', locationName: '', shiftFrom: '09:00', shiftTo: '17:00', hourlyRate: 20, marked: null });
+    assert.deepEqual(mine[0], { id: working.id, name: `${tag} working`, jobTitle: '', locationName: '', shiftFrom: '09:00', shiftTo: '17:00', hourlyRate: 20, payMethod: 'cash', marked: null });
     assert.equal(view.today, today());
     assert.equal((await admin.get('/staff-attendance', { day: 'yesterday' })).status, 422);
   });
@@ -346,7 +346,8 @@ describe('pay out', () => {
     await present(s, '2026-03-03', '09:00', '13:00');
     expectStatus(await mark(admin, s, '2026-03-04', { present: false }), 200);
     const p = await worked(s, '2026-03-01', '2026-03-07');
-    assert.deepEqual([p.total, p.days.length, p.payMethod], [240, 2, 'zelle']);
+    assert.deepEqual([p.total, p.days.length], [240, 2]);
+    assert.equal((await dayView(admin, '2026-03-02')).staff.find((x) => x.id === s.id).payMethod, 'zelle');
     const r = expectStatus(await payOut(admin, s, '2026-03-01', '2026-03-07', { computedTotal: 240, amount: 225.5, payMethod: 'check', reference: '1204', notes: 'Less the advance' }), 201);
     assert.match(r.message, new RegExp(`^${s.name} paid out for 2 days \\(EXP_\\d{6}\\)$`));
     const e = r.data;
@@ -486,7 +487,7 @@ describe('who may mark and pay out', () => {
     expectStatus(await mark(marker, s, '2026-03-03'), 200);
     const view = await dayView(marker, '2026-03-02');
     const row = view.staff.find((x) => x.id === s.id);
-    assert.ok(!('hourlyRate' in row), 'no rate');
+    assert.ok(!('hourlyRate' in row) && !('payMethod' in row), 'no rate');
     const paidRow = view.staff.find((x) => x.id === paid.id);
     assert.deepEqual(paidRow.marked, { present: true, from: '09:00', to: '17:00', minutes: 480, paid: true });
     const p = await preview(marker, s, '2026-03-02', '2026-03-08');
