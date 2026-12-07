@@ -34,9 +34,11 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
         count(*) FILTER (WHERE ${low})::int low_stock
       FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
     // stock value is at cost, so only with "See cost prices"; like the Inventory report it takes
-    // turned-off products too, since their stock is still on the shelf
+    // turned-off products too, since their stock is still on the shelf. Each location's shelf counts on
+    // its own, as on the Inventory page: a count below zero at one takes nothing off the stock at another.
     if (seesCost(req)) {
-      counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(${qty},0) * p.cost),0) v FROM ${from}`, scopeParams)).rows[0].v;
+      const shelves = scope ? from : 'products p JOIN product_stock s ON s.product_id = p.id';
+      counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(s.quantity,0) * p.cost),0) v FROM ${shelves}`, scopeParams)).rows[0].v;
     }
     data.products = counts;
     const lowest = (await query(

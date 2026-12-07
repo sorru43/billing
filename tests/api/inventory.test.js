@@ -90,6 +90,40 @@ describe('cards', () => {
     assert.deepEqual([one.productCount, one.unitCount, one.stockValue], [1, 5, 10]);
   });
 
+  test("the dashboard's Stock Value and the Inventory report count each location's shelf on its own, as the All locations card does", async () => {
+    const own = await fx.category(admin);
+    const value = async () => Number(expectStatus(await admin.get('/dashboard'), 200, 'dashboard').data.products.stock_value);
+    const report = async (q = {}) => expectStatus(await admin.get('/reports/view', { type: 'inventory', categoryId: own.id, ...q }), 200, 'report').data;
+    const figures = (r) => Object.fromEntries(r.summary.map((x) => [x.label, x.value]));
+    const was = { card: (await cards()).of(null), dashboard: await value() };
+    const sold = await product({ price: 10, cost: 2, categoryId: own.id }, [wh, 5]);
+    await product({ price: 10, cost: 1, categoryId: own.id }, [wh, 5]);
+    await settings({ allowOutOfStockSales: true });
+    try {
+      expectStatus(await admin.post('/invoices', {
+        invoiceDate: today(), customerName: 'Inv Walk-in', customerId: null, priceLevel: 'selling', locationId: shop.id,
+        items: [{ productId: sold.id, quantity: 3, rate: 10 }], payment: { isNotPaid: true },
+      }), 201, 'sold below zero at the shop');
+    } finally {
+      await settings({ allowOutOfStockSales: false });
+    }
+    // 5 + 5 on the warehouse's shelf; the 3 below zero at the shop take nothing off them
+    const card = (await cards()).of(null);
+    assert.deepEqual([card.units - was.card.units, card.costValue - was.card.costValue], [10, 15]);
+    assert.equal(await value() - was.dashboard, 15, 'the dashboard grows by what the card grows');
+
+    const all = await report();
+    assert.deepEqual(figures(all), { Products: 2, 'Units in Stock': 10, 'Stock Value (Cost)': '$15.00', 'Stock Value (Selling)': '$100.00' });
+    const row = all.rows.find((x) => x.name === sold.name);
+    assert.deepEqual([row.qty, row.value], [2, '$10.00'], "the row keeps the product's total; its value is what is on a shelf");
+    // one location's report reads that location alone, as before
+    const atShop = await report({ locationId: shop.id });
+    assert.deepEqual([figures(atShop)['Units in Stock'], figures(atShop)['Stock Value (Cost)']], [0, '$0.00']);
+    assert.deepEqual(atShop.rows.find((x) => x.name === sold.name).qty, -3);
+    const atWh = await report({ locationId: wh.id });
+    assert.deepEqual([figures(atWh)['Units in Stock'], figures(atWh)['Stock Value (Cost)']], [10, '$15.00']);
+  });
+
   test('a count below zero adds no units and no value', async () => {
     const p = await product({ price: 10, cost: 4 });
     const was = await cards();
