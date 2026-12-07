@@ -2,12 +2,22 @@
 // `actions` limits a row to some of view / create / edit / delete; a group's `labels` renames a column
 // (Reports: "create" is "Send by Email").
 export const MODULE_GROUPS = [
-  { moduleName: 'Main', children: [{ slug: 'dashboard', moduleName: 'Dashboard' }] },
+  {
+    moduleName: 'Main',
+    children: [
+      { slug: 'dashboard', moduleName: 'Dashboard' },
+      { slug: 'dashboard_money', moduleName: 'Money totals on the dashboard', actions: ['view'], note: 'Pending expenses, owed to vendors, customer cheques waiting.' },
+    ],
+  },
   {
     moduleName: 'Inventory & Sales',
     children: [
       { slug: 'products', moduleName: 'Products' },
       { slug: 'customers', moduleName: 'Customers' },
+      // Without it, staff search invoices and customers instead of seeing the lists (REQ-14.01).
+      { slug: 'full_lists', moduleName: 'See full invoice and customer lists', actions: ['view'], note: 'Without it the Invoices and Customers pages are search only, and the customer list has no Invoices Total / Paid.' },
+      // REQ-11.10: cost, the minimum selling price and cost values.
+      { slug: 'product_cost', moduleName: 'See cost prices', actions: ['view'], note: 'Cost on products, the minimum selling price and stock value at cost.' },
       // Setting a customer's credit limit (rules.js). Admins always can.
       { slug: 'customer_credit_limit', moduleName: 'Customer credit limit', actions: ['edit'], note: "Set or change a customer's credit limit." },
       // A customer's licences (tobacco, vape, …) checked on invoices (rules.js). Admins always can.
@@ -29,6 +39,8 @@ export const MODULE_GROUPS = [
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
       // Correcting a location's count (damaged, lost, found), always with a reason. No existing role has it.
+      // Client changes of 8 Dec (REQ-18.01): location cards with their goods and value.
+      { slug: 'inventory', moduleName: 'Inventory', actions: ['view'], note: 'The Inventory page. Cost values also need See cost prices.' },
       { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: "Add or take off stock at a location from the product page, with a reason. It can't go below zero." },
     ],
   },
@@ -63,6 +75,8 @@ export const MODULE_GROUPS = [
       },
       // Quotations (Module 6): never touch stock or balances. Edit also covers Mark as sent and Approve;
       // Reject deletes, so it takes Edit and Delete. Converting needs the row below (and New invoices).
+      // REQ-11.02: price a line under cost + the category's margin, and approve others' requests to.
+      { slug: 'sell_below_minimum', moduleName: 'Sell below minimum price', actions: ['view'], note: 'Also approves requests from staff. A note is always needed.' },
       { slug: 'quotations', moduleName: 'Quotations', note: 'Edit also covers Mark as sent and Approve. Reject deletes the quotation, so it needs Edit and Delete.' },
       { slug: 'quotation_convert', moduleName: 'Convert quotations to invoices', actions: ['view'], note: 'Also needs New invoices.' },
     ],
@@ -73,7 +87,8 @@ export const MODULE_GROUPS = [
     moduleName: 'Expenses',
     children: [
       { slug: 'expenses', moduleName: 'Expenses', note: 'Edit also covers paying due expenses and managing categories. Salaries need Staff view too.' },
-      { slug: 'staff', moduleName: 'Staff & salaries', note: 'Staff list and weekly salaries. View also shows salary entries in Expenses.' },
+      { slug: 'staff', moduleName: 'Staff & salaries', note: 'Staff list, pay type and pay. View also shows salary entries in Expenses.' },
+      { slug: 'staff_attendance', moduleName: 'Staff hours & pay out', actions: ['view', 'edit'], note: 'Edit: mark the days of hourly staff and pay them out.' },
     ],
   },
   {
@@ -116,7 +131,8 @@ export const ACTIONS = ['view', 'create', 'edit', 'delete'];
 // The stock reports stay.
 export const MONEY_MODULES = [
   'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_prices', 'payment_history', 'payment_clearance',
-  'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff',
+  'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff', 'staff_attendance',
+  'sell_below_minimum', 'product_cost', 'dashboard_money',
   'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',
 ];
 export const NO_MONEY = "A Location Manager doesn't see billing or money; ask office staff";
