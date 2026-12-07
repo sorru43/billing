@@ -949,12 +949,13 @@ BEGIN
 END $$;
 
 -- 2026-12-08: the permission rows of the client changes (DECISIONS "shared choices"). Two of them keep what
--- existing roles see today: cost prices for roles that view products, the Inventory page for roles that
--- see stock by location. The rest start off.
+-- existing roles see today: cost prices for roles that view products (never the Location Manager role,
+-- which sees no money), the Inventory page for roles that see stock by location. The rest start off.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_dec8_2026_12_08') THEN
     INSERT INTO role_permissions (role_id, module_slug, can_view)
     SELECT role_id, 'product_cost', true FROM role_permissions WHERE module_slug = 'products' AND can_view
+      AND role_id::text IS DISTINCT FROM (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role')
     ON CONFLICT DO NOTHING;
     INSERT INTO role_permissions (role_id, module_slug, can_view)
     SELECT role_id, 'inventory', true FROM role_permissions WHERE module_slug = 'stock_locations' AND can_view
@@ -962,6 +963,75 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
   END IF;
 END $$;
+
+-- 2026-12-08: staff pay (REQ-12, staffPay.js). A staff member is paid by the hour, the week or the month,
+-- each with its own amount; everyone so far stays Weekly with the salary they have (the column default).
+-- "Automatic salary entries" off stops the weekly / monthly job for that person. Hourly staff have preset
+-- daily hours and, when theirs differs from the Settings, their own break length (NULL: the Settings').
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS pay_type text NOT NULL DEFAULT 'weekly';   -- hourly | weekly | monthly
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS hourly_rate numeric(14,2) NOT NULL DEFAULT 0;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS monthly_salary numeric(14,2) NOT NULL DEFAULT 0;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS auto_salary boolean NOT NULL DEFAULT true;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS shift_from text NOT NULL DEFAULT '';        -- 'HH:MM', '' = no preset
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS shift_to text NOT NULL DEFAULT '';
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS break_minutes smallint;
+-- One marked day per hourly staff member: present with From / To on the store's clock (To earlier than
+-- From ends the next day; the shift belongs to the day it starts), or absent. A pay-out ties the days it
+-- paid to its expense; deleting that expense frees them to be paid again.
+CREATE TABLE IF NOT EXISTS staff_days (
+  staff_id    uuid NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  work_day    date NOT NULL,
+  present     boolean NOT NULL,
+  time_from   text NOT NULL DEFAULT '',
+  time_to     text NOT NULL DEFAULT '',
+  expense_id  uuid REFERENCES expenses(id) ON DELETE SET NULL,
+  marked_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (staff_id, work_day)
+);
+CREATE INDEX IF NOT EXISTS staff_days_expense_idx ON staff_days(expense_id) WHERE expense_id IS NOT NULL;
+
+-- 2026-12-08: the staff search finds a customer by phone however it was typed (REQ-14.04). The phone is
+-- kept a second time as digits only, without the leading 1 of an 11-digit number, so "+1 (555) 123-4567",
+-- "15551234567" and "5551234567" are stored alike. The trigram index makes "these digits anywhere in the
+-- phone" an index lookup; a database whose user may not add pg_trgm searches the column without it.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone_digits text
+  GENERATED ALWAYS AS (regexp_replace(regexp_replace(phone, '[^0-9]', '', 'g'), '^1([0-9]{10})$', '\\1')) STORED;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS customer_phone_digits text
+  GENERATED ALWAYS AS (regexp_replace(regexp_replace(customer_phone, '[^0-9]', '', 'g'), '^1([0-9]{10})$', '\\1')) STORED;
+DO $$ BEGIN
+  BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+  EXCEPTION WHEN insufficient_privilege OR undefined_file OR feature_not_supported THEN NULL;
+  END;
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
+    CREATE INDEX IF NOT EXISTS customers_phone_digits_trgm ON customers USING gin (phone_digits gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS invoices_customer_phone_digits_trgm ON invoices USING gin (customer_phone_digits gin_trgm_ops);
+  END IF;
+END $$;
+
+-- 2026-12-08: customer balance emails (REQ-19). A customer can be opted out on their record. Each change to
+-- what a customer owes writes its email here in the same transaction; a job sends them after a short
+-- delay (balanceEmail.js). One waiting email per customer: a second change within the delay joins it.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS balance_emails boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS customer_balance_emails (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id  uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+  events       jsonb NOT NULL DEFAULT '[]',
+  send_after   timestamptz NOT NULL,
+  attempts     int NOT NULL DEFAULT 0,
+  claimed_at   timestamptz,
+  last_error   text NOT NULL DEFAULT '',
+  recipient    text NOT NULL DEFAULT '',   -- the customer's own address
+  sent_to      text NOT NULL DEFAULT '',   -- where it went (CUSTOMER_EMAIL_TO on the demo and staging)
+  subject      text NOT NULL DEFAULT '',
+  body         text NOT NULL DEFAULT '',
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  sent_at      timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS customer_balance_emails_pending_idx ON customer_balance_emails(customer_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS customer_balance_emails_due_idx ON customer_balance_emails(send_after) WHERE status = 'pending';
 
 -- 2026-12-08: pending payments and post-dated cheques (REQ-13). An expense saved as not paid carries the
 -- day it is due; the ones already due take their expense date (the pay day of a salary, the due day of a

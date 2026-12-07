@@ -18,6 +18,8 @@ import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
+import { mustSearchMore, phoneMatchSql } from '../listSearch.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -304,6 +306,9 @@ async function nextNumber(client, peek) {
 
 r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
+  // Search-only staff get no invoices until they have typed enough (listSearch.js); a locked invoice
+  // reaches them only as a search result, where they ask for access.
+  if (mustSearchMore(req, search)) return ok(res, { invoices: [], pagination: pagination(0, page, limit) });
   // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
   // cancelled, or pending = any invoice with a cheque / wire waiting to clear. A cancelled invoice was
   // unpaid, so it is listed for those who see unpaid ones.
@@ -316,10 +321,18 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const pendingOnly = tab === 'pending'
     ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status ${WAITING_SQL})`
     : '';
-  if (seesAllInvoices(req)) {
-    const where = `WHERE i.status = ANY($1::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_email ILIKE $2)' : ''}`;
-    const params = search ? [statuses, likeEscape(search)] : [statuses];
-    const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  const seesAll = seesAllInvoices(req);
+  const params = [statuses];
+  let where = `WHERE i.status = ANY($1::text[])${pendingOnly}`;
+  if (search) {
+    // the invoice's number and its Bill To block: name, address, and the phone as typed or as digits
+    // (listSearch.js); the email only for those who are shown it
+    params.push(likeEscape(search));
+    where += ` AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_address ILIKE $2 OR i.customer_phone ILIKE $2
+      ${seesAll ? 'OR i.customer_email ILIKE $2' : ''} OR ${phoneMatchSql('i.customer_phone_digits', search, params)})`;
+  }
+  const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  if (seesAll) {
     const { rows } = await query(
       `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL} FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
@@ -327,16 +340,10 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(await cancelFor(req)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
-  const like = search ? likeEscape(search) : null;
-  const total = (await query(
-    `SELECT count(*)::int n FROM invoices i WHERE i.status = ANY($1::text[])${pendingOnly} ${search ? 'AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2)' : ''}`,
-    search ? [statuses, like] : [statuses],
-  )).rows[0].n;
-  const where = `WHERE i.status = ANY($2::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $3 OR i.customer_name ILIKE $3)' : ''}`;
-  const params = search ? [req.user.id, statuses, like] : [req.user.id, statuses];
+  params.push(req.user.id);
   const { rows } = await query(
     `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL}, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
-       FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $1
+       FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $${params.length}
        ${PAYMENT_BADGE_JOIN}
        ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
@@ -580,6 +587,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     }
     rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
     await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });
+    await queueBalanceEmail(client, customerId, { type: 'bill', invoiceId });
 
     return { invoice: rows[0], remembered, pendingAmount };
   });
@@ -630,6 +638,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
         [`PAY_${String(pSeq).padStart(6, '0')}`, inv.customer_id, inv.customer_name, -reversed, pDate,
          `Invoice ${inv.invoice_number} marked unpaid: payment reversed`, req.user?.id || null, inv.id],
       );
+      await queueBalanceEmail(client, inv.customer_id, { type: 'payment_reversed', amount: reversed });
       return { reversed, kept, newStatus };
     });
     if (result.message) return fail(res, result.status, result.message);
@@ -663,10 +672,14 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (inv.customer_id) {
     // Saved customer: this invoice first, then older bills, then credit. Nothing is dropped.
     // A cheque / wire waits as pending and settles when it is marked cleared.
-    const result = await tx((client) => receiveCustomerPayment(client, {
-      customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
-      userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
-    }));
+    const result = await tx(async (client) => {
+      const paid = await receiveCustomerPayment(client, {
+        customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
+        userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
+      });
+      if (!paid.error) await queueBalanceEmail(client, inv.customer_id, { type: 'payment', paymentId: paid.payment.id, amount: requested });
+      return paid;
+    });
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
       paymentNumber: result.payment.payment_number,
@@ -861,6 +874,13 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     }
     const saved = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [inv.id])).rows[0];
     await recordPass(client, verdict.pass, { invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId, customerName: b.customerName, problems });
+    if (customerId === inv.customer_id) {
+      await queueBalanceEmail(client, customerId, { type: 'bill_changed', invoiceId: inv.id, previousTotal: inv.total });
+    } else {
+      // moved to another customer: gone for the one, a new bill for the other
+      await queueBalanceEmail(client, inv.customer_id, { type: 'bill_cancelled', invoiceId: inv.id, amount: inv.total });
+      await queueBalanceEmail(client, customerId, { type: 'bill', invoiceId: inv.id });
+    }
     return { invoice: saved, creditAdded, remembered };
   });
 
@@ -978,6 +998,7 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
       [inv.id, req.user.id, config.invoiceRetentionHours],
     );
     await client.query(`DELETE FROM customer_sales_records WHERE invoice_id = $1`, [inv.id]);
+    await queueBalanceEmail(client, inv.customer_id, { type: 'bill_cancelled', invoiceId: inv.id, amount: inv.total });
     return { number: inv.invoice_number };
   });
   if (result.status) return fail(res, result.status, result.message);

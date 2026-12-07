@@ -41,6 +41,7 @@ import Quotations from './pages/Quotations.jsx';
 import QuotationView from './pages/QuotationView.jsx';
 import Expenses from './pages/Expenses.jsx';
 import Staff, { StaffView } from './pages/Staff.jsx';
+import StaffAttendance from './pages/StaffAttendance.jsx';
 import { RecurringExpenses, ExpenseCategories } from './pages/ExpenseSetup.jsx';
 import Roles from './pages/Roles.jsx';
 import RolePermissions from './pages/RolePermissions.jsx';
@@ -80,6 +81,7 @@ function Home() {
     ['products', '/admin/products'],
     ['customers', '/admin/customers'],
     ['categories', '/admin/categories'],
+    ['staff_attendance', '/admin/expenses/hours'],
     ['reports', '/admin/reports'],
     ['users', '/admin/users'],
     ['roles', '/admin/roles'],
@@ -172,6 +174,7 @@ export default function App() {
               <Route path="expenses" element={g('expenses', <Expenses />)} />
               <Route path="expenses/staff" element={g('staff', <Staff />)} />
               <Route path="expenses/staff/:id" element={g('staff', <StaffView />)} />
+              <Route path="expenses/hours" element={g('staff_attendance', <StaffAttendance />)} />
               <Route path="expenses/recurring" element={g('expenses', <RecurringExpenses />)} />
               <Route path="expenses/categories" element={g('expenses', <ExpenseCategories />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />

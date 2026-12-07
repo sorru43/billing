@@ -1,6 +1,7 @@
-// The setup behind expenses (Module 2): expense categories, staff (payroll people with a weekly salary,
-// not logins) and recurring expenses (rent, insurance...). Saving staff or a recurring expense makes the
-// current period's due entry straight away (generateDueExpenses), instead of waiting for the hourly job.
+// The setup behind expenses (Module 2): expense categories, staff (payroll people paid by the hour, the
+// week or the month, not logins) and recurring expenses (rent, insurance...). Saving staff or a recurring
+// expense makes the current period's due entry straight away (generateDueExpenses), instead of waiting
+// for the hourly job.
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
@@ -10,6 +11,7 @@ import {
   EXPENSE_METHODS, EXPENSE_KINDS, FREQUENCIES, generateDueExpenses, expenseOut, EXPENSE_SELECT, seesSalaries, locationField, locationProblem,
 } from '../expenses.js';
 import { localDay } from '../balance.js';
+import { PAY_TYPES, isClock } from '../staffPay.js';
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const day = (d) => (d ? String(d).slice(0, 10) : null);
@@ -83,7 +85,14 @@ const staffOut = (s) => ({
   jobTitle: s.job_title,
   locationId: s.location_id,
   locationName: s.location_name || '',
+  payType: s.pay_type,
+  hourlyRate: Number(s.hourly_rate),
   weeklySalary: Number(s.weekly_salary),
+  monthlySalary: Number(s.monthly_salary),
+  autoSalary: s.auto_salary,
+  shiftFrom: s.shift_from,
+  shiftTo: s.shift_to,
+  breakMinutes: s.break_minutes,
   payMethod: s.pay_method,
   startDate: day(s.start_date),
   endDate: day(s.end_date),
@@ -121,20 +130,45 @@ staffRoutes.get('/:id', requirePerm('staff', 'view'), h(async (req, res) => {
   ok(res, { ...staffOut(s), entries: rows.map(expenseOut) });
 }));
 
+// The amount of a pay type: the one of the chosen type is required; one left out keeps what is stored.
+const payAmount = (what) => z.preprocess((v) => (v === '' || v === null ? undefined : v),
+  z.coerce.number({ message: `Enter ${what}` }).refine(Number.isFinite, `Enter ${what}`)
+    .transform(round2).pipe(z.number().min(0, "The amount can't be below 0").max(1e7, 'The amount is too large')).optional());
+const PAY_AMOUNT = { hourly: ['hourlyRate', 'the hourly rate'], weekly: ['weeklySalary', 'the weekly salary'], monthly: ['monthlySalary', 'the monthly salary'] };
+const clock = z.string().trim().refine((v) => v === '' || isClock(v), 'Use a time like 09:00').default('');
+
 const staffSchema = z.object({
   name: z.string().trim().min(1, 'Enter the name').max(200),
   phone: z.string().trim().max(30).default(''),
   email: z.string().trim().max(200).email('Invalid email').optional().or(z.literal('')).transform((v) => v || ''),
   jobTitle: z.string().trim().max(100).default(''),
   locationId: locationField,
-  weeklySalary: z.coerce.number({ message: 'Enter the weekly salary' }).refine(Number.isFinite, 'Enter the weekly salary')
-    .transform(round2).pipe(z.number().min(0, "The salary can't be below 0").max(1e7, 'Salary is too large')),
+  payType: z.enum(PAY_TYPES, { message: 'Choose Hourly, Weekly or Monthly' }).default('weekly'),
+  hourlyRate: payAmount('the hourly rate'),
+  weeklySalary: payAmount('the weekly salary'),
+  monthlySalary: payAmount('the monthly salary'),
+  autoSalary: z.boolean().default(true),
+  shiftFrom: clock,
+  shiftTo: clock,
+  breakMinutes: z.preprocess((v) => (v === '' || v === undefined ? null : v),
+    z.coerce.number({ message: 'Enter the minutes' }).int('Whole minutes only').min(0, 'At least 0').max(240, 'At most 240').nullable()),
   payMethod: z.enum(EXPENSE_METHODS, { message: 'Choose how they are paid' }).default('cash'),
   startDate: isoDate.optional().or(z.literal('')).transform((v) => v || null),
   endDate: optDate,
   notes: z.string().trim().max(2000).default(''),
   status: z.boolean().default(true),
-}).refine((b) => !b.endDate || !b.startDate || b.endDate >= b.startDate, { message: "The end date can't be before the start date", path: ['endDate'] });
+}).superRefine((b, ctx) => {
+  if (b.endDate && b.startDate && b.endDate < b.startDate) ctx.addIssue({ code: 'custom', path: ['endDate'], message: "The end date can't be before the start date" });
+  const [field, what] = PAY_AMOUNT[b.payType];
+  if (b[field] === undefined) ctx.addIssue({ code: 'custom', path: [field], message: `Enter ${what}` });
+  if (Boolean(b.shiftFrom) !== Boolean(b.shiftTo)) ctx.addIssue({ code: 'custom', path: [b.shiftFrom ? 'shiftTo' : 'shiftFrom'], message: 'Enter both From and To, or neither' });
+  else if (b.shiftFrom && b.shiftFrom === b.shiftTo) ctx.addIssue({ code: 'custom', path: ['shiftTo'], message: "From and To can't be the same time" });
+});
+// Said after adding someone the job has just made an entry for.
+async function nowDue(id, payType) {
+  const due = (await query(`SELECT 1 FROM expenses WHERE staff_id = $1 AND status = 'due' LIMIT 1`, [id])).rows.length;
+  return due ? `. This ${payType === 'monthly' ? 'month' : 'week'}'s salary is now due` : '';
+}
 
 staffRoutes.post('/', requirePerm('staff', 'create'), h(async (req, res) => {
   const b = validate(staffSchema, req.body, res);
@@ -142,15 +176,18 @@ staffRoutes.post('/', requirePerm('staff', 'create'), h(async (req, res) => {
   const badLocation = await locationProblem({ query }, b.locationId);
   if (badLocation) return fail(res, 422, 'Please fix the highlighted fields', { locationId: badLocation });
   const { rows } = await query(
-    `INSERT INTO staff (name, phone, email, job_title, weekly_salary, pay_method, start_date, end_date, notes, status, location_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary, b.payMethod, b.startDate || localDay(), b.endDate, b.notes, b.status, b.locationId],
+    `INSERT INTO staff (name, phone, email, job_title, weekly_salary, pay_method, start_date, end_date, notes, status, location_id,
+                        pay_type, hourly_rate, monthly_salary, auto_salary, shift_from, shift_to, break_minutes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary ?? 0, b.payMethod, b.startDate || localDay(), b.endDate, b.notes, b.status, b.locationId,
+      b.payType, b.hourlyRate ?? 0, b.monthlySalary ?? 0, b.autoSalary, b.shiftFrom, b.shiftTo, b.breakMinutes],
   );
-  const made = await generateDueExpenses();
-  ok(res, staffOut(await staffWithLocation(rows[0].id)), `${b.name} added${made ? '. This week\'s salary is now due' : ''}`, 201);
+  await generateDueExpenses();
+  ok(res, staffOut(await staffWithLocation(rows[0].id)), `${b.name} added${await nowDue(rows[0].id, b.payType)}`, 201);
 }));
 
-// A new salary counts from the next week made: entries already made keep their amount (edit them by hand).
+// A new salary counts from the next week or month made: entries already made keep their amount (edit
+// them by hand). A new hourly rate counts for every hour not yet paid out.
 staffRoutes.put('/:id', requirePerm('staff', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Staff member not found');
   const b = validate(staffSchema, req.body, res);
@@ -165,10 +202,13 @@ staffRoutes.put('/:id', requirePerm('staff', 'edit'), h(async (req, res) => {
     }
   }
   const { rows } = await query(
-    `UPDATE staff SET name=$1, phone=$2, email=$3, job_title=$4, weekly_salary=$5, pay_method=$6, start_date=coalesce($7, start_date), end_date=$8,
-            notes=$9, status=$10, location_id=$11, updated_at=now()
+    `UPDATE staff SET name=$1, phone=$2, email=$3, job_title=$4, weekly_salary=coalesce($5, weekly_salary), pay_method=$6,
+            start_date=coalesce($7, start_date), end_date=$8, notes=$9, status=$10, location_id=$11, pay_type=$13,
+            hourly_rate=coalesce($14, hourly_rate), monthly_salary=coalesce($15, monthly_salary), auto_salary=$16, shift_from=$17, shift_to=$18,
+            break_minutes=$19, updated_at=now()
       WHERE id=$12 RETURNING id`,
-    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary, b.payMethod, b.startDate, b.endDate, b.notes, b.status, b.locationId, req.params.id],
+    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary ?? null, b.payMethod, b.startDate, b.endDate, b.notes, b.status, b.locationId, req.params.id,
+      b.payType, b.hourlyRate ?? null, b.monthlySalary ?? null, b.autoSalary, b.shiftFrom, b.shiftTo, b.breakMinutes],
   );
   if (!rows.length) return fail(res, 404, 'Staff member not found');
   await generateDueExpenses();
@@ -240,7 +280,7 @@ async function saveRecurring(req, res, id) {
   const result = await tx(async (client) => {
     const cat = (await client.query(`SELECT * FROM expense_categories WHERE id = $1`, [b.categoryId])).rows[0];
     if (!cat) return { errors: { categoryId: 'Category not found' } };
-    if (cat.is_salary) return { errors: { categoryId: 'Salaries come from Staff (their weekly salary), not from a recurring expense' } };
+    if (cat.is_salary) return { errors: { categoryId: 'Salaries come from Staff (their weekly or monthly salary), not from a recurring expense' } };
     const current = id ? (await client.query(`SELECT location_id FROM recurring_expenses WHERE id = $1`, [id])).rows[0] : null;
     if (id && !current) return { status: 404, message: 'Recurring expense not found' };
     const badLocation = await locationProblem(client, b.locationId, current?.location_id);

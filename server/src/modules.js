@@ -88,7 +88,7 @@ export const MODULE_GROUPS = [
     children: [
       { slug: 'expenses', moduleName: 'Expenses', note: 'Edit also covers paying due expenses and managing categories. Salaries need Staff view too.' },
       { slug: 'staff', moduleName: 'Staff & salaries', note: 'Staff list, pay type and pay. View also shows salary entries in Expenses.' },
-      { slug: 'staff_attendance', moduleName: 'Staff hours & pay out', actions: ['view', 'edit'], note: 'Edit: mark the days of hourly staff and pay them out.' },
+      { slug: 'staff_attendance', moduleName: 'Staff hours & pay out', actions: ['view', 'edit'], note: 'Edit: mark the days of hourly staff. Paying them out also needs Staff view.' },
     ],
   },
   {

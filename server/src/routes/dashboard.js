@@ -7,6 +7,7 @@ import { ALERT_SQL, LOCATION_ALERT_SQL } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay, WAITING_SQL } from '../balance.js';
 import { stockScope, seesPrices, ownLocation, stockedAtSql } from '../locationScope.js';
+import { seesFullLists } from '../listSearch.js';
 import { seesSalaries, NOT_SALARY_SQL } from '../expenses.js';
 import { remindersFor } from '../reminders.js';
 
@@ -64,10 +65,13 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
     data.invoices = (await query(`SELECT count(*)::int total, COALESCE(sum(total),0) amount,
         COALESCE(sum(total) FILTER (WHERE status='paid'),0) paid
       FROM invoices WHERE status = ANY($1::text[])`, [statuses])).rows[0];
-    data.recentInvoices = (await query(
-      `SELECT id, invoice_number, customer_name, total, status FROM invoices WHERE status = ANY($1::text[]) ORDER BY created_at DESC LIMIT 5`,
-      [statuses],
-    )).rows;
+    // the latest invoices are a list: search-only staff find theirs on the Invoices page
+    if (seesFullLists(req)) {
+      data.recentInvoices = (await query(
+        `SELECT id, invoice_number, customer_name, total, status FROM invoices WHERE status = ANY($1::text[]) ORDER BY created_at DESC LIMIT 5`,
+        [statuses],
+      )).rows;
+    }
   }
   // Cheques / wires waiting for the bank (Pending Payments).
   if (can(req, 'payment_clearance', 'view')) {

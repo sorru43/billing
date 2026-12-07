@@ -7,12 +7,11 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { ROOT, Api, ADMIN, ADMIN_URL, expectStatus, today, daysAgo } from '../lib/harness.js';
+import { ROOT, Api, ADMIN, ADMIN_URL, expectStatus, today, daysAgo, slotted } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
 
 const pg = createRequire(path.join(ROOT, 'server', 'package.json'))('pg');
-const DB = 'billing_autotest_qa_r3';
-const PORT = 3791;
+const { name: DB, port: PORT } = slotted('billing_autotest_qa_r3', 3791);
 const dbUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`);
 
 // A tiny SMTP server that accepts everything and keeps each message.

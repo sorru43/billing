@@ -9,6 +9,7 @@ import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMet
 import { resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
 import { WatermarkArt, resetWatermarkSettings, watermarkCapped } from '../components/Watermark.jsx';
 import { LicenceTypesSettings } from '../components/Licences.jsx';
+import { StaffPaySettings } from '../components/StaffPay.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -97,10 +98,12 @@ export function CompanySettings() {
       </div>
       <InventorySettings editable={editable} />
       <PaymentSettings editable={editable} />
+      <EmailSettings editable={editable} />
       <SalesRulesSettings editable={editable} />
       <LicenceTypesSettings editable={editable} />
       <QuotationSettings editable={editable} />
       <ExpenseSettings editable={editable} />
+      <StaffPaySettings editable={editable} />
       <PrintSettings editable={editable} />
       <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
@@ -167,6 +170,49 @@ function InventorySettings({ editable }) {
             </p>
           </div>
           <Toggle name="staff-see-all-locations" checked={seeAll} disabled={!editable || saving} onChange={changeSeeAll} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Customer balance emails: off until the shop turns them on. One customer is opted out on their own record.
+function EmailSettings({ editable }) {
+  const [s, setS] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.get('/settings/email').then((r) => setS(r.data)).catch((e) => toast.error(e.message));
+  }, []);
+  const change = async (v) => {
+    setSaving(true);
+    try {
+      const r = await api.put('/settings/email', { customerBalanceEmails: v });
+      setS(r.data);
+      toast.success(r.message);
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="email-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-4">Email</h3>
+      {s === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <p className="font-semibold text-gray-950">Send customers their balance by email</p>
+            <p className="text-sm text-gray-500 mt-1">
+              These emails go to your customers. A customer with an email address gets a short email, amounts only, a couple of minutes after a
+              new bill, a payment, a bounced cheque, a return or a cancelled bill. To leave one customer out, turn it off on their record.
+            </p>
+            {s.testAddress && (
+              <p className="text-sm text-amber-700 mt-2">On this server every customer email goes to {s.testAddress} instead of the customer.</p>
+            )}
+          </div>
+          <Toggle name="customer-balance-emails" checked={s.customerBalanceEmails} disabled={!editable || saving} onChange={change} />
         </div>
       )}
     </div>
@@ -405,7 +451,7 @@ function ExpenseSettings({ editable }) {
   return (
     <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="expense-settings">
       <h3 className="text-xl font-bold text-gray-950 mb-1">Expenses</h3>
-      <p className="text-sm text-gray-500 mb-4">Each active staff member's weekly salary becomes a Due expense once a week, on the pay day.</p>
+      <p className="text-sm text-gray-500 mb-4">Each active weekly staff member's salary becomes a Due expense once a week, on the pay day; a monthly one's on the last day of the month.</p>
       {s === null ? (
         <Loader className="h-16" />
       ) : (

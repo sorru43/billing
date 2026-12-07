@@ -70,13 +70,14 @@ export async function balance(api, customerId) {
 }
 
 // A staff role with exactly these rights ({ slug: { view, create, edit, delete } }), a user in it, logged in.
-export async function staff(admin, base, perms) {
+// `user`: more fields for the user (locationId ties them to a location).
+export async function staff(admin, base, perms, user = {}) {
   const role = expectStatus(await admin.post('/roles', { roleName: uniq('Role'), status: true }), 201, 'create role').data;
   const full = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
   expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: full }), 200, 'set permissions');
   const username = uniq('user').replace(/\s+/g, '').toLowerCase().slice(0, 30);
   const password = 'Staff-Test-12345';
-  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true }), 201, 'create user');
+  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true, ...user }), 201, 'create user');
   const a = await new Api(base).login(username, password);
   a.username = username;
   a.password = password;
