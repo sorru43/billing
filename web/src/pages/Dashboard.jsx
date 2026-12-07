@@ -209,7 +209,33 @@ export default function Dashboard() {
                   </span>
                 </div>
                 {data.lowStock.length === 0 && <p className="text-sm text-gray-500">{t('dash.well_stocked', 'All products are well stocked.')}</p>}
-                {data.lowStock.map((p) => (
+                {/* more than one location: a column each, the low ones marked, and the total */}
+                {data.lowStock.length > 0 && (data.stockColumns || []).length > 1 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm" data-testid="dash-low-table">
+                      <thead>
+                        <tr className="text-xs uppercase text-gray-500 border-b border-gray-100">
+                          <th className="py-1 text-left font-medium">{t('dash.product', 'Product')}</th>
+                          {data.stockColumns.map((l) => <th key={l.id} className="py-1 pl-3 text-right font-medium">{l.name}</th>)}
+                          <th className="py-1 pl-3 text-right font-medium">{t('dash.total', 'Total')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.lowStock.map((p) => (
+                          <tr key={p.id} className="border-b border-gray-100" data-testid="dash-low-row">
+                            <td className="py-2 text-gray-950">{p.name}</td>
+                            {data.stockColumns.map((l) => (
+                              <td key={l.id} className={`py-2 pl-3 text-right tabular-nums ${p.low.includes(l.id) ? 'font-semibold text-yellow-700' : p.stock[l.id] <= 0 ? 'text-gray-400' : 'text-gray-700'}`}>
+                                {p.stock[l.id]}
+                              </td>
+                            ))}
+                            <td className="py-2 pl-3 text-right tabular-nums font-semibold text-gray-950">{p.quantity}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : data.lowStock.map((p) => (
                   <div key={p.id} className="flex justify-between py-2 border-b border-gray-100 text-sm">
                     <span className="text-gray-950">{p.name}</span>
                     <span className={`font-semibold ${p.quantity <= 0 ? 'text-red-600' : 'text-yellow-700'}`}>{p.quantity} {t('dash.left', 'left')} <span className="text-xs font-normal text-gray-400">({t('dash.alert_at', 'alert at')} {p.alert_level})</span></span>
