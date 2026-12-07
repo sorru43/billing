@@ -54,8 +54,8 @@ function StaffFormModal({ person, onClose, onSaved }) {
     try {
       const body = {
         name: f.name, phone: f.phone, email: f.email, jobTitle: f.jobTitle, payType: f.payType, hourlyRate: f.hourlyRate, weeklySalary: f.weeklySalary,
-        monthlySalary: f.monthlySalary, autoSalary: f.autoSalary, shiftFrom: hourly ? f.shiftFrom : '', shiftTo: hourly ? f.shiftTo : '',
-        breakMinutes: hourly ? f.breakMinutes : '', payMethod: f.payMethod,
+        monthlySalary: f.monthlySalary, autoSalary: f.autoSalary, shiftFrom: f.shiftFrom, shiftTo: f.shiftTo,
+        breakMinutes: f.breakMinutes, payMethod: f.payMethod,
         startDate: f.startDate, endDate: f.endDate || null, notes: f.notes, status: f.status, locationId: f.locationId || null,
       };
       const r = editing ? await api.put(`/staff/${person.id}`, body) : await api.post('/staff', body);

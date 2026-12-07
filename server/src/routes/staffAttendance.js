@@ -7,7 +7,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { h, ok, fail, validate, isUuid, isIsoDate, isoDate } from '../http.js';
+import { h, ok, fail, validate, isUuid, isIsoDate, isoDate, BAD_DATE } from '../http.js';
 import { localDay } from '../balance.js';
 import { ownLocation } from '../locationScope.js';
 import { EXPENSE_METHODS, EXPENSE_SELECT, addDays, daysLabel, expenseOut, expenseSettings, salaryWeek, seesSalaries } from '../expenses.js';
@@ -24,8 +24,8 @@ const withSettings = h(async (req, res, next) => {
 });
 const markingOn = [withSettings, (req, res, next) => (req.staffPay.dailyMarking ? next() : fail(res, 422, MARKING_OFF))];
 
-// An hourly staff member the user may mark or pay: theirs when tied to a location. Null when there is none.
-async function hourlyStaff(req, id, db = { query }, lock = '') {
+// A staff member the user may mark or pay (one at their own location, when tied to one), or null.
+async function staffMember(req, id, db = { query }, lock = '') {
   if (!isUuid(id)) return null;
   const own = ownLocation(req);
   const s = (await db.query(`SELECT * FROM staff WHERE id = $1${own ? ' AND location_id = $2' : ''}${lock}`, own ? [id, own] : [id])).rows[0];
@@ -48,7 +48,7 @@ const dayOut = (d, settings, ownBreak) => ({
 r.get('/', requirePerm('staff_attendance', 'view'), withSettings, h(async (req, res) => {
   const today = localDay();
   const day = req.query.day === undefined ? today : req.query.day;
-  if (!isIsoDate(day)) return fail(res, 422, 'Use a real date (YYYY-MM-DD)');
+  if (!isIsoDate(day)) return fail(res, 422, BAD_DATE);
   const settings = req.staffPay;
   if (!settings.dailyMarking) return ok(res, { day, today, dailyMarking: false, staff: [] });
   const own = ownLocation(req);
@@ -88,10 +88,10 @@ const markSchema = z.object({ present: z.boolean({ message: 'Choose Present or A
 // Mark one day: Present with From and To (left out: the staff member's preset hours), or Absent.
 r.put('/:staffId/:day', requirePerm('staff_attendance', 'edit'), markingOn, h(async (req, res) => {
   const { day } = req.params;
-  if (!isIsoDate(day)) return fail(res, 422, 'Use a real date (YYYY-MM-DD)');
+  if (!isIsoDate(day)) return fail(res, 422, BAD_DATE);
   const b = validate(markSchema, req.body, res);
   if (!b) return;
-  const s = await hourlyStaff(req, req.params.staffId);
+  const s = await staffMember(req, req.params.staffId);
   if (!s) return fail(res, 404, 'Staff member not found');
   if (notHourly(s)) return fail(res, 422, notHourly(s));
   if (day > localDay()) return fail(res, 422, "A day that hasn't come yet can't be marked");
@@ -156,7 +156,7 @@ r.get('/payout', mayPayOut, h(async (req, res) => {
   if (!b) return;
   const bad = range(b);
   if (bad) return fail(res, 422, 'Please fix the highlighted fields', bad);
-  const s = await hourlyStaff(req, b.staffId);
+  const s = await staffMember(req, b.staffId);
   if (!s) return fail(res, 404, 'Staff member not found');
   if (noRate(s)) return fail(res, 422, noRate(s));
   ok(res, payOut(s, b, await workOut({ query }, s, b, req.staffPay), req.staffPay));
@@ -184,7 +184,7 @@ r.post('/payout', mayPayOut, h(async (req, res) => {
   const settings = req.staffPay;
   const result = await tx(async (client) => {
     // the staff row is the lock: two pay-outs of one person never pay the same day
-    const s = await hourlyStaff(req, b.staffId, client, ' FOR UPDATE');
+    const s = await staffMember(req, b.staffId, client, ' FOR UPDATE');
     if (!s) return { status: 404, message: 'Staff member not found' };
     if (noRate(s)) return { status: 422, message: noRate(s) };
     const pay = await workOut(client, s, b, settings, true);

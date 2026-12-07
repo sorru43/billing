@@ -58,7 +58,7 @@ describe('Settings → Staff pay', () => {
     assert.deepEqual((await admin.get('/settings/staff-pay')).data, { ...DEFAULTS, dailyMarking: false });
   });
 
-  test('with daily marking off the day view is empty and nothing can be marked or paid out', async () => {
+  test('with daily marking off the day view is empty and nothing can be marked or paid out; pay is recorded by hand', async () => {
     const s = await hourly();
     const view = await dayView(admin, '2026-03-02');
     assert.equal(view.dailyMarking, false);
@@ -68,6 +68,10 @@ describe('Settings → Staff pay', () => {
     assert.match(r.message, /Daily marking is off/);
     assert.equal((await preview(admin, s, '2026-03-02', '2026-03-08')).status, 422);
     assert.equal((await payOut(admin, s, '2026-03-02', '2026-03-08', { computedTotal: 0, amount: 10 })).status, 422);
+    const byHand = expectStatus(await admin.post('/expenses', {
+      categoryId: cats.Salaries.id, staffId: s.id, title: 'Hours 2–8 March', amount: 312.5, expenseDate: today(), status: 'paid', payMethod: 'cash',
+    }), 201).data;
+    assert.deepEqual([byHand.staffId, byHand.isSalary, byHand.amount], [s.id, true, 312.5]);
   });
 
   test('saves only the fields sent; refuses values out of range; needs Settings edit', async () => {
