@@ -8,7 +8,7 @@ const AuthContext = createContext(null);
 const ADMIN_ONLY = new Set(['settings', 'roles']);
 
 export function AuthProvider({ children }) {
-  const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {}, seesPrices: true });
+  const [state, setState] = useState({ loading: true, user: null, permissions: {}, company: {}, seesPrices: true, seesCost: true });
   // Logo versions are public (the login page needs them), so they're tracked outside the session state.
   const [logos, setLogos] = useState({ dashboard: null, invoice: null, watermark: null });
   const refreshLogos = useCallback(async () => {
@@ -23,8 +23,9 @@ export function AuthProvider({ children }) {
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get('/auth/me');
-      // seesPrices: false for the Location Manager role (no cost or price levels)
-      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false, ownLocation: data.ownLocation || null });
+      // seesPrices: false for the Location Manager role (no cost or price levels); seesCost: false
+      // without "See cost prices"
+      setState({ loading: false, user: data.user, permissions: data.permissions, company: data.company || {}, seesPrices: data.seesPrices !== false, seesCost: data.seesCost !== false, ownLocation: data.ownLocation || null });
     } catch {
       setState({ loading: false, user: null, permissions: {}, company: {} });
     }

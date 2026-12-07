@@ -17,7 +17,7 @@ export default function ReceivingView() {
   const { id } = useParams();
   const navigate = useNavigate();
   // someone who doesn't see prices (a Location Manager) gets what came in: no cost, prices or payments
-  const { can, seesPrices } = useAuth();
+  const { can, seesCost } = useAuth();
   const money = useMoney();
   const [x, setX] = useState(null);
   const [error, setError] = useState('');
@@ -50,7 +50,7 @@ export default function ReceivingView() {
       <div className="flex flex-wrap justify-between gap-2 no-print">
         <button onClick={() => navigate('/admin/receiving')} className={`${btn} text-gray-600 hover:bg-gray-100`}><ArrowLeft size={16} /> Receiving</button>
         <div className="flex gap-2">
-          {seesPrices && can('receiving', 'edit') && (
+          {seesCost && can('receiving', 'edit') && (
             x.status === 'paid' ? (
               <button onClick={() => setStatus('unpaid')} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
                 <Undo2 size={16} /> Mark Unpaid
@@ -71,11 +71,11 @@ export default function ReceivingView() {
             <p className="text-sm text-gray-600">Received {formatDate(x.receivedDate)} from <b>{x.vendorName}</b></p>
             {x.locationName && <p className="text-sm text-gray-600" data-testid="receiving-location">Into <b>{x.locationName}</b></p>}
             {x.vendorInvoiceNo && <p className="text-sm text-gray-600">Vendor invoice # {x.vendorInvoiceNo}</p>}
-            {seesPrices && <p className="text-xs text-gray-500 mt-1">Price rule: {PRICE_RULES.find((r) => r.value === x.priceRule)?.label}</p>}
+            {seesCost && <p className="text-xs text-gray-500 mt-1">Price rule: {PRICE_RULES.find((r) => r.value === x.priceRule)?.label}</p>}
           </div>
           <div className="text-right space-y-1">
-            {seesPrices && <StatusBadge status={x.status} />}
-            {seesPrices && <div className="text-xs text-gray-500 space-y-0.5 mt-1">
+            {seesCost && <StatusBadge status={x.status} />}
+            {seesCost && <div className="text-xs text-gray-500 space-y-0.5 mt-1">
               <div>Total: <span className="text-sm font-bold text-gray-950">{money(x.total)}</span></div>
               <div>Paid: <span className="font-semibold text-emerald-600">{money(x.paidAmount || 0)}</span></div>
               <div>Owed: <span className="font-bold text-rose-600">{money(due)}</span></div>
@@ -83,11 +83,11 @@ export default function ReceivingView() {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className={seesPrices ? 'w-full min-w-[760px]' : 'w-full'}>
+          <table className={seesCost ? 'w-full min-w-[760px]' : 'w-full'}>
             <thead className="bg-gray-50">
               <tr>
                 <th className={th}>Item</th><th className={th}>Qty</th>
-                {seesPrices && <>
+                {seesCost && <>
                   <th className={th}>Cost</th>
                   <th className={th}>Selling</th><th className={th}>Top Customer</th><th className={th}>Jobber</th>
                   <th className={`${th} text-right`}>Total</th>
@@ -99,7 +99,7 @@ export default function ReceivingView() {
                 <tr key={it.productId} className="border-t border-gray-100">
                   <td className={td}><span className="text-gray-950">{it.name}</span>{it.barcode && <span className="block text-xs">{it.barcode}</span>}</td>
                   <td className={td}>{it.quantity}</td>
-                  {seesPrices && <>
+                  {seesCost && <>
                     <td className={td}>{price(it.oldCost, it.cost)}</td>
                     <td className={td}>{price(it.oldPrices.selling, it.newPrices.selling)}</td>
                     <td className={td}>{price(it.oldPrices.topCustomer, it.newPrices.topCustomer)}</td>
