@@ -1198,6 +1198,11 @@ CREATE INDEX IF NOT EXISTS approval_attempts_target_idx ON approval_attempts(tar
 -- Settings count them now, as they did.
 ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS regular_minutes integer;
 ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_after_minutes integer;
+
+-- 2026-12-08: a good sign-on no longer deletes that staff member's wrong tries on the approver, which reset
+-- the approver's daily cap and took the tries off the bell. It marks them cleared: a cleared try is out of
+-- the 15 minute lock and still counts towards the day (minPrice.js).
+ALTER TABLE approval_attempts ADD COLUMN IF NOT EXISTS cleared_at timestamptz;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

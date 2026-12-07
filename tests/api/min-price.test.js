@@ -452,6 +452,43 @@ describe('approval on the spot', () => {
     assert.ok(!(await notice(bystander))?.text.includes('at your'), "another approver is not told of tries on someone else's PIN");
   });
 
+  test('a good sign-on lifts the 15-minute lock only: four wrong tries then the right PIN, round after round, end in the daily lock and are on the bell', async () => {
+    const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    await setPin(target, '318642');
+    const targetId = await idOf(target);
+    const by = (pin) => fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Round', approver: { userId: targetId, pin } } }));
+    const notice = async (api) => expectStatus(await api.get('/reminders'), 200, 'bell').data.items.find((i) => i.type === 'approval_tries');
+    const rounds = [];
+    for (let round = 0; round < 5; round++) {
+      const statuses = [];
+      for (let k = 0; k < 4; k++) statuses.push((await by(`90000${k}`)).status);
+      statuses.push((await by('318642')).status);
+      rounds.push(statuses);
+    }
+    // 12 wrong tries in three rounds, the 15th in the fourth: from there the approver is locked for the day
+    assert.deepEqual(rounds, [
+      [403, 403, 403, 403, 201], [403, 403, 403, 403, 201], [403, 403, 403, 403, 201],
+      [403, 403, 403, 429, 429], [429, 429, 429, 429, 429],
+    ]);
+    assert.match((await by('318642')).message, /Too many wrong tries on this approver today/);
+    const kept = (await srv.db.query(`SELECT count(*)::int AS n, count(cleared_at)::int AS cleared FROM approval_attempts WHERE approver_id = $1`, [targetId])).rows[0];
+    assert.deepEqual(kept, { n: 15, cleared: 12 }, 'the wrong tries stay, a right one is not counted as a try');
+    assert.match((await notice(target)).text, /15 at your by Staff/);
+    assert.match((await notice(admin)).text, /15 at Staff's by Staff/);
+  });
+
+  test('sixteen approvals signed on with the right PIN in a day lock nothing', async () => {
+    const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    await setPin(target, '427531');
+    const targetId = await idOf(target);
+    for (let i = 0; i < 16; i++) {
+      expectStatus(await fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Busy day', approver: { userId: targetId, pin: '427531' } } })), 201, `approval ${i + 1}`);
+    }
+    assert.equal((await srv.db.query(`SELECT count(*)::int AS n FROM approval_attempts WHERE approver_id = $1`, [targetId])).rows[0].n, 0);
+  });
+
   test('ten wrong tries by one staff member, over any approvers, lock that staff member', async () => {
     const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
     const statuses = [];

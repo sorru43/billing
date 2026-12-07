@@ -41,7 +41,7 @@ export async function transferNotices(req) {
 
 // Wrong tries at an approver's PIN or password on a staff screen (minPrice.js): once one staff member has
 // used up a round of tries on an approver within a day, the admin and that approver are told who it was.
-// It goes when the day is over, or when that staff member gets the approver's sign-on right.
+// It goes when the day is over; a sign-on they get right in between does not take it off.
 export async function approvalTryNotices(req) {
   const isAdmin = req.user.user_type === 1;
   if (!isAdmin && !can(req, 'sell_below_minimum', 'view')) return [];

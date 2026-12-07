@@ -128,6 +128,9 @@ export function problemFor(req, problem) {
 //   WINDOW_MINUTES (their own tries only, so one member can't lock an approver for the others);
 //   an approver takes TRIES_PER_DAY wrong tries in 24 hours from everyone together, which keeps a
 //   6-digit PIN out of reach of slow guessing. A run of wrong tries shows on the bell (reminders.js).
+// A good sign-on lifts that staff member's 15-minute lock on the approver and nothing else: their wrong
+// tries are marked cleared, and still count towards the approver's day and the bell. Deleting them gave a
+// staff member a fresh round of guesses with every real approval.
 // A login that does not exist is counted under what was typed, with the same limits, so the answer never
 // tells a real login from a made-up one.
 const WINDOW_MINUTES = 15;
@@ -146,7 +149,7 @@ const DUMMY_PIN_HASH = bcrypt.hashSync('not-a-real-secret', 10);
 // Who a try was aimed at: the approver, or for a login that does not exist what was typed (hashed).
 const targetKey = (target, typed) => (target ? target.id : `?${crypto.createHash('sha256').update(String(typed || '')).digest('hex')}`);
 
-// Counts this try. Returns the message to refuse it with when a limit is used up, or null.
+// Counts this try. Returns { refuse: message } when a limit is used up, else { id } of the row it wrote.
 async function countTry(target, typed, staffId) {
   const key = targetKey(target, typed);
   return tx(async (client) => {
@@ -155,16 +158,19 @@ async function countTry(target, typed, staffId) {
     await client.query(`DELETE FROM approval_attempts WHERE created_at < now() - interval '7 days'`);
     const { rows } = await client.query(
       `SELECT count(*) FILTER (WHERE target_key = $1)::int AS today,
-              count(*) FILTER (WHERE target_key = $1 AND attempted_by = $2 AND created_at > now() - make_interval(mins => $3))::int AS on_target,
-              count(*) FILTER (WHERE attempted_by = $2 AND created_at > now() - make_interval(mins => $3))::int AS by_staff
+              count(*) FILTER (WHERE target_key = $1 AND attempted_by = $2 AND cleared_at IS NULL AND created_at > now() - make_interval(mins => $3))::int AS on_target,
+              count(*) FILTER (WHERE attempted_by = $2 AND cleared_at IS NULL AND created_at > now() - make_interval(mins => $3))::int AS by_staff
          FROM approval_attempts
         WHERE created_at > now() - interval '24 hours' AND (target_key = $1 OR attempted_by = $2)`,
       [key, staffId, WINDOW_MINUTES],
     );
-    if (rows[0].on_target >= TRIES_PER_APPROVER || rows[0].by_staff >= TRIES_PER_STAFF) return TOO_MANY;
-    if (rows[0].today >= TRIES_PER_DAY) return TOO_MANY_TODAY;
-    await client.query(`INSERT INTO approval_attempts (approver_id, attempted_by, target_key) VALUES ($1, $2, $3)`, [target?.id || null, staffId, key]);
-    return null;
+    if (rows[0].on_target >= TRIES_PER_APPROVER || rows[0].by_staff >= TRIES_PER_STAFF) return { refuse: TOO_MANY };
+    if (rows[0].today >= TRIES_PER_DAY) return { refuse: TOO_MANY_TODAY };
+    const { rows: made } = await client.query(
+      `INSERT INTO approval_attempts (approver_id, attempted_by, target_key) VALUES ($1, $2, $3) RETURNING id`,
+      [target?.id || null, staffId, key],
+    );
+    return { id: made[0].id };
   });
 }
 
@@ -184,12 +190,14 @@ export async function verifyApprover(req, approver) {
   else if (!byPin && approver.login) {
     target = (await query(`${USER_SQL} WHERE ${approver.login.includes('@') ? 'lower(u.email) = $1' : 'lower(u.username) = $1'}`, [approver.login])).rows[0];
   }
-  const tooMany = await countTry(target, byPin ? approver.userId : approver.login, req.user.id);
-  if (tooMany) return refuse(429, tooMany);
+  const counted = await countTry(target, byPin ? approver.userId : approver.login, req.user.id);
+  if (counted.refuse) return refuse(429, counted.refuse);
   const hash = byPin ? target?.approval_pin_hash : target?.password_hash;
   const good = await bcrypt.compare(byPin ? approver.pin : approver.password, hash || (byPin ? DUMMY_PIN_HASH : DUMMY_PASSWORD_HASH));
   if (!target || !hash || !good || !target.status || !(await mayApprove(target))) return refuse(403, NOT_APPROVED);
-  await query(`DELETE FROM approval_attempts WHERE approver_id = $1 AND attempted_by = $2`, [target.id, req.user.id]);
+  // this try was right, so it is no wrong try; the wrong ones before it stay, cleared
+  await query(`DELETE FROM approval_attempts WHERE id = $1`, [counted.id]);
+  await query(`UPDATE approval_attempts SET cleared_at = now() WHERE approver_id = $1 AND attempted_by = $2 AND cleared_at IS NULL`, [target.id, req.user.id]);
   return { approver: { id: target.id } };
 }
 
