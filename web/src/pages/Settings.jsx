@@ -930,8 +930,10 @@ function LogoCard({ kind, title, hint, accept, editable }) {
 }
 
 export function Profile() {
-  const { user, refresh } = useAuth();
+  const { user, refresh, can } = useAuth();
   const [form, setForm] = useState({ firstName: user.firstName, lastName: user.lastName, phone: user.phone });
+  // an approver's own PIN for approving a sale below the minimum price on a staff member's screen
+  const [pin, setPin] = useState({ pin: '', currentPassword: '' });
   const [pw, setPw] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const [login, setLogin] = useState({ email: user.email || '', currentPassword: '' });
   const [errors, setErrors] = useState({});
@@ -968,6 +970,22 @@ export function Profile() {
       await api.put('/auth/email', login);
       toast.success('Login email updated. Use the new email next time you sign in.');
       setLogin((l) => ({ ...l, currentPassword: '' }));
+      refresh();
+    } catch (err) {
+      setErrors(err.errors || {});
+      toast.error(err.message);
+    } finally {
+      setSaving('');
+    }
+  };
+  const savePin = async (e, value = pin.pin) => {
+    e?.preventDefault();
+    setErrors({});
+    setSaving('pin');
+    try {
+      const r = await api.put('/auth/approval-pin', { pin: value, currentPassword: pin.currentPassword });
+      toast.success(r.message);
+      setPin({ pin: '', currentPassword: '' });
       refresh();
     } catch (err) {
       setErrors(err.errors || {});
@@ -1042,6 +1060,29 @@ export function Profile() {
           <SubmitButton isLoading={saving === 'password'}>{saving === 'password' ? 'Saving...' : 'Update Password'}</SubmitButton>
         </div>
       </form>
+      {can('sell_below_minimum') && (
+        <form onSubmit={savePin} className="bg-white p-6 rounded-lg border border-gray-200 space-y-4" autoComplete="off" data-testid="approval-pin">
+          <h3 className="text-xl font-bold text-gray-950">Approval PIN</h3>
+          <p className="text-sm text-gray-600">
+            Type it on a staff member's screen to approve a sale below the minimum price, instead of your login and password.
+            {user.hasApprovalPin ? ' A PIN is set now; a new one replaces it.' : ' No PIN is set.'}
+          </p>
+          <Field label="New PIN (4 to 8 digits)" required htmlFor="p-pin" error={errors.pin}>
+            <input id="p-pin" type="password" inputMode="numeric" required minLength={4} maxLength={8} autoComplete="new-password" value={pin.pin} onChange={(e) => setPin({ ...pin, pin: e.target.value.replace(/\D/g, '') })} className={inputCls} />
+          </Field>
+          <Field label="Current Password" required htmlFor="p-pin-cur" error={errors.pinPassword}>
+            <input id="p-pin-cur" type="password" required autoComplete="current-password" value={pin.currentPassword} onChange={(e) => setPin({ ...pin, currentPassword: e.target.value })} className={inputCls} />
+          </Field>
+          <div className="flex items-center justify-end gap-3">
+            {user.hasApprovalPin && (
+              <button type="button" disabled={saving === 'pin' || !pin.currentPassword} onClick={() => savePin(null, '')} className="mr-auto text-sm font-semibold text-red-600 hover:underline cursor-pointer disabled:opacity-50">
+                Remove PIN
+              </button>
+            )}
+            <SubmitButton isLoading={saving === 'pin'}>{saving === 'pin' ? 'Saving...' : 'Save PIN'}</SubmitButton>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

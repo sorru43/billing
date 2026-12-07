@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { Eye, EyeOff, KeyRound, SquarePen, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Hash, KeyRound, SquarePen, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, formatDate } from '../auth.jsx';
 import { Avatar, CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls } from '../components/ui.jsx';
@@ -32,6 +32,24 @@ export default function Users() {
   // Admin sets a new password for a staff user (no old password needed).
   const [pwFor, setPwFor] = useState(null); // { user, password, error }
   const [pwSaving, setPwSaving] = useState(false);
+  // The admin sets a staff member's approval PIN: with it they approve a sale below the minimum price on
+  // another staff member's screen (it only works while their role holds "Sell below minimum price").
+  const [pinFor, setPinFor] = useState(null); // { user, pin, error }
+  const [pinSaving, setPinSaving] = useState(false);
+  const savePin = async (e, pin = pinFor.pin) => {
+    e?.preventDefault();
+    setPinSaving(true);
+    try {
+      const r = await api.put(`/users/${pinFor.user.id}/approval-pin`, { pin });
+      toast.success(r.message);
+      setPinFor(null);
+      list.reload();
+    } catch (err) {
+      setPinFor((p) => ({ ...p, error: err.errors?.pin || err.message }));
+    } finally {
+      setPinSaving(false);
+    }
+  };
 
   useEffect(() => {
     api.get('/roles/options').then((r) => setRoles(r.data)).catch(() => {});
@@ -40,6 +58,7 @@ export default function Users() {
   const actions = [
     can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, locationId: u.locationId || '', savedLocationId: u.locationId || '', savedRoleId: u.roleId, password: '' })) },
     can('users', 'edit') && { label: 'Change Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
+    me?.user_type === 1 && { label: 'Approval PIN', icon: <Hash size={14} />, onClick: (u) => setPinFor({ user: u, pin: '', error: '' }) },
     can('users', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
   const headers = ['#', 'Name', 'Login', 'Phone', 'Role', 'Status', 'Created On'];
@@ -118,7 +137,7 @@ export default function Users() {
                 <span className={`text-xs font-semibold ${u.status ? 'text-emerald-700' : 'text-gray-500'}`}>{u.status ? 'Active' : 'Disabled'}</span>,
                 formatDate(u.createdAt),
               ]}
-              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id) && (u.id === me?.id || u.mayChange !== false))}
+              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id) && !(a.label === 'Approval PIN' && u.user_type === 1) && (u.id === me?.id || u.mayChange !== false))}
             />
           ))}
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No Users Found" />
@@ -245,6 +264,40 @@ export default function Users() {
             <div className="flex justify-end gap-2">
               <CancelButton onClick={() => setPwFor(null)} />
               <SubmitButton isLoading={pwSaving}>{pwSaving ? 'Saving...' : 'Change Password'}</SubmitButton>
+            </div>
+          </form>
+        )}
+      </Modal>
+      <Modal isOpen={Boolean(pinFor)} onClose={() => setPinFor(null)} title="Approval PIN" size="md">
+        {pinFor && (
+          <form onSubmit={savePin} className="space-y-4" autoComplete="off">
+            <p className="text-sm text-gray-600">
+              <b className="text-gray-950">{`${pinFor.user.firstName} ${pinFor.user.lastName}`.trim()}</b> types this PIN on a staff member's screen to approve a sale
+              below the minimum price. It works only while their role holds "Sell below minimum price".
+              {pinFor.user.hasApprovalPin ? ' A PIN is set now; a new one replaces it.' : ' No PIN is set.'}
+            </p>
+            <Field label="New PIN (4 to 8 digits)" required htmlFor="user-pin" error={pinFor.error}>
+              <input
+                id="user-pin"
+                type="password"
+                inputMode="numeric"
+                required
+                minLength={4}
+                maxLength={8}
+                autoComplete="new-password"
+                value={pinFor.pin}
+                onChange={(e) => setPinFor((p) => ({ ...p, pin: e.target.value.replace(/\D/g, ''), error: '' }))}
+                className={inputCls}
+              />
+            </Field>
+            <div className="flex justify-end gap-2">
+              {pinFor.user.hasApprovalPin && (
+                <button type="button" disabled={pinSaving} onClick={() => savePin(null, '')} className="mr-auto text-sm font-semibold text-red-600 hover:underline cursor-pointer">
+                  Remove PIN
+                </button>
+              )}
+              <CancelButton onClick={() => setPinFor(null)} />
+              <SubmitButton isLoading={pinSaving}>{pinSaving ? 'Saving...' : 'Save PIN'}</SubmitButton>
             </div>
           </form>
         )}

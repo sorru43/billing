@@ -1,8 +1,9 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, ArrowRightLeft, Box, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, ArrowRightLeft, Box, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
 } from 'lucide-react';
+import { api } from '../api.js';
 import { useAuth, Logo } from '../auth.jsx';
 import { useI18n, LanguageSelector } from '../i18n.jsx';
 
@@ -46,6 +47,8 @@ const MENU = [
     createKey: 'nav.new_quotation',
     createTitle: 'New Quotation',
   },
+  // sales below the minimum price waiting for an approver; `waiting` shows how many
+  { type: 'link', to: '/admin/price-approvals', icon: <CircleCheckBig size={16} />, key: 'nav.price_approvals', title: 'Pending Approvals', slug: 'sell_below_minimum', waiting: true },
   {
     type: 'collapsible',
     id: 'payments',
@@ -170,6 +173,21 @@ function Sidebar({ isOpen }) {
     return visible.filter((item, i) => item.type !== 'header' || (visible[i + 1] && visible[i + 1].type !== 'header'));
   }, [can]);
 
+  // How many sales below the minimum price wait for this approver: asked again on each page and every minute.
+  const approves = can('sell_below_minimum');
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!approves) return undefined;
+    const load = () => api.get('/price-approvals/count').then((r) => setWaiting(r.data.count)).catch(() => {});
+    load();
+    const timer = setInterval(load, 60000);
+    window.addEventListener('price-approvals-changed', load);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('price-approvals-changed', load);
+    };
+  }, [approves, pathname]);
+
   const activeGroup = items.find((i) => i.type === 'collapsible' && i.children.some((c) => pathname.startsWith(c.to)))?.id;
   const [open, setOpen] = useState({});
   useEffect(() => {
@@ -216,6 +234,9 @@ function Sidebar({ isOpen }) {
                     <span className={`ml-2 transition-opacity font-medium duration-300 whitespace-nowrap ${isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
                       {t(item.key, item.title)}
                     </span>
+                    {item.waiting && waiting > 0 && (
+                      <span className="ml-2 rounded-full bg-purple-600 px-1.5 text-[11px] font-semibold leading-5 text-white" data-testid="price-approvals-count">{waiting}</span>
+                    )}
                   </div>
                 </Link>
                 {isOpen && item.addPath && can(item.slug, 'create') && (

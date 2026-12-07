@@ -103,6 +103,9 @@ export default function QuotationView() {
   const open = OPEN_QUOTE.includes(q.status);
   const mayEdit = can('quotations', 'edit');
   const mayConvert = can('quotation_convert', 'view') && can('invoices', 'create');
+  // a price below the minimum holds it ('pending' until an approver decides, 'rejected' until its prices
+  // change): not printed, sent, approved or converted meanwhile
+  const held = q.priceApproval;
   const run = async (fn) => {
     setBusy(true);
     try {
@@ -135,27 +138,33 @@ export default function QuotationView() {
           <ArrowLeft size={16} /> Quotations
         </button>
         <div className="flex flex-wrap gap-2">
-          <a href={`/api/quotations/${id}/pdf`} target="_blank" rel="noopener" className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
-            <Download size={16} /> PDF
-          </a>
-          <button onClick={() => window.print()} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
-            <Printer size={16} /> Print
-          </button>
-          {mayEdit && (
+          {!held && (
+            <a href={`/api/quotations/${id}/pdf`} target="_blank" rel="noopener" className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
+              <Download size={16} /> PDF
+            </a>
+          )}
+          {!held && (
+            <button onClick={() => window.print()} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
+              <Printer size={16} /> Print
+            </button>
+          )}
+          {mayEdit && !held && (
             <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
               <Mail size={16} /> Email
             </button>
           )}
-          {mayEdit && q.status === 'draft' && (
+          {mayEdit && q.status === 'draft' && !held && (
             <button disabled={busy} onClick={markSent} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
               <Send size={16} /> Mark as sent
             </button>
           )}
           {mayEdit && open && (
             <>
-              <button disabled={busy} onClick={() => setDecide('approved')} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
-                <Check size={16} /> Approve
-              </button>
+              {!held && (
+                <button disabled={busy} onClick={() => setDecide('approved')} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
+                  <Check size={16} /> Approve
+                </button>
+              )}
               <button onClick={() => navigate(`/admin/quotations/edit/${id}`)} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
                 <Pencil size={16} /> Edit
               </button>
@@ -204,7 +213,15 @@ export default function QuotationView() {
           </p>
         )}
         {q.status === 'expired' && <p className="text-amber-800">Past its valid-until date. {isAdmin ? 'Extend it to use it again.' : 'An admin can extend it.'}</p>}
-        {mayConvert && q.convertProblem && open && <p className="text-gray-500">{q.convertProblem}.</p>}
+        {held && (
+          <p className={held === 'rejected' ? 'text-red-700' : 'text-purple-800'} data-testid="quote-price-approval">
+            {held === 'pending'
+              ? <><b>Pending approval.</b> A line is below the minimum price{q.approval?.requestedByName ? `; ${q.approval.requestedByName} asked for approval` : ''}{q.approval?.note ? `: "${q.approval.note}"` : ''}. It is not sent or converted until an approver decides.</>
+              : <><b>Price not approved</b>{q.approval?.decidedByName ? ` by ${q.approval.decidedByName}` : ''}{q.approval?.decisionNote ? `: "${q.approval.decisionNote}"` : ''}. Edit its prices to use it.</>}
+            {held === 'pending' && can('sell_below_minimum') && <> <Link to="/admin/price-approvals" className="font-semibold underline">Pending Approvals</Link></>}
+          </p>
+        )}
+        {mayConvert && q.convertProblem && open && !held && <p className="text-gray-500">{q.convertProblem}.</p>}
       </div>
 
       {/* on screen; on paper the compact print below replaces it */}

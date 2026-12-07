@@ -11,6 +11,7 @@ import MatrixGridModal from '../components/MatrixGridModal.jsx';
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
 import { ChromeContext } from '../components/Layout.jsx';
 import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
+import { BelowMinimumPopup } from '../components/BelowMinimum.jsx';
 import { LicenceNote } from '../components/Licences.jsx';
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 
@@ -1003,7 +1004,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
         const rise = new Map();
         for (const x of r.data) {
           (x.productId ? products : matrices).set(x.productId || x.matrixId, Number(x.price));
-          if (x.price > x.givenPrice && x.costBasis > 0) rise.set(x.productId || x.matrixId, Math.round((x.cost / x.costBasis - 1) * 1000) / 10);
+          if (x.price > x.givenPrice && x.risePercent > 0) rise.set(x.productId || x.matrixId, x.risePercent);
         }
         setCustPrices({ products, matrices, rise });
       })
@@ -1350,7 +1351,8 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
     goStep('payment');
   };
 
-  // ruleExtra: what the sales-rule popup adds when saving again (acknowledge / override / approvalId)
+  // ruleExtra: what the sales-rule popup adds when saving again (acknowledge / override / approvalId), and
+  // what the below-minimum popup adds (belowMinimum)
   const handleSave = async (overridePayment, ruleExtra = {}) => {
     const filled = validateInvoice();
     if (!filled) {
@@ -1375,9 +1377,11 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       if (isQuote) {
         const { terms, invoiceDate, dueDate, status, ...customer } = form;
         const quote = { ...customer, quoteDate: invoiceDate, validUntil: dueDate || null, terms, items: items.map(({ remember, ...it }) => it) };
+        if (ruleExtra.belowMinimum) quote.belowMinimum = ruleExtra.belowMinimum;
         const r = editing ? await api.put(`/quotations/${editId}`, quote) : await api.post('/quotations', quote);
+        setRuleRefusal(null);
         // the credit limit / licences / stock are only warnings on a quotation: the message lists them
-        const warned = (r.data.warnings || []).length + (r.data.stockShort || []).length > 0;
+        const warned = (r.data.warnings || []).length + (r.data.stockShort || []).length > 0 || r.data.priceApproval === 'pending';
         (warned ? toast.warn : toast.success)(r.message, { autoClose: warned ? 8000 : 3000 });
         navigate(can('quotations', 'view') ? `/admin/quotations/view/${r.data.id}` : '/admin');
         return;
@@ -1390,8 +1394,16 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
         navigate(`/admin/invoices/view/${editId}`);
         return;
       }
-      const { data } = await api.post('/invoices', { ...sent, ...ruleExtra });
+      const { data, message } = await api.post('/invoices', { ...sent, ...ruleExtra });
       setRuleRefusal(null);
+      if (data.status === 'pending_approval') {
+        // held for an approver: nothing to print or pay yet
+        toast.info(message, { autoClose: 7000 });
+        setPaymentModalOpen(false);
+        if (can('invoices', 'view')) navigate(`/admin/invoices/view/${data.id}`);
+        else startNext();
+        return;
+      }
       const kept = data.pricesRemembered;
       const pendingNote = data.pendingAmount > 0 ? `. ${money(data.pendingAmount)} is pending clearance: the invoice counts it once it clears` : '';
       toast.success(`Invoice ${data.invoiceNumber} created${kept ? `. ${kept} price${kept === 1 ? '' : 's'} saved as ${data.customerName}'s own` : ''}${pendingNote}`, { autoClose: pendingNote ? 7000 : 3000 });
@@ -1404,7 +1416,9 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       if (err.status === 409 && err.body?.problems?.length) {
         // a new save starts a fresh popup; saving again from the popup keeps its state (the request, the note)
         const fresh = !Object.keys(ruleExtra).length;
-        setRuleRefusal((old) => ({ body: err.body, sent, payment: activePayment, key: fresh || !old ? Date.now() : old.key }));
+        // extra: what the sales-rule popup already answered, sent again with the below-minimum popup's answer
+        const { belowMinimum, ...extra } = ruleExtra;
+        setRuleRefusal((old) => ({ body: err.body, sent, payment: activePayment, extra, key: fresh || !old ? Date.now() : old.key }));
         if (!fresh) toast.error(err.message);
         return;
       }
@@ -1907,9 +1921,23 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       />
       <SavedInvoiceModal saved={saved} money={money} onNext={startNext} />
       {/* a sales rule (credit limit) stopped the save: block / warn / admin approval */}
+      <BelowMinimumPopup
+        key={`low-${ruleRefusal?.key || 'none'}`}
+        refusal={ruleRefusal?.body?.belowMinimum ? ruleRefusal.body : null}
+        what={isQuote ? 'quotation' : 'invoice'}
+        resend={(extra, { pending }) => (pending && !isQuote
+          ? handleSave({ isNotPaid: true }, { ...ruleRefusal?.extra, ...extra, status: 'unpaid' })
+          : handleSave(ruleRefusal?.payment, { ...ruleRefusal?.extra, ...extra }))}
+        onClose={() => setRuleRefusal(null)}
+        lineLabel={(n) => {
+          const key = lines.filter((l) => l.product)[n - 1]?.key;
+          const at = key ? lines.findIndex((l) => l.key === key) : -1;
+          return at >= 0 ? at + 1 : n;
+        }}
+      />
       <SalesRulePopup
         key={ruleRefusal?.key || 'none'}
-        refusal={ruleRefusal?.body}
+        refusal={ruleRefusal?.body?.belowMinimum ? null : ruleRefusal?.body}
         sent={ruleRefusal?.sent}
         editId={editing ? editId : null}
         resend={(extra) => handleSave(ruleRefusal?.payment, extra)}
