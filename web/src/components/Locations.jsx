@@ -6,6 +6,10 @@ import { inputCls } from './ui.jsx';
 // The id the server gives a Location Manager with no location (locationScope.js NO_LOCATION).
 export const NO_LOCATION_ID = '00000000-0000-0000-0000-000000000000';
 
+// What each kind of location is called (REQ-18.05): a shop sells; a warehouse sells only when the admin
+// says so. The stored types stay 'shop' and 'warehouse'.
+export const LOCATION_TYPES = { shop: 'Selling (store)', warehouse: 'Warehouse' };
+
 // Turned-on warehouses and shops (server routes/locations.js /options), default first.
 export function useLocationOptions() {
   const [locations, setLocations] = useState([]);

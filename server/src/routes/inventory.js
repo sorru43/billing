@@ -61,9 +61,12 @@ r.get('/cards', requirePerm('inventory', 'view'), h(async (req, res) => {
     ...(prices ? { retailValue: Number(x.retail_value) } : {}),
     ...(cost ? { costValue: Number(x.cost_value) } : {}),
   });
+  // every turned-on location by name, for the transfer box: stock goes to locations they hold no card of
+  const locations = (await query(`SELECT id, name FROM locations WHERE status ORDER BY is_default DESC, lower(name)`)).rows;
   ok(res, {
     // someone tied to a location has one card, so no card for the lot
     cards: rows.filter((x) => x.id || !own).map(card),
+    locations,
     ownLocation: own,
     pricesPerLocation: perLocation,
   });
@@ -81,7 +84,8 @@ r.get('/filters', requirePerm('inventory', 'view'), h(async (req, res) => {
 
 // ---- goods -------------------------------------------------------------------------------------------
 const goodsFilters = z.object({
-  location: blankUuid,
+  // one card's location, or "all" (or blank) for the lot
+  location: z.string().uuid().or(z.literal('all')).or(z.literal('')).optional().transform((v) => (v && v !== 'all' ? v : null)),
   category: blankUuid,
   brand: blankUuid,
   matrix: blankUuid,

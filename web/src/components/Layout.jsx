@@ -1,8 +1,9 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, ArrowRightLeft, Box, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, ArrowRightLeft, Box, Boxes, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
 } from 'lucide-react';
+import { api } from '../api.js';
 import { useAuth, Logo } from '../auth.jsx';
 import { useI18n, LanguageSelector } from '../i18n.jsx';
 
@@ -83,6 +84,7 @@ const MENU = [
       { to: '/admin/vendors', key: 'nav.vendors', title: 'Vendors', slug: 'receiving' },
     ],
   },
+  { type: 'link', to: '/admin/inventory', icon: <Boxes size={16} />, key: 'nav.inventory', title: 'Inventory', slug: 'inventory' },
   {
     type: 'collapsible',
     id: 'locations',
@@ -91,7 +93,8 @@ const MENU = [
     title: 'Locations',
     children: [
       { to: '/admin/locations', key: 'nav.warehouses_shops', title: 'Warehouses & Shops', slug: 'locations' },
-      { to: '/admin/transfers', key: 'nav.transfers', title: 'Transfers', slug: 'transfers', addPath: '/admin/transfers/new' },
+      // waiting: a count of what waits there for this user (GET /transfers/notifications)
+      { to: '/admin/transfers', key: 'nav.transfers', title: 'Transfers', slug: 'transfers', addPath: '/admin/transfers/new', waiting: '/transfers/notifications' },
       { to: '/admin/stock', key: 'nav.stock_by_location', title: 'Stock by Location', slug: 'stock_locations' },
     ],
   },
@@ -170,6 +173,20 @@ function Sidebar({ isOpen }) {
     return visible.filter((item, i) => item.type !== 'header' || (visible[i + 1] && visible[i + 1].type !== 'header'));
   }, [can]);
 
+  // Stock on its way to this user's location and, for the admin, short receipts to resolve. Asked again
+  // on each page change, so the count follows what was just received or dispatched.
+  const [waiting, setWaiting] = useState({});
+  const seesTransfers = can('transfers');
+  useEffect(() => {
+    if (!seesTransfers) return;
+    api.get('/transfers/notifications')
+      .then((r) => setWaiting({ '/transfers/notifications': r.data.items.reduce((a, x) => a + x.count, 0) }))
+      .catch(() => {});
+  }, [seesTransfers, pathname]);
+  const waitingBadge = (n, testId) => (n > 0 ? (
+    <span data-testid={testId} className="ml-2 inline-flex min-w-5 justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-white">{n}</span>
+  ) : null);
+
   const activeGroup = items.find((i) => i.type === 'collapsible' && i.children.some((c) => pathname.startsWith(c.to)))?.id;
   const [open, setOpen] = useState({});
   useEffect(() => {
@@ -239,6 +256,7 @@ function Sidebar({ isOpen }) {
                   {item.icon}
                   <span className={`ml-2 transition-opacity duration-300 whitespace-nowrap font-medium ${isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
                     {t(item.key, item.title)}
+                    {!isExpanded && waitingBadge(item.children.reduce((a, c) => a + (waiting[c.waiting] || 0), 0), `nav-${item.id}-waiting`)}
                   </span>
                 </div>
                 {isOpen && <ChevronDown size={16} className={`transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`} />}
@@ -249,6 +267,7 @@ function Sidebar({ isOpen }) {
                     <div key={c.to} className="relative group/subitem">
                       <NavLink to={c.to} end={c.end} className={subLinkCls}>
                         <span>{t(c.key, c.title)}</span>
+                        {waitingBadge(waiting[c.waiting] || 0, 'nav-transfers-waiting')}
                       </NavLink>
                       {c.addPath && can(c.slug, 'create') && (
                         <Link to={c.addPath} className={addBtnCls('group-hover/subitem:opacity-100')} aria-label={`New ${t(c.key, c.title)}`}>
