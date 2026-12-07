@@ -155,6 +155,23 @@ describe('with "Transfers need Dispatched / Received" on', () => {
       assert.deepEqual(await stock(b), [8, 0, 8]);
     });
 
+    test('a draft changed and dispatched from the edit screen is dated the day it leaves, unless another date is typed', async () => {
+      const a = await product(9, wh);
+      const t = expectStatus(await draft(admin, wh, shop, [[a, 2]], { transferDate: daysAgo(3) }), 201).data;
+      // the edit screen sends the draft's own date back
+      const sent = expectStatus(await admin.put(`/transfers/${t.id}`, body(wh, shop, [[a, 3]], { transferDate: daysAgo(3) })), 200, 'edit and dispatch').data;
+      assert.deepEqual([sent.status, sent.totalQty, sent.transferDate], ['dispatched', 3, today()]);
+      const moved = (await srv.db.query(`SELECT created_at::date::text AS day FROM stock_movements WHERE product_id = $1 AND reason = 'transfer_dispatch'`, [a.id])).rows;
+      assert.equal(moved.length, 1, 'the stock left once');
+      const other = expectStatus(await draft(admin, wh, shop, [[a, 1]], { transferDate: daysAgo(3) }), 201).data;
+      const dated = expectStatus(await admin.put(`/transfers/${other.id}`, body(wh, shop, [[a, 1]], { transferDate: daysAgo(1) })), 200, 'another date typed').data;
+      assert.deepEqual([dated.status, dated.transferDate], ['dispatched', daysAgo(1)]);
+      // saved as a draft again, the date it had stays
+      const kept = expectStatus(await draft(admin, wh, shop, [[a, 1]], { transferDate: daysAgo(3) }), 201).data;
+      const again = expectStatus(await admin.put(`/transfers/${kept.id}`, { ...body(wh, shop, [[a, 2]], { transferDate: daysAgo(3) }), status: 'draft' }), 200, 'still a draft').data;
+      assert.deepEqual([again.status, again.transferDate], ['draft', daysAgo(3)]);
+    });
+
     test('dispatching a draft checks the sender\'s stock then, takes it, and dates it the day it leaves', async () => {
       const a = await product(2, wh);
       const t = expectStatus(await draft(admin, wh, shop, [[a, 5]], { transferDate: daysAgo(3) }), 201).data;

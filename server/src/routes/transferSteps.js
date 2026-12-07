@@ -74,8 +74,11 @@ async function saveTransfer(client, req, b, { existing = null, dispatch }) {
     return { productId: id, name: p.name, barcode: p.barcode || '', category: p.category || '', quantity: qty.get(id) };
   });
   const totalQty = items.reduce((a, it) => a + it.quantity, 0);
-  // a draft dispatched later is dated the day it leaves
-  const date = b.transferDate || (dispatch || !existing ? localDay() : String(existing.transfer_date).slice(0, 10));
+  // A draft dispatched later is dated the day it leaves. The edit screen sends back the date it loaded:
+  // the draft's own date coming back with a dispatch is not a date somebody chose for it.
+  const drafted = existing ? String(existing.transfer_date).slice(0, 10) : null;
+  const typed = dispatch && b.transferDate === drafted ? null : b.transferDate;
+  const date = typed || (dispatch || !existing ? localDay() : drafted);
   const status = dispatch ? 'dispatched' : 'draft';
   const { rows } = existing
     ? await client.query(
