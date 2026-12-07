@@ -358,3 +358,33 @@ test('a quotation works the same: set for all, then a later flavour asks', async
   await productPricesUnchanged();
   noProblems();
 });
+
+test('a price set for all is checked against each flavour\'s own minimum at save: the popup names only the lines below theirs', async () => {
+  // Mint costs 4 and Mango 9, so 8.00 for all is below the minimum on the Mango line only
+  const cat = await fx.category(api);
+  const made = expectStatus(await api.post('/matrices', {
+    name: 'MIP Mixed', category_id: cat.id, attr1_name: 'Flavour', attr1_values: ['Mint', 'Mango'], cost: 4, selling_price: 10, top_customer_price: 10, jobber_price: 10,
+    variants: [variant('Mint'), { ...variant('Mango'), cost: 9 }],
+  }), 201, 'create matrix').data;
+  const ids = Object.fromEntries(expectStatus(await api.get(`/matrices/${made.id}`), 200, 'matrix').data.variants.map((v) => [v.option1, v.id]));
+
+  await newInvoice('MIP Minimum Walk-in');
+  await add('MIP Mixed - Mint');
+  await add('MIP Mixed - Mango');
+  await price(0).fill('8');
+  await all(0).locator('input').check();
+  await pricesAre([8, 8]);
+  await page.getByRole('button', { name: /^Next/ }).click();
+  await page.getByRole('button', { name: /^Not Paid/ }).first().click();
+  await page.getByRole('button', { name: /^Done/ }).click();
+  const pop = page.getByTestId('below-minimum-popup');
+  await pop.waitFor();
+  const lines = await pop.getByTestId('below-minimum-lines').innerText();
+  assert.match(lines, /MIP Mixed - Mango[\s\S]*\$8\.00[\s\S]*\$9\.00/);
+  assert.doesNotMatch(lines, /Mint/, 'the Mint line is above its own minimum');
+  await pop.getByLabel(/Note/).fill('One price for the case');
+  await pop.getByRole('button', { name: 'Save below minimum' }).click();
+  await toast(page, /Invoice .* created/i);
+  assert.deepEqual((await saved('MIP Minimum Walk-in')).lines, [[ids.Mint, 1, 8], [ids.Mango, 1, 8]]);
+  noProblems();
+});

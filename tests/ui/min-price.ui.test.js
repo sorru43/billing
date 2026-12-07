@@ -212,8 +212,9 @@ test('Pending approval: staff save it, the invoice page says so and offers no pr
   for (const name of [/PDF/, /^Print$/, /Email/, /Mark as Paid/, /^Edit$/]) assert.equal(await staffPage.getByRole('button', { name }).or(staffPage.getByRole('link', { name })).count(), 0, `${name}`);
   assert.equal(await stockOf(), before - 1, 'the stock is held');
   await shot(staffPage, 'minprice-07-invoice-pending');
-  // the staff list shows it under its own tab
+  // staff find invoices by searching (REQ-14.02): it is under its own tab
   await staffPage.goto(`${srv.url}/admin/invoices`);
+  await staffPage.getByPlaceholder(/^Search by/).fill('Min UI Customer');
   await staffPage.getByRole('tab', { name: 'Pending approval' }).click();
   await staffPage.locator('tbody tr', { hasText: /pending approval/i }).first().waitFor();
   assert.equal(await staffPage.getByRole('link', { name: 'Pending Approvals' }).count(), 0, 'no menu entry for staff');
