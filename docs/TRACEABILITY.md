@@ -279,8 +279,8 @@ Added on the owner's instruction of 2026-12-05. Tests are in `api/invoice-cancel
 
 | ID | Status | Where | Tests / gap |
 |---|---|---|---|
-| REQ-17.01 | Missing | | |
-| REQ-17.02 | Missing | | |
+| REQ-17.01 | Done | `components/MatrixInvoicePrice.jsx` useMatrixInvoicePrice, MatrixPriceOption; `pages/InvoiceCreate.jsx` typePrice | ui/matrix-invoice-price "'Set price for all?' ticked: every flavour of that matrix on the invoice takes the price, nothing else does"; "'Set price for all?' left unticked: only the line that was changed takes the price"; "a user without 'change prices' never sees the option or the question"; "a saved customer: each line set for all is kept as their price like a typed one, product prices unchanged"; "a quotation works the same: set for all, then a later flavour asks" |
+| REQ-17.02 | Done | `components/MatrixInvoicePrice.jsx` useMatrixInvoicePrice | ui/matrix-invoice-price "a flavour added afterwards asks 'Use the price set for this matrix?': Yes takes it, No keeps its own price"; "more of a product already on the invoice does not ask, by search or by scan"; "with 'Set price for all?' ticked, a flavour that answered No stays out when the price is typed over"; "editing a saved invoice: nothing is remembered from its lines; a price typed now offers and asks as on a new one" |
 
 ## 18. Inventory page and two-step transfers
 

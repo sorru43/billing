@@ -25,6 +25,28 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **One branch per point**, each with its own tests, stacked in the order the sections are numbered so each pull request shows only its own change.
 
+## 2026-12-08 · Matrix prices on an invoice (REQ-17.01, 17.02)
+
+**Asked for** in client feedback point 8: changing one flavour's price on an invoice shows a small "Set price for all?" option, ticked sets every flavour of that matrix on the invoice, this invoice only; a different flavour added later asks "Use the price set for this matrix?", more of the same product doesn't.
+
+**Screen behaviour only.** The server learns nothing new: the lines are saved with their prices as typed prices always were, and no product or matrix price is written. Everything lives in `components/MatrixInvoicePrice.jsx` (a hook and the small option under the price box); the invoice screen gains a few lines. Rejected: a matrix price stored on the invoice, which would add a column and a rule for something that only matters while the lines are being built.
+
+**Where the option shows.** Under the price of the line that was last typed on, while at least one other line of the same matrix is on the invoice. Ticked, the other lines take the price, and follow it while it is typed over. Unticked again, they go back to the prices they had before the tick. A price typed on another line of the matrix moves the option to that line, unticked. A product outside any matrix, or a flavour alone on the invoice, shows nothing.
+
+**Every line is priced as if it were typed.** "Set price for all?", and Yes on the question, put the price on each line through the screen's one "a price was typed on this line" function, so a check made on a typed price applies to each line set this way.
+
+**The price set for a matrix** is the price on the line it was typed on, for as long as that line holds a typed price; it is the price whether or not "Set price for all?" was ticked, so a flavour added to a single repriced flavour asks too. Removing that line, or picking another product on it, ends it. Rejected: counting only a ticked price, which would never ask in the commonest order of work (one flavour, change its price, add the next).
+
+**The question** is asked on the new line itself, with the price and Yes / No, not in a popup: a popup would stop a run of scans, and the grid can add several flavours at once, each of which asks on its own line. Yes sets the price; No keeps the line's normal price (the customer's own, else the price level), and the line stays out if the ticked price is typed over later. It is asked for a line added by search, by scan or from the matrix grid. It is not asked when the new line's normal price already equals the price set, nor for more of a product already on the invoice, which only raises that line's quantity.
+
+**The customer's own prices** follow what a typed price does today, line by line: with a saved customer each line set this way shows "Keep as their price", ticked, and can be unticked on its own. Saved so, the existing rule applies: when every flavour of the matrix on the invoice went at one price it is kept as the customer's price for the matrix item, otherwise per flavour.
+
+**Editing a saved invoice.** The price set for a matrix is not rebuilt from the saved lines: a saved line does not say whether its price was typed, set for all or simply the price of the day, and guessing from equal prices would ask about a price nobody set. On the edit screen a price typed now offers and asks exactly as on a new invoice. The same holds for an invoice made from a quotation.
+
+**Quotations** use the same screen and behave the same; a quotation never remembers customer prices, as before.
+
+**Who.** Only someone who may change prices on invoices (`invoice_prices`); for anyone else the price box is locked and neither the option nor the question is shown.
+
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 
 **Asked for** by the owner: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". This replaces "Deleting an invoice puts its stock back", decided earlier at Module 8 close-out and never released.
