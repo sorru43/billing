@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { api } from '../api.js';
@@ -18,19 +18,24 @@ export function useList(endpoint, key, filters = []) {
   const [meta, setMeta] = useState({});
   const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 10, totalPages: 0 });
   const [loading, setLoading] = useState(true);
+  // Answers can come back out of order (a filter changed while the first load is still out): only the
+  // answer to the latest request is shown, or an older one would overwrite the list the URL asks for.
+  const latest = useRef(0);
 
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     setLoading(true);
     try {
       const { data } = await api.get(endpoint, { search: debounced, limit, page, ...Object.fromEntries(JSON.parse(extraKey)) });
+      if (asked !== latest.current) return;
       const { [key]: list, pagination: p, ...rest } = data;
       setRows(list || []);
       setPagination(p);
       setMeta(rest);
     } catch (e) {
-      toast.error(e.message);
+      if (asked === latest.current) toast.error(e.message);
     } finally {
-      setLoading(false);
+      if (asked === latest.current) setLoading(false);
     }
   }, [endpoint, key, debounced, limit, page, extraKey]);
 
