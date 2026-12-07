@@ -6,10 +6,14 @@
 // invoice/receiving. Nothing a person pays is ever dropped.
 //
 // Customer payments by a method that needs clearing (cheque, wire, ACH: setting payments.clearanceMethods)
-// are saved as 'pending' and settle nothing until clearPayment(). Each cleared customer payment
-// records what it paid in payment_allocations, so bouncing it later takes back exactly that.
+// are saved as 'pending' and settle nothing until clearPayment(); a cheque taken to the bank is 'deposited'
+// on the way, and still settles nothing. Each cleared customer payment records what it paid in
+// payment_allocations, so bouncing it later takes back exactly that.
 // A customer's "bills" are their invoices plus customer_adjustments (money owed that is not an
 // invoice, e.g. a bounced cheque whose invoice was already archived).
+//
+// A cheque we give a vendor pays its receivings when it is handed over and then waits like a customer's
+// (pending, deposited, cleared or bounced): vendorCheques.js. A bounce takes back what it paid.
 //
 // Every function takes a pg client that is already inside a transaction.
 
@@ -25,7 +29,15 @@ export const round2 = (n) => Math.round(Number(n) * 100) / 100;
 export const CUSTOMER_METHODS = ['cash', 'check', 'zelle', 'bank_transfer', 'ach', 'card', 'other'];
 // An ACH can come back from the bank like a cheque, so it waits for clearing too (unless Settings says not).
 export const DEFAULT_CLEARANCE = ['check', 'bank_transfer', 'ach'];
-export const PAYMENT_STATUSES = ['pending', 'cleared', 'bounced', 'cancelled'];
+export const PAYMENT_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'];
+// Not in the bank yet: a payment in one of these pays nothing. WAITING_SQL follows a status column.
+export const WAITING_STATUSES = ['pending', 'deposited'];
+export const WAITING_SQL = `IN ('pending', 'deposited')`;
+export const isWaiting = (status) => WAITING_STATUSES.includes(status);
+// A customer's cheque to take to the bank: still pending, and the date written on it (else the day it was
+// received) has come. `p`: the customer_payments alias; `day`: the bind parameter of the store's day.
+export const chequeToDepositSql = (p, day) =>
+  `${p}.status = 'pending' AND ${p}.payment_method IN ('check', 'cheque') AND coalesce(${p}.cheque_date, ${p}.payment_date) <= ${day}::date`;
 // Older screens and rows say "cheque" / "bank".
 export const normalizeMethod = (m) => ({ cheque: 'check', bank: 'bank_transfer', wire: 'bank_transfer' })[m] || m;
 
@@ -70,7 +82,7 @@ const SIDES = {
   },
 };
 
-const billStatus = (paid, total) => (paid >= total && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid');
+export const billStatus = (paid, total) => (paid >= total && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid');
 
 // The permanent sales record of an archived (deleted) invoice: `delta` more (or, negative, less) is paid on it.
 async function moveSaleRecord(client, invoiceId, delta) {
@@ -216,10 +228,10 @@ export async function receiveCustomerPayment(client, {
   return { payment, applied, creditAdded: leftover, creditBalance: round2(Number(customer.credit_balance) + leftover), pending: false };
 }
 
-// Pending payments taken against one invoice (cheques / wires not cleared yet).
+// Payments taken against one invoice that have not cleared yet (cheques / wires, deposited or not).
 export async function pendingOnInvoice(db, invoiceId) {
   const { rows } = await db.query(
-    `SELECT coalesce(sum(amount), 0) AS amount FROM customer_payments WHERE invoice_id = $1 AND status = 'pending'`,
+    `SELECT coalesce(sum(amount), 0) AS amount FROM customer_payments WHERE invoice_id = $1 AND status ${WAITING_SQL}`,
     [invoiceId],
   );
   return round2(rows[0].amount);
@@ -287,11 +299,27 @@ async function lockPayment(client, id) {
   return (await client.query(`SELECT * FROM customer_payments WHERE id = $1 FOR UPDATE`, [id])).rows[0] || null;
 }
 
-// A pending cheque / wire is now in the bank: it settles like a normal payment from here.
+// The day a pending cheque went to the bank: it becomes 'deposited', and still pays nothing until it
+// clears. A blank day takes it back to pending (marked by mistake).
+export async function depositPayment(client, paymentId, { depositedAt, userId }) {
+  const p = await lockPayment(client, paymentId);
+  if (!p) return fail(404, 'Payment not found');
+  if (!isWaiting(p.status)) return fail(409, `${p.payment_number} is already ${p.status}`);
+  if (depositedAt && depositedAt > localDay()) return { ...fail(422, 'The deposit date cannot be in the future'), field: true };
+  if (depositedAt && depositedAt < String(p.payment_date).slice(0, 10)) {
+    return { ...fail(422, 'The deposit date cannot be before the payment was received'), field: true };
+  }
+  const to = depositedAt ? 'deposited' : 'pending';
+  await client.query(`UPDATE customer_payments SET status = $1, deposited_at = $2 WHERE id = $3`, [to, depositedAt, p.id]);
+  await logStatus(client, p.id, p.status, to, depositedAt ? `Deposited ${depositedAt}` : 'Deposit date removed', userId);
+  return { payment: { ...p, status: to, deposited_at: depositedAt } };
+}
+
+// A pending or deposited cheque / wire is now in the bank: it settles like a normal payment from here.
 export async function clearPayment(client, paymentId, { clearedAt, userId, note = '' }) {
   const p = await lockPayment(client, paymentId);
   if (!p) return fail(404, 'Payment not found');
-  if (p.status !== 'pending') return fail(409, `${p.payment_number} is already ${p.status}`);
+  if (!isWaiting(p.status)) return fail(409, `${p.payment_number} is already ${p.status}`);
   const dateError = actionDateError(p, clearedAt, 'cleared');
   if (dateError) return fail(422, dateError);
   const amount = round2(p.amount);
@@ -317,7 +345,7 @@ export async function clearPayment(client, paymentId, { clearedAt, userId, note 
     unapplied = round2(amount - take);
   }
   await client.query(`UPDATE customer_payments SET status = 'cleared', cleared_at = $1 WHERE id = $2`, [clearedAt, p.id]);
-  await logStatus(client, p.id, 'pending', 'cleared', note, userId);
+  await logStatus(client, p.id, p.status, 'cleared', note, userId);
   return { payment: { ...p, status: 'cleared', cleared_at: clearedAt }, applied, creditAdded, unapplied };
 }
 
@@ -432,7 +460,7 @@ async function undoClearedPayment(client, p, { date, userId, label }) {
 }
 
 // Bounce (cheque returned / wire rejected) or cancel (entered by mistake) a payment.
-// From pending nothing was settled, so only the status changes. From cleared (admin only) the money
+// From pending or deposited nothing was settled, so only the status changes. From cleared (admin only) the money
 // is taken back (undoClearedPayment). An optional bounce charge is added as a debit adjustment.
 export async function reversePayment(client, paymentId, { to, date, reason = '', userId, isAdmin, bounceCharge = 0 }) {
   const p = await lockPayment(client, paymentId);
@@ -578,13 +606,38 @@ export async function unpayReceiving(client, receivingId, { date, userId }) {
        `Receiving ${rcv.receiving_number} marked unpaid: payment reversed`, rcv.id, userId || null],
     );
   }
+  // A cheque not cleared yet that now pays nothing is cancelled with it, so it is not waited for (and
+  // cannot be taken back a second time by its own status).
+  const { rows: gone } = await client.query(
+    `SELECT p.id, p.status FROM vendor_payments p
+      WHERE p.id = ANY($1::uuid[]) AND p.status ${WAITING_SQL}
+        AND NOT EXISTS (SELECT 1 FROM vendor_payment_allocations a WHERE a.payment_id = p.id AND a.amount > a.reversed)
+      FOR UPDATE OF p`,
+    [parts.map((a) => a.payment_id)],
+  );
+  const note = `Receiving ${rcv.receiving_number} marked unpaid`;
+  for (const p of gone) {
+    await client.query(`UPDATE vendor_payments SET status = 'cancelled', bounced_at = $1, bounce_reason = $2 WHERE id = $3`, [date, note, p.id]);
+    await client.query(
+      `INSERT INTO vendor_payment_status_log (payment_id, from_status, to_status, note, changed_on, changed_by) VALUES ($1,$2,'cancelled',$3,$4,$5)`,
+      [p.id, p.status, note, date, userId || null],
+    );
+  }
   return { owed: paid, reversed: cash, toCredit };
 }
 
-// Money paid to a vendor. Same rules as customers (no clearance on this side yet).
+// A vendor payment by cheque starts as pending, dated as written on it (else the day it was given); any
+// other payment is cleared at once. The values for vendor_payments status and cheque_date.
+export const isCheque = (method) => ['check', 'cheque'].includes(String(method));
+export const vendorChequeStart = (method, date, chequeDate) => (isCheque(method) ? ['pending', chequeDate || date] : ['cleared', null]);
+
+// Money paid to a vendor. Same rules as customers, except that a cheque pays its receivings at once and
+// its status is followed afterwards (vendorCheques.js).
 // onlyAt: a location's id when staff tied to it pay. The payment then goes to that one receiving at
 // their location and no further: no other location's receivings, no credit on account.
-export async function payVendor(client, { vendorId, amount, method, date, reference = '', notes = '', userId, receivingId, onlyAt = null }) {
+export async function payVendor(client, {
+  vendorId, amount, method, date, reference = '', notes = '', userId, receivingId, onlyAt = null, chequeDate = null,
+}) {
   const vendor = await lockOwner(client, 'vendor', vendorId);
   if (!vendor) return { error: 'Vendor not found', status: 404 };
   if (receivingId) {
@@ -602,9 +655,11 @@ export async function payVendor(client, { vendorId, amount, method, date, refere
   }
   const seq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
   const { rows } = await client.query(
-    `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [`VPAY_${String(seq).padStart(6, '0')}`, vendor.id, vendor.name, round2(amount), date, method, reference, notes, receivingId || null, userId || null],
+    `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by,
+                                  status, cheque_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [`VPAY_${String(seq).padStart(6, '0')}`, vendor.id, vendor.name, round2(amount), date, method, reference, notes, receivingId || null, userId || null,
+     ...vendorChequeStart(method, date, chequeDate)],
   );
   const { applied, leftover } = await settle(client, 'vendor', vendor.id, amount, receivingId, Boolean(onlyAt));
   await recordVendorAllocations(client, rows[0].id, applied, leftover, userId);

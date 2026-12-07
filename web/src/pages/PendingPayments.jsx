@@ -13,13 +13,14 @@ const filterCls = 'border border-gray-300 rounded-md px-3 py-2 bg-white text-gra
 const th = 'px-3 py-3 text-left border-b border-gray-100 whitespace-nowrap';
 const td = 'px-3 py-2 text-sm text-gray-600 font-medium';
 
-// Pending Payments: cheques / wires received but not in the bank yet (role permission "Payment
-// clearance"). Oldest first. Mark Cleared / Mark Bounced per row, or tick several and clear them with one
-// date (after the bank statement comes in).
+// Pending Payments: cheques / wires received but not cleared yet, deposited or not (role permission
+// "Payment clearance"). Oldest first. Mark Deposited / Cleared / Bounced per row, or tick several and clear
+// them with one date (after the bank statement comes in). "To deposit today" is the list behind the
+// reminder: cheques still pending whose date has come.
 export default function PendingPayments() {
   const money = useMoney();
   const { t } = useI18n();
-  const list = useList('/payments/pending', 'payments', ['from', 'until', 'method', 'olderThan']);
+  const list = useList('/payments/pending', 'payments', ['from', 'until', 'method', 'olderThan', 'toDeposit']);
   const [picked, setPicked] = useState({}); // id -> payment
   const reload = () => {
     setPicked({});
@@ -89,6 +90,15 @@ export default function PendingPayments() {
             </option>
           ))}
         </select>
+        <label className="flex items-center gap-1.5 text-sm text-gray-700 whitespace-nowrap cursor-pointer">
+          <input
+            type="checkbox"
+            checked={list.filter('toDeposit') === '1'}
+            onChange={(e) => list.setFilter('toDeposit', e.target.checked ? '1' : '')}
+            className="h-4 w-4 accent-purple-600"
+          />
+          {t('pay.to_deposit', 'To deposit today')}
+        </label>
       </ListToolbar>
 
       <div className="w-full rounded-lg border border-gray-100 overflow-x-auto">

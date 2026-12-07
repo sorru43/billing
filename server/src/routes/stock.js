@@ -3,13 +3,14 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, likeEscape, blankUuid, conditions } from '../http.js';
-import { LOCATION_ALERT_SQL, moveStock } from '../stock.js';
+import { LOCATION_ALERT_SQL, adjustReasons, moveStock } from '../stock.js';
+import { barcodeVariants } from '../barcodeLookup.js';
 import { toCsv } from '../pdf.js';
 import { stockScope, ownLocation } from '../locationScope.js';
 
 // Stock by Location (Module 8): every active product against the turned-on locations, with a Total of
 // the columns shown. Someone who sees one location (locationScope.js) gets only its column.
-// Also stock adjustments: a signed change at one location with a reason, never below zero.
+// Also counting stock: the new count of products at a location, with a reason and a note.
 const r = Router();
 
 const filters = z.object({
@@ -148,51 +149,134 @@ r.get('/export', requirePerm('stock_locations', 'view'), h(async (req, res) => {
   res.send('\ufeff' + csv);
 }));
 
-const CHANGE = 'Type how many to add (+) or take off (−)';
-const adjustSchema = z.object({
-  productId: z.string({ message: 'Select a product' }).uuid('Select a product'),
-  locationId: z.string({ message: 'Choose a location' }).uuid('Choose a location'),
-  // a number, or a whole number typed as text; anything else (true, "", "3abc") is refused, not coerced
-  change: z.preprocess(
-    (v) => (typeof v === 'string' && /^\s*[+-]?\d+\s*$/.test(v) ? Number(v) : v),
-    z.number({ message: CHANGE }).int('Whole numbers only').min(-1e6).max(1e6).refine((v) => v !== 0, CHANGE),
-  ),
-  reason: z.string({ message: 'Say why the stock changes' }).trim().min(1, 'Say why the stock changes').max(500),
-});
+// ---- counting stock (REQ-15) -------------------------------------------------------------------------
+const OWN_ONLY = 'You can only count stock at your own location';
 
-r.post('/adjust', requirePerm('stock_adjustments', 'create'), h(async (req, res) => {
-  const b = validate(adjustSchema, req.body, res);
+// The products a stock take can add: active ones by name or barcode, with what the location holds now.
+r.get('/count/products', requirePerm('stock_adjustments', 'create'), h(async (req, res) => {
+  const b = validate(z.object({
+    locationId: z.string({ message: 'Choose a location' }).uuid('Choose a location'),
+    q: z.string().trim().max(100).optional().default(''),
+  }), req.query, res);
   if (!b) return;
   const own = ownLocation(req);
-  if (own && own !== b.locationId) return fail(res, 403, 'You can only adjust stock at your own location');
-  const result = await tx(async (client) => {
-    // the product, then its row at the location: the order every stock change locks in
-    const p = (await client.query(`SELECT id, name FROM products WHERE id = $1 FOR UPDATE`, [b.productId])).rows[0];
-    if (!p) return { status: 404, message: 'Product not found' };
-    const loc = (await client.query(`SELECT id, name, status FROM locations WHERE id = $1`, [b.locationId])).rows[0];
-    if (!loc || !loc.status) return { errors: { locationId: 'Choose a location that is turned on' } };
-    const before = (await client.query(
-      `SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2 FOR UPDATE`, [p.id, loc.id],
-    )).rows[0]?.quantity ?? 0;
-    if (b.change < 0 && before + b.change < 0) {
-      return { errors: { change: `Only ${Math.max(before, 0)} of "${p.name}" at ${loc.name}: the stock can't go below zero` } };
-    }
-    const after = await moveStock(client, {
-      productId: p.id, locationId: loc.id, delta: b.change, reason: 'adjustment', ref: { type: 'adjustment' }, userId: req.user.id, note: b.reason,
-    });
-    const total = (await client.query(`SELECT quantity FROM products WHERE id = $1`, [p.id])).rows[0].quantity;
-    return { name: p.name, loc, before, after, total };
+  if (own && own !== b.locationId) return fail(res, 403, OWN_ONLY);
+  const codes = barcodeVariants(b.q);
+  const { rows } = await query(
+    `SELECT p.id, p.name, p.barcode, coalesce(s.quantity, 0) AS quantity
+       FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id
+       LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1
+      WHERE p.status AND (p.matrix_id IS NULL OR m.status) AND ($2 = '' OR p.name ILIKE $3 OR p.barcode = ANY($4::text[]))
+      ORDER BY (p.barcode = ANY($4::text[])) DESC NULLS LAST, lower(p.name), p.id LIMIT 15`,
+    [b.locationId, b.q, likeEscape(b.q), codes],
+  );
+  // exact: the barcode typed or scanned is this product's, so the screen adds it without a pick
+  ok(res, rows.map((p) => ({ id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, exact: Boolean(p.barcode && codes.includes(p.barcode)) })));
+}));
+
+const COUNT = 'Type the count: a whole number, 0 or more';
+const RELOAD = 'Reload the stock and count again';
+// a number, or a whole number typed as text; anything else (true, "", "3 boxes") is refused, not coerced
+const counted = z.preprocess(
+  (v) => (typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : v),
+  z.number({ message: COUNT }).int(COUNT).min(0, COUNT).max(1e6, 'At most 1,000,000'),
+);
+const countSchema = z.object({
+  lines: z.array(z.object({
+    productId: z.string({ message: 'Select a product' }).uuid('Select a product'),
+    locationId: z.string({ message: 'Choose a location' }).uuid('Choose a location'),
+    count: counted,
+    // what the screen showed when the count was typed (below zero after out-of-stock selling)
+    seen: z.number({ message: RELOAD }).int(RELOAD),
+    // both are needed only on a line that changes the stock
+    reasonKey: z.string().trim().max(80).optional().default(''),
+    note: z.string().trim().max(500, 'At most 500 characters').optional().default(''),
+  }), { message: 'Add at least one product' }).min(1, 'Add at least one product').max(500, 'At most 500 products in one save'),
+});
+
+// Sets what locations hold to the numbers counted: one line (Stock by Location, the product page) or a
+// whole stock take, saved together or not at all. The count is the truth, but only against the stock the
+// screen showed: when a sale or another change got in between, nothing is saved and the screen gets the
+// new figures to check (409, `changed`). Each line that differs from the stock is its own stock movement,
+// with its reason and note; a line that confirms the stock writes nothing and needs neither.
+r.post('/count', requirePerm('stock_adjustments', 'create'), h(async (req, res) => {
+  const b = validate(countSchema, req.body, res);
+  if (!b) return;
+  const own = ownLocation(req);
+  if (own && b.lines.some((l) => l.locationId !== own)) return fail(res, 403, OWN_ONLY);
+  const errors = {};
+  const reasons = new Map((await adjustReasons()).map((x) => [x.key, x]));
+  const listed = new Set();
+  b.lines.forEach((l, i) => {
+    const key = `${l.productId} ${l.locationId}`;
+    if (listed.has(key)) errors[`lines.${i}.productId`] = 'This product is on the list twice';
+    listed.add(key);
+    if (l.count === l.seen) return;
+    if (!reasons.has(l.reasonKey)) errors[`lines.${i}.reasonKey`] = l.reasonKey ? 'Choose a reason from the list' : 'Choose a reason';
+    if (!l.note) errors[`lines.${i}.note`] = 'Add a note: say what happened';
   });
-  if (result.status) return fail(res, result.status, result.message);
+  if (Object.keys(errors).length) return fail(res, 422, 'Please fix the highlighted fields', errors);
+
+  const productIds = [...new Set(b.lines.map((l) => l.productId))].sort();
+  const locationIds = [...new Set(b.lines.map((l) => l.locationId))];
+  const result = await tx(async (client) => {
+    // every product in id order, then their rows at the locations: the order every stock change locks in
+    const products = new Map((await client.query(
+      `SELECT id, name FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [productIds],
+    )).rows.map((p) => [p.id, p]));
+    const locations = new Map((await client.query(
+      `SELECT id, name, status FROM locations WHERE id = ANY($1::uuid[])`, [locationIds],
+    )).rows.map((l) => [l.id, l]));
+    const held = new Map((await client.query(
+      `SELECT product_id, location_id, quantity FROM product_stock
+        WHERE product_id = ANY($1::uuid[]) AND location_id = ANY($2::uuid[]) ORDER BY product_id, location_id FOR UPDATE`,
+      [productIds, locationIds],
+    )).rows.map((s) => [`${s.product_id} ${s.location_id}`, s.quantity]));
+    const bad = {};
+    b.lines.forEach((l, i) => {
+      if (!products.has(l.productId)) bad[`lines.${i}.productId`] = 'This product no longer exists';
+      else if (!locations.get(l.locationId)?.status) bad[`lines.${i}.locationId`] = own ? 'Your location is turned off: ask office staff' : 'Choose a location that is turned on';
+    });
+    if (Object.keys(bad).length) return { errors: bad };
+    const lines = b.lines.map((l, line) => ({
+      ...l, line, name: products.get(l.productId).name, locationName: locations.get(l.locationId).name,
+      before: held.get(`${l.productId} ${l.locationId}`) ?? 0,
+    }));
+    const changed = lines.filter((l) => l.before !== l.seen);
+    if (changed.length) return { changed };
+    for (const l of lines) {
+      if (l.count === l.before) continue;
+      await moveStock(client, {
+        productId: l.productId, locationId: l.locationId, delta: l.count - l.before, reason: 'adjustment', ref: { type: 'adjustment' },
+        userId: req.user.id, note: l.note, adjustReason: reasons.get(l.reasonKey),
+      });
+    }
+    const totals = new Map((await client.query(`SELECT id, quantity FROM products WHERE id = ANY($1::uuid[])`, [productIds])).rows.map((p) => [p.id, p.quantity]));
+    return { lines, totals };
+  });
   if (result.errors) return fail(res, 422, 'Please fix the highlighted fields', result.errors);
+  if (result.changed) {
+    const [first] = result.changed;
+    return res.status(409).json({
+      success: false,
+      message: b.lines.length === 1
+        ? `The stock of ${first.name} at ${first.locationName} changed to ${first.before} meanwhile. Nothing was saved: check the count and save again.`
+        : `The stock of ${result.changed.length === 1 ? '1 product' : `${result.changed.length} products`} changed while you were counting. Nothing was saved: check the lines marked and save again.`,
+      changed: result.changed.map((l) => ({ line: l.line, productId: l.productId, locationId: l.locationId, quantity: l.before })),
+    });
+  }
   // the product total counts every location: not for someone who sees one (stockScope)
   const scoped = Boolean(await stockScope(req));
-  ok(
-    res,
-    { productId: b.productId, locationId: result.loc.id, locationName: result.loc.name, before: result.before, quantity: result.after, ...(scoped ? {} : { total: result.total }) },
-    `${result.name} at ${result.loc.name}: ${result.before} → ${result.after}`,
-    201,
-  );
+  const lines = result.lines.map((l) => ({
+    productId: l.productId, name: l.name, locationId: l.locationId, locationName: l.locationName, before: l.before, quantity: l.count,
+    ...(scoped ? {} : { total: result.totals.get(l.productId) }),
+  }));
+  const moved = lines.filter((l) => l.before !== l.quantity).length;
+  const one = lines.length === 1 ? lines[0] : null;
+  const message = one
+    ? (moved ? `${one.name} at ${one.locationName}: ${one.before} → ${one.quantity}` : `${one.name} at ${one.locationName}: still ${one.quantity}, nothing changed`)
+    : `Stock take saved: ${moved} of ${lines.length} counts changed the stock`;
+  ok(res, { lines, moved }, message, moved ? 201 : 200);
 }));
 
 export default r;

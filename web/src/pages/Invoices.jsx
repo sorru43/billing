@@ -13,6 +13,7 @@ import MarkPaidModal from '../components/MarkPaidModal.jsx';
 import { InvoicePaymentBadge } from '../components/PaymentMethods.jsx';
 import { useI18n } from '../i18n.jsx';
 import { CancelInvoiceModal, useCancelWindows } from '../components/CancelInvoice.jsx';
+import { SearchFirst, searchTooShort } from '../components/SearchFirst.jsx';
 
 const ACCESS_NOTE = { requested: 'Access requested', declined: 'Request declined' };
 
@@ -116,6 +117,8 @@ export default function Invoices() {
   const mayCancel = useCancelWindows(list.rows);
 
   const isAdmin = user?.user_type === 1;
+  // without "See full invoice and customer lists" nothing is listed until enough is typed
+  const searchFirst = !can('full_lists') && searchTooShort(list.search);
 
   const setStatus = async (inv, status) => {
     if (status === 'unpaid' && !confirmUnpaidInvoice(inv.invoiceNumber)) return;
@@ -204,52 +207,57 @@ export default function Invoices() {
           </div>
         )}
       </ListToolbar>
-      <Table headers={headers}>
-        {!list.loading &&
-          list.rows.map((inv, i) => (
-            <Row
-              key={inv.id}
-              index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
-              row={inv}
-              columns={
-                inv.locked
-                  ? [
-                      <span className="font-semibold text-gray-700 flex items-center gap-1">
-                        <Lock size={12} className="text-gray-400" /> {inv.invoiceNumber}
-                      </span>,
-                      <Avatar name={inv.customerName} />,
-                      <span className="text-gray-400">—</span>,
-                      <span>
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-xs font-medium bg-gray-100 text-gray-600">
-                          <Lock size={11} /> Locked
-                        </span>
-                        {ACCESS_NOTE[inv.accessRequest] && (
-                          <span className={`block text-[11px] mt-0.5 ${inv.accessRequest === 'declined' ? 'text-red-600' : 'text-amber-700'}`}>
-                            {ACCESS_NOTE[inv.accessRequest]}
-                          </span>
-                        )}
-                      </span>,
-                      formatDate(inv.createdAt),
-                    ]
-                  : [
-                      <Link to={`/admin/invoices/view/${inv.id}`} className="text-purple-600 font-semibold">
-                        {inv.invoiceNumber}
-                      </Link>,
-                      <Avatar name={inv.customerName} sub={inv.customerEmail} />,
-                      <span className="text-gray-950">{money(inv.total)}</span>,
-                      <span className="flex flex-col items-start gap-1">
-                        <StatusBadge status={inv.status} />
-                        <InvoicePaymentBadge inv={inv} />
-                      </span>,
-                      formatDate(inv.createdAt),
-                    ]
-              }
-              actions={actions(inv)}
-            />
-          ))}
-        <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No records found" />
-      </Table>
-      <Pagination pagination={list.pagination} onPage={list.setPage} />
+      {searchFirst && <SearchFirst what="an invoice" by="the invoice number or the customer's name, phone or address" />}
+      {!searchFirst && (
+        <>
+          <Table headers={headers}>
+            {!list.loading &&
+              list.rows.map((inv, i) => (
+                <Row
+                  key={inv.id}
+                  index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
+                  row={inv}
+                  columns={
+                    inv.locked
+                      ? [
+                          <span className="font-semibold text-gray-700 flex items-center gap-1">
+                            <Lock size={12} className="text-gray-400" /> {inv.invoiceNumber}
+                          </span>,
+                          <Avatar name={inv.customerName} />,
+                          <span className="text-gray-400">—</span>,
+                          <span>
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-xs font-medium bg-gray-100 text-gray-600">
+                              <Lock size={11} /> Locked
+                            </span>
+                            {ACCESS_NOTE[inv.accessRequest] && (
+                              <span className={`block text-[11px] mt-0.5 ${inv.accessRequest === 'declined' ? 'text-red-600' : 'text-amber-700'}`}>
+                                {ACCESS_NOTE[inv.accessRequest]}
+                              </span>
+                            )}
+                          </span>,
+                          formatDate(inv.createdAt),
+                        ]
+                      : [
+                          <Link to={`/admin/invoices/view/${inv.id}`} className="text-purple-600 font-semibold">
+                            {inv.invoiceNumber}
+                          </Link>,
+                          <Avatar name={inv.customerName} sub={inv.customerEmail} />,
+                          <span className="text-gray-950">{money(inv.total)}</span>,
+                          <span className="flex flex-col items-start gap-1">
+                            <StatusBadge status={inv.status} />
+                            <InvoicePaymentBadge inv={inv} />
+                          </span>,
+                          formatDate(inv.createdAt),
+                        ]
+                  }
+                  actions={actions(inv)}
+                />
+              ))}
+            <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No records found" />
+          </Table>
+          <Pagination pagination={list.pagination} onPage={list.setPage} />
+        </>
+      )}
       <EmailInvoiceModal invoice={emailing} onClose={() => setEmailing(null)} />
       <CancelInvoiceModal invoice={cancelling} onClose={() => setCancelling(null)} onDone={list.reload} />
       <MarkPaidModal

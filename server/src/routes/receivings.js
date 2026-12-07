@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, localDay } from '../balance.js';
+import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, vendorChequeStart, isCheque, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
 import { ownLocation, seesCost, withoutCosts } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
@@ -246,12 +246,16 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   const note = String(req.body?.notes || '').trim().slice(0, 2000);
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
   const pDate = req.body?.paymentDate || localDay();
+  // the date written on a cheque (post-dated), for its reminder
+  if (req.body?.chequeDate && !isIsoDate(req.body.chequeDate)) return fail(res, 422, BAD_DATE, { chequeDate: BAD_DATE });
+  const chequeDate = req.body?.chequeDate || null;
   const memo = note ? `Receiving ${rcv.receiving_number} - ${note}` : `Receiving ${rcv.receiving_number}`;
 
   if (rcv.vendor_id) {
     // Saved vendor: this receiving first, then older ones, then credit. Nothing is dropped.
     const result = await tx((client) => payVendor(client, {
       vendorId: rcv.vendor_id, amount: requested, method, date: pDate, reference: ref, notes: memo, userId: req.user?.id, receivingId: rcv.id, onlyAt: own,
+      chequeDate,
     }));
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
@@ -259,6 +263,7 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
       creditAdded: result.creditAdded,
       // the vendor's credit is the office's, not one location's
       creditBalance: own ? 0 : result.creditBalance,
+      chequePending: isCheque(method),
     }, 'Vendor payment recorded');
   }
 
@@ -274,15 +279,17 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
     await client.query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
     const pSeq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
     const pay = (await client.query(
-      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
+      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by,
+                                    status, cheque_date)
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null,
+       ...vendorChequeStart(method, pDate, chequeDate)],
     )).rows[0];
     await recordVendorAllocations(client, pay.id, [{ id: rcv.id, applied: payAmount }], 0, req.user?.id);
     return { newStatus };
   });
   if (done.message) return fail(res, done.status, done.message);
-  ok(res, null, `Vendor invoice status updated to ${done.newStatus}`);
+  ok(res, { chequePending: isCheque(method) }, `Vendor invoice status updated to ${done.newStatus}`);
 }));
 
 export default r;

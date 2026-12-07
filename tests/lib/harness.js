@@ -60,6 +60,8 @@ async function dropDb(name) {
 // TEST_SLOT=1..9 runs a second copy of the suites beside the first on the same Postgres: its databases
 // get a _s<slot> suffix and its servers move up <slot> × 1000 ports.
 const SLOT = Number(process.env.TEST_SLOT || 0);
+// The same move for the few files that start their own server instead of using startServer.
+export const slotted = (name, port) => (SLOT ? { name: `${name}_s${SLOT}`, port: port + SLOT * 1000 } : { name, port });
 
 // env: more variables for the server (SMTP_* for a test that reads the mail sent).
 export async function startServer({ name = 'billing_autotest', port = 3799, keep = false, env: extraEnv = {} } = {}) {

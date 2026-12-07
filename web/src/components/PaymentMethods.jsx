@@ -98,11 +98,13 @@ export function MethodOptions({ methods = CUSTOMER_METHODS }) {
 // Toast text after a payment: which bills it cleared and what went to credit.
 export function paymentSummary(data, money) {
   if (data?.pending) return 'Pending clearance: it counts as paid once it is marked cleared';
+  // a cheque to a vendor pays the receiving now; its status is followed on the vendor's Pending tab
+  const cheque = data?.chequePending ? ['the cheque stays pending until it clears'] : [];
   const parts = (data?.clearedInvoices || data?.clearedReceivings || []).map(
     (c) => `${c.invoiceNumber || c.receivingNumber} ${c.status === 'paid' ? 'paid' : `−${money(c.applied)}`}`,
   );
   if (data?.creditAdded > 0) parts.push(`${money(data.creditAdded)} kept as credit for the next bill`);
-  return parts.join(' · ');
+  return [...parts, ...cheque].join(' · ');
 }
 
 // --- Payment clearance (cheque / wire) -------------------------------------------------------------
@@ -139,11 +141,14 @@ export const resetPaymentSettings = (v) => {
 };
 export const needsClearing = (method, settings) => (settings?.clearanceMethods || []).includes(methodId(method));
 
-// pending / cleared / bounced / cancelled
-// A pending cheque already taken to the bank says so: "Pending (deposited 02/12/2026)".
+// A payment still waiting for the bank, taken there (deposited) or not: it pays nothing yet.
+export const isWaiting = (status) => status === 'pending' || status === 'deposited';
+
+// pending / deposited / cleared / bounced / cancelled
+// A cheque taken to the bank says when: "Deposited (deposited 02 Dec 2026)".
 export function PaymentStatusBadge({ status, depositedAt }) {
   const { t } = useI18n();
-  if (status !== 'pending' || !depositedAt) return <StatusBadge status={status} />;
+  if (status !== 'deposited' || !depositedAt) return <StatusBadge status={status} />;
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
       <StatusBadge status={status} />

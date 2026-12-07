@@ -5,7 +5,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import {
-  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage,
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, reorderAnywhereSql, stockPerLocation, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage,
 } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
@@ -763,8 +763,11 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
 }));
 
 // Products to reorder (purchase order screen). Filters:
-//   show = alert (default: at or below each product's alert level) | all (every quantity) | below (quantity < below)
+//   show = alert (default: to reorder at any location, stock.js reorderAnywhereSql) | all (every quantity) | below (quantity < below)
 //   category, brand = uuid filters
+// Each product comes with what every turned-on location holds and the alert level there (REQ-16.02), so the
+// screen shows a column per location and fills an order for where it delivers. Someone who sees one
+// location gets that location only: its count is their quantity, and there is no total.
 r.get('/low-stock', h(async (req, res) => {
   if (!can(req, 'products', 'view') && !can(req, 'receiving', 'view')) return fail(res, 403, 'You do not have permission');
   const show = ['alert', 'all', 'below'].includes(req.query.show) ? req.query.show : 'alert';
@@ -775,11 +778,8 @@ r.get('/low-stock', h(async (req, res) => {
   // one location: its count and its own alert level (else the product's)
   const qty = scope ? 'coalesce(s.quantity, 0)' : 'p.quantity';
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
-  if (show === 'alert') conds.push(`${qty} <= ${alert}`);
   // at one location, only what is stocked there, as on the dashboard: a count, or stock moved there
-  if (show === 'alert' && scope) {
-    conds.push(stockedAtSql('$1'));
-  }
+  if (show === 'alert') conds.push(scope ? `${qty} <= ${alert} AND ${stockedAtSql('$1')}` : reorderAnywhereSql);
   if (show === 'below') {
     const n = Number(req.query.below);
     if (!Number.isInteger(n) || n < 0 || n > 1e9) return fail(res, 422, 'Type a whole number to show items with less than that quantity');
@@ -801,11 +801,17 @@ r.get('/low-stock', h(async (req, res) => {
       ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${alert}), p.name`} LIMIT 2000`,
     params,
   );
+  const { locations, byProduct } = await stockPerLocation({ query }, rows.map((p) => p.id), scope?.id);
   const cost = seesCost(req);
-  ok(res, { products: rows.map((p) => ({
-    id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(cost ? { cost: Number(p.cost) } : {}),
-    alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',
-  })) });
+  ok(res, {
+    locations,
+    stockLocation: scope,
+    products: rows.map((p) => ({
+      id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(cost ? { cost: Number(p.cost) } : {}),
+      alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',
+      ...byProduct.get(p.id),
+    })),
+  });
 }));
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {

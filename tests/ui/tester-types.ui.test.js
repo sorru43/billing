@@ -251,7 +251,7 @@ test('Pay Vendor: opens on Check, Bank Account without a type is refused, Wire t
 });
 
 test('Pay one receiving from the vendor page by ACH: history says "ACH"', async () => {
-  await page.getByRole('button', { name: /^Open/ }).first().click();
+  await page.getByRole('button', { name: /^Pending \(/ }).first().click();
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
   await radio('ACH').click();
   await page.getByPlaceholder('e.g. ACH-20931').fill('VR-ACH');

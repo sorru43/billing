@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { payVendor, localDay } from '../balance.js';
+import { payVendor, isCheque, localDay } from '../balance.js';
+import { waitingCheques } from '../vendorCheques.js';
 import { storeDate } from '../storeDay.js';
 import { requirePerm, can } from '../auth.js';
 import { seesCost, ownLocation } from '../locationScope.js';
@@ -130,6 +131,7 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
   if (!seesCost(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
+  if (req.body?.chequeDate && !isIsoDate(req.body.chequeDate)) return fail(res, 422, BAD_DATE, { chequeDate: BAD_DATE });
   const amount = Math.round(Number(req.body?.amount) * 100) / 100;
   if (!(amount > 0) || amount > 1e11) return fail(res, 422, 'Enter a valid payment amount greater than 0');
   // 'bank_account' is the Bank Account button before Check / Zelle / Wire / ACH is picked: not a method
@@ -137,10 +139,11 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
   // staff tied to a location pay one of their own receivings, never the vendor on account
   const own = ownLocation(req);
   if (own && !isUuid(req.body?.receivingId)) return fail(res, 403, 'Only office staff can pay a vendor on account');
+  const method = String(req.body?.paymentMethod || 'cash').slice(0, 30);
   const result = await tx((client) => payVendor(client, {
-    vendorId: req.params.id, amount,
-    method: String(req.body?.paymentMethod || 'cash').slice(0, 30),
+    vendorId: req.params.id, amount, method,
     date: payDate(req.body?.paymentDate),
+    chequeDate: req.body?.chequeDate || null,
     reference: String(req.body?.reference || '').trim().slice(0, 200),
     notes: String(req.body?.notes || '').trim().slice(0, 2000),
     userId: req.user?.id,
@@ -154,6 +157,7 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
     creditAdded: result.creditAdded,
     // the vendor's credit is the office's, not one location's
     creditBalance: own ? 0 : result.creditBalance,
+    chequePending: isCheque(method),
   }, 'Vendor payment recorded');
 }));
 
@@ -177,7 +181,7 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
   // it paid there: they add up to what the location shows paid. The office gets the payments whole.
   const { rows: payments } = own
     ? await query(
-      `SELECT a.id, p.payment_number, round(a.amount - a.reversed, 2) AS amount,
+      `SELECT a.id, p.payment_number, p.status, p.cheque_date, round(a.amount - a.reversed, 2) AS amount,
               CASE WHEN a.from_credit THEN ${storeDate('a.created_at')} ELSE p.payment_date END AS payment_date, p.payment_method, p.reference,
               CASE WHEN a.from_credit THEN 'Credit spent on ' || r.receiving_number
                    WHEN p.receiving_id IS DISTINCT FROM a.receiving_id THEN 'Part of a payment, on ' || r.receiving_number
@@ -191,12 +195,13 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
       [vendor.id, own],
     )
     : await query(
-      `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at
+      `SELECT id, payment_number, amount, payment_date, payment_method, reference, notes, created_at, status, cheque_date
          FROM vendor_payments WHERE vendor_id=$1 ORDER BY payment_date DESC, created_at DESC`,
       [vendor.id],
     );
 
-  ok(res, { vendor, receivings, payments });
+  // the Pending tab: the open receivings above, and our cheques to this vendor that have not cleared
+  ok(res, { vendor, receivings, payments, pendingCheques: await waitingCheques({ vendorId: vendor.id, own }) });
 }));
 
 export default r;

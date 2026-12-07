@@ -402,6 +402,7 @@ const STATUS = {
   pending_approval: 'bg-purple-100 text-purple-800',
   // payment clearance (cheque / wire)
   pending: 'bg-amber-100 text-amber-800',
+  deposited: 'bg-sky-100 text-sky-800',
   cleared: 'bg-emerald-100 text-emerald-700',
   bounced: 'bg-red-100 text-red-700',
 };
