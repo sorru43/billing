@@ -659,3 +659,123 @@ describe('quotations', () => {
     assert.equal((await quoteRow(fineCopy.id)).price_approval, null);
   });
 });
+
+describe('Pending approval and the credit limit', () => {
+  const rules = async (mode) => expectStatus(await admin.put('/settings/sales-rules', { creditLimitMode: mode, approvalMinutes: 60 }), 200, 'rules');
+  const limited = async (type, value) => {
+    const c = await fx.customer(admin);
+    expectStatus(await admin.put(`/customers/${c.id}`, { name: c.name, creditLimitType: type, creditLimitValue: value }), 200, 'set limit');
+    return c;
+  };
+  const lowerLimit = async (c) => expectStatus(await admin.put(`/customers/${c.id}`, { name: c.name, creditLimitType: 'amount', creditLimitValue: 50 }), 200, 'lower the limit');
+  // 10 units at 9.00 = 90.00, below the minimum of 12.00
+  const held90 = (c, extra = {}) => seller.post('/invoices', {
+    ...draft([line(widget, 9, 10)], { belowMinimum: { pending: true, note: 'Asked for a deal' }, ...extra }), customerId: c.id, customerName: c.name,
+  });
+  const creditLog = async (number) => (await logOf(number)).filter((l) => l.rules.includes('credit_limit'));
+  after(() => rules('approval'));
+
+  test('invoices waiting for approval count against the limit: the second one that would pass it is refused at the save', async () => {
+    await rules('block');
+    const c = await limited('amount', 100);
+    const first = expectStatus(await held90(c), 201, 'first held').data;
+    const second = await held90(c);
+    assert.equal(second.status, 409);
+    assert.equal(second.body.blocked, true);
+    assert.match(second.body.problems[0].message, /Waiting for approval \$90\.00 · This invoice \$90\.00 · Over by \$80\.00/);
+    // an ordinary invoice is stopped by the held one too
+    assert.equal((await seller.post('/invoices', { ...draft([line(widget, 15, 1)]), customerId: c.id, customerName: c.name })).status, 409);
+    const st = expectStatus(await admin.get(`/customers/${c.id}/credit-status`), 200, 'credit status').data;
+    assert.deepEqual([st.outstanding, st.heldOwed, st.heldCount], [0, 90, 1]);
+    // inside the limit on its own, it is approved without a word about credit
+    const mine = await requestFor(first.id);
+    assert.equal(mine.creditLimit, undefined);
+    expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine' }), 200, 'approve');
+    assert.equal((await fx.balance(admin, c.id)).unpaid, 90);
+    assert.equal((await creditLog(first.invoiceNumber)).length, 0);
+  });
+
+  test('a limit counted in open invoices counts the waiting ones', async () => {
+    await rules('block');
+    const c = await limited('invoice_count', 1);
+    expectStatus(await held90(c), 201, 'first held');
+    const second = await held90(c);
+    assert.equal(second.status, 409);
+    assert.match(second.body.problems[0].message, /0 open invoices and 1 waiting for approval; the limit is 1/);
+  });
+
+  test('the limit is checked again at approval: refused under block, and the approver sees why on the list', async () => {
+    await rules('block');
+    const c = await limited('amount', 100);
+    const inv = expectStatus(await held90(c), 201, 'held').data;
+    await lowerLimit(c);
+    const mine = await requestFor(inv.id);
+    assert.equal(mine.creditLimit.blocked, true);
+    assert.match(mine.creditLimit.message, /Limit \$50\.00 · Outstanding \$0\.00 · This invoice \$90\.00 · Over by \$40\.00/);
+    for (const api of [approver, admin]) {
+      const r = await api.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine', overLimit: true });
+      assert.equal(r.status, 409);
+      assert.equal(r.body.blocked, true);
+    }
+    assert.equal((await invoiceRow(inv.id)).status, 'pending_approval');
+    assert.equal((await requestFor(inv.id)).status, 'requested', 'still waiting');
+    // a rejection is never held up by the limit
+    expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: false, note: 'Over the limit' }), 200, 'reject');
+  });
+
+  test('under warn the approver confirms the limit to approve, and the pass is logged', async () => {
+    await rules('warn');
+    const c = await limited('amount', 100);
+    const inv = expectStatus(await held90(c), 201, 'held').data;
+    await lowerLimit(c);
+    const mine = await requestFor(inv.id);
+    assert.equal(mine.creditLimit.blocked, false);
+    const asked = await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine' });
+    assert.equal(asked.status, 409);
+    assert.equal(asked.body.needsAcknowledge, true);
+    assert.equal((await invoiceRow(inv.id)).status, 'pending_approval');
+    expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine', overLimit: true }), 200, 'approve over the limit');
+    const [log] = await creditLog(inv.invoiceNumber);
+    assert.deepEqual([log.mode, log.requested_by], ['warn', await idOf(approver)]);
+  });
+
+  test('under admin approval only the admin approves an invoice that passes the limit; the note is the reason', async () => {
+    await rules('approval');
+    const c = await limited('amount', 100);
+    const inv = expectStatus(await held90(c), 201, 'held').data;
+    await lowerLimit(c);
+    const mine = await requestFor(inv.id);
+    const staffTry = await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine', overLimit: true });
+    assert.equal(staffTry.status, 409);
+    assert.match(staffTry.message, /An admin has to approve this invoice/);
+    const asked = await admin.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Pays on Friday' });
+    assert.equal(asked.status, 409);
+    assert.equal(asked.body.canOverride, true);
+    expectStatus(await admin.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Pays on Friday', overLimit: true }), 200, 'admin approves');
+    const [log] = await creditLog(inv.invoiceNumber);
+    const adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
+    assert.deepEqual([log.mode, log.reason, log.approved_by], ['approval', 'Pays on Friday', adminId]);
+  });
+
+  test('a limit the invoice was let past when it was saved is logged then, its admin approval is used up, and it is not asked again', async () => {
+    await rules('approval');
+    const c = await limited('amount', 50);
+    const body = { ...draft([line(widget, 9, 10)]), customerId: c.id, customerName: c.name };
+    const ask = expectStatus(await seller.post('/invoices/rule-approvals', { ...body, note: 'Good customer' }), 201, 'ask').data;
+    expectStatus(await admin.post(`/rule-approvals/${ask.id}/decide`, { approve: true, note: 'OK this once' }), 200, 'admin approves the limit');
+    const pending = { belowMinimum: { pending: true, note: 'Asked for a deal' }, approvalId: ask.id };
+    const inv = expectStatus(await seller.post('/invoices', { ...body, ...pending }), 201, 'held past the limit').data;
+    const [log] = await creditLog(inv.invoiceNumber);
+    assert.deepEqual([log.mode, log.approval_id], ['approval', ask.id]);
+    assert.equal(expectStatus(await seller.get(`/rule-approvals/${ask.id}`), 200, 'approval').data.status, 'used');
+    // the same approval does not save a second invoice
+    const again = await seller.post('/invoices', { ...body, ...pending });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.approvalProblem, 'already used for an invoice');
+    // the approver decides the price only
+    const mine = await requestFor(inv.id);
+    assert.equal(mine.creditLimit, undefined);
+    expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine' }), 200, 'approve');
+    assert.deepEqual((await logOf(inv.invoiceNumber)).map((l) => l.rules[0]).sort(), ['credit_limit', 'min_price']);
+  });
+});

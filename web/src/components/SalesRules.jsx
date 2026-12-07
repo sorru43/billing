@@ -72,6 +72,7 @@ export function SalesRulePopup({ refusal, sent, editId, resend, onClose, onRemov
       return [
         ['Limit', `${d.limit} open invoice${d.limit === 1 ? '' : 's'}`],
         ['Open now', `${d.openCount}${d.pendingOpenCount ? ` (${d.pendingOpenCount} with a cheque / wire pending)` : ''}`],
+        ...(d.heldCount ? [['Waiting for approval', String(d.heldCount)]] : []),
         ['This invoice', money(d.thisInvoice)],
       ];
     }
@@ -79,6 +80,7 @@ export function SalesRulePopup({ refusal, sent, editId, resend, onClose, onRemov
       return [
         ['Limit', money(d.limit)],
         ['Outstanding', money(d.outstanding)],
+        ...(d.heldOwed > 0 ? [['Waiting for approval', money(d.heldOwed)]] : []),
         ['This invoice', money(d.thisInvoice)],
         ['Over by', money(d.overBy)],
         ...(d.openCount ? [['Open invoices', `${d.openCount}${d.pendingOpenCount ? ` (${d.pendingOpenCount} with a cheque / wire pending)` : ''}`]] : []),
@@ -221,7 +223,9 @@ export function CreditBar({ customerId, extra = 0, editing = false, className = 
   }, [customerId]);
   if (!st || st.type === 'none' || !st.limit) return null;
   const count = st.type === 'invoice_count';
-  const used = count ? st.openCount : st.outstanding; // can be below 0: the customer is in credit
+  // invoices waiting for a price approval count against the limit as the server counts them (rules.js)
+  const held = count ? st.heldCount || 0 : st.heldOwed || 0;
+  const used = (count ? st.openCount : st.outstanding) + held; // can be below 0: the customer is in credit
   const after = count ? used + (extra > 0 && !editing ? 1 : 0) : used + Math.max(0, extra);
   const pct = Math.max(0, Math.min(100, Math.round((after / st.limit) * 100)));
   const over = after > st.limit;
@@ -232,6 +236,7 @@ export function CreditBar({ customerId, extra = 0, editing = false, className = 
         <span className="font-medium text-gray-800">Credit used</span>
         <span className={over ? 'font-semibold text-red-700' : 'text-gray-700'}>
           {count ? `${used} of ${st.limit} open invoices` : `${money(Math.max(0, used))} of ${money(st.limit)}`}
+          {held > 0 ? ` (${count ? held : money(held)} waiting for approval)` : ''}
           {extra > 0 && !count ? ` · with this invoice ${after < 0 ? `${money(0)} (still in credit)` : money(after)}` : ''}
         </span>
       </div>

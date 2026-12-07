@@ -36,7 +36,16 @@ export default function PriceApprovals() {
     if (!note) return toast.error('Add a note');
     setBusy(a.id);
     try {
-      const r = await api.post(`/price-approvals/${a.id}/decide`, { approve, note });
+      let r;
+      try {
+        r = await api.post(`/price-approvals/${a.id}/decide`, { approve, note });
+      } catch (e) {
+        // over the customer's credit limit: a warning to accept, or (the admin) an override with this note
+        const mayPass = e.status === 409 && (e.body.needsAcknowledge || e.body.canOverride);
+        const credit = (e.body.problems || []).find((x) => x.rule === 'credit_limit');
+        if (!mayPass || !credit || !window.confirm(`${credit.title}\n${credit.message}\n\nApprove it anyway?`)) throw e;
+        r = await api.post(`/price-approvals/${a.id}/decide`, { approve, note, overLimit: true });
+      }
       toast.success(r.message);
       // the count beside the menu entry follows
       window.dispatchEvent(new Event('price-approvals-changed'));
@@ -89,6 +98,11 @@ export default function PriceApprovals() {
                     {a.locationName ? ` · ${a.locationName}` : ''}
                   </p>
                   {a.note && <p className="mt-1 text-sm text-gray-700">"{a.note}"</p>}
+                  {a.creditLimit && (
+                    <p className="mt-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-sm text-amber-900" data-testid="approval-credit-limit">
+                      Over the credit limit{a.creditLimit.blocked ? ", so it can't be approved" : ''}: {a.creditLimit.message}
+                    </p>
+                  )}
                 </div>
                 {decided && (
                   <p className={`text-sm font-semibold ${a.status === 'approved' ? 'text-emerald-700' : 'text-red-700'}`}>

@@ -62,7 +62,8 @@ export const NEAR_LIMIT_PERCENT = 90;
 // A customer's credit: the limit and what counts against it. `excludeInvoiceId`: an invoice being edited
 // (its old amount is replaced by the new one). Outstanding is worked out as on the customer screen:
 // what open invoices and charges still owe, less credit notes and the credit balance. A pending cheque
-// does not count as paid until it clears.
+// does not count as paid until it clears. Invoices waiting for a price approval owe nothing yet, so they
+// are kept apart (heldOwed, heldCount): the limit counts them, the customer's balance does not.
 export async function creditStatus(db, customerId, { excludeInvoiceId = null } = {}) {
   const { rows } = await db.query(
     `SELECT c.id, c.name, c.credit_limit_type, c.credit_limit_value, c.credit_balance,
@@ -74,6 +75,10 @@ export async function creditStatus(db, customerId, { excludeInvoiceId = null } =
            AND i.id IS DISTINCT FROM $2::uuid) AS pending_open,
        (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i
          WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial') AND i.id IS DISTINCT FROM $2::uuid) AS inv_owed,
+       (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status = 'pending_approval' AND i.total > 0
+         AND i.id IS DISTINCT FROM $2::uuid) AS held_count,
+       (SELECT coalesce(sum(i.total), 0) FROM invoices i
+         WHERE i.customer_id = c.id AND i.status = 'pending_approval' AND i.id IS DISTINCT FROM $2::uuid) AS held_owed,
        (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj_owed,
        (SELECT coalesce(sum(total), 0) FROM returns rt WHERE rt.customer_id = c.id AND rt.settlement = 'credit' AND NOT rt.applied) AS credits
      FROM customers c WHERE c.id = $1`,
@@ -94,13 +99,17 @@ export async function creditStatus(db, customerId, { excludeInvoiceId = null } =
     openCount: c.open_count,
     pendingOpenCount: c.pending_open,
     outstanding,
+    heldCount: c.held_count,
+    heldOwed: round2(Number(c.held_owed)),
     creditBalance,
     usedPercent: limit > 0 ? Math.round((Math.max(0, used) / limit) * 1000) / 10 : null,
   };
 }
 
 // The credit-limit problem for an invoice that leaves `newOwed` owing (its total less what is paid now in
-// cleared money), or null. An invoice that adds nothing to what the customer owes never fails.
+// cleared money), or null. An invoice that adds nothing to what the customer owes never fails. The
+// customer's invoices waiting for a price approval count as owed: each becomes a bill when approved, so
+// leaving them out would let any number of them through one at a time.
 export async function checkCreditLimit(db, { customerId, newOwed, excludeInvoiceId = null, mode }) {
   if (!customerId || !(newOwed > 0)) return null;
   const st = await creditStatus(db, customerId, { excludeInvoiceId });
@@ -108,27 +117,30 @@ export async function checkCreditLimit(db, { customerId, newOwed, excludeInvoice
   const details = {
     customerName: st.customerName, type: st.type, limit: st.limit, outstanding: st.outstanding,
     openCount: st.openCount, pendingOpenCount: st.pendingOpenCount, thisInvoice: round2(newOwed),
+    heldCount: st.heldCount, heldOwed: st.heldOwed,
   };
+  const waiting = (n) => `${n} waiting for approval`;
   if (st.type === 'invoice_count') {
     // the customer's credit balance may pay this invoice in full: then it does not stay open
     if (round2(newOwed - Math.max(0, st.creditBalance)) <= 0) return null;
-    if (st.openCount + 1 <= st.limit) return null;
+    const open = st.openCount + st.heldCount;
+    if (open + 1 <= st.limit) return null;
     return {
       rule: 'credit_limit',
       mode,
       title: `Credit limit reached – ${st.customerName}`,
-      message: `${st.customerName} already has ${st.openCount} open invoice${st.openCount === 1 ? '' : 's'}; the limit is ${st.limit}.`,
-      details: { ...details, overBy: st.openCount + 1 - st.limit },
+      message: `${st.customerName} already has ${st.openCount} open invoice${st.openCount === 1 ? '' : 's'}${st.heldCount ? ` and ${waiting(st.heldCount)}` : ''}; the limit is ${st.limit}.`,
+      details: { ...details, overBy: open + 1 - st.limit },
     };
   }
-  const after = round2(st.outstanding + newOwed);
+  const after = round2(st.outstanding + st.heldOwed + newOwed);
   if (after <= st.limit) return null;
   const overBy = round2(after - st.limit);
   return {
     rule: 'credit_limit',
     mode,
     title: `Credit limit reached – ${st.customerName}`,
-    message: `Limit ${money(st.limit)} · Outstanding ${money(st.outstanding)} · This invoice ${money(newOwed)} · Over by ${money(overBy)}`,
+    message: `Limit ${money(st.limit)} · Outstanding ${money(st.outstanding)}${st.heldOwed > 0 ? ` · Waiting for approval ${money(st.heldOwed)}` : ''} · This invoice ${money(newOwed)} · Over by ${money(overBy)}`,
     details: { ...details, overBy },
   };
 }

@@ -2,8 +2,9 @@
 // someone who may not sell at that price (minPrice.js). Whoever holds "Sell below minimum price" approves
 // or rejects them here, each time with a note.
 //   invoice    saved as 'pending_approval' with its stock taken. Approve: it becomes an unpaid invoice (its
-//              sales record is written, the customer's credit pays it as on a new invoice). Reject: it is
-//              cancelled and its stock goes back, as cancelling an invoice does.
+//              sales record is written, the customer's credit pays it as on a new invoice), so the credit
+//              limit is checked again as on a save. Reject: it is cancelled and its stock goes back, as
+//              cancelling an invoice does.
 //   quotation  held (quotations.price_approval). Approve: the hold is lifted. Reject: it stays, to be
 //              edited or deleted; it is not sent or converted with that price.
 import { Router } from 'express';
@@ -13,7 +14,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { config } from '../config.js';
 import { h, ok, fail, validate, isUuid } from '../http.js';
 import { lockInvoice, useCustomerCredit } from '../balance.js';
-import { recordPass } from '../rules.js';
+import { checkCreditLimit, recordPass, resolveProblems, salesRules } from '../rules.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 import { pinApprovers } from '../minPrice.js';
 import { moveStock, defaultLocationId, receiveLocation } from '../stock.js';
@@ -52,6 +53,7 @@ const out = (req) => {
     lines: (a.problem?.details?.lines || []).map((x) => ({
       line: x.line, product: x.product, quantity: x.quantity, price: x.price, ...(cost ? { minimum: x.minimum, cost: x.cost } : {}),
     })),
+    ...(a.credit ? { creditLimit: { message: a.credit.message, blocked: a.credit.mode === 'block' } } : {}),
     status: a.status,
     note: a.note,
     requestedByName: a.requested_by_name || '',
@@ -62,7 +64,18 @@ const out = (req) => {
   });
 };
 
-// Waiting ones, oldest first; ?status=decided: the last 200 approved or rejected.
+// What approving a held invoice would do to its customer's credit limit, or null. A limit this invoice was
+// already let past when it was saved (admin approval or an accepted warning, logged then) is not asked again.
+async function creditProblem(db, inv, mode) {
+  if (!inv.customer_id) return null;
+  const problem = await checkCreditLimit(db, { customerId: inv.customer_id, newOwed: Number(inv.total), excludeInvoiceId: inv.id, mode });
+  if (!problem) return null;
+  const passed = await db.query(`SELECT 1 FROM rule_overrides_log WHERE invoice_id = $1 AND 'credit_limit' = ANY(rules) LIMIT 1`, [inv.id]);
+  return passed.rowCount ? null : problem;
+}
+
+// Waiting ones, oldest first; ?status=decided: the last 200 approved or rejected. A waiting invoice that
+// would take its customer over the credit limit says so, so the approver sees it before deciding.
 r.get('/', approver, h(async (req, res) => {
   const decided = req.query.status === 'decided';
   const { rows } = await query(
@@ -70,6 +83,21 @@ r.get('/', approver, h(async (req, res) => {
       ORDER BY ${decided ? 'a.decided_at DESC' : 'a.requested_at'} LIMIT 200`,
     [ownLocation(req), decided ? ['approved', 'rejected'] : ['requested']],
   );
+  if (!decided) {
+    const { creditLimitMode } = await salesRules();
+    const limited = rows.filter((a) => a.invoice_id && a.customer_id);
+    const { rows: held } = limited.length
+      ? await query(
+        `SELECT i.id, i.customer_id, i.total FROM invoices i JOIN customers c ON c.id = i.customer_id
+          WHERE i.id = ANY($1::uuid[]) AND i.status = 'pending_approval' AND c.credit_limit_type <> 'none'`,
+        [limited.map((a) => a.invoice_id)],
+      )
+      : { rows: [] };
+    for (const inv of held) {
+      const credit = await creditProblem({ query }, inv, creditLimitMode);
+      if (credit) rows.find((a) => a.invoice_id === inv.id).credit = credit;
+    }
+  }
   ok(res, rows.map(out(req)));
 }));
 
@@ -85,7 +113,7 @@ const passOf = (req, a, note) => ({
   reason: [a.note, note].filter(Boolean).join(' / '),
 });
 
-async function decideInvoice(client, req, id, invoiceId, b) {
+async function decideInvoice(client, req, id, invoiceId, b, rules) {
   // its customer, the invoice, then products by id (moveStock), as every stock change locks. A second
   // decision waits here and finds the request decided.
   const inv = await lockInvoice(client, invoiceId);
@@ -97,6 +125,15 @@ async function decideInvoice(client, req, id, invoiceId, b) {
     return { status: 403, message: 'This invoice was made at another location: an approver there or an admin decides it' };
   }
   if (b.approve) {
+    // It starts to be owed now, so the credit limit is asked as on a save: refused under "block", confirmed
+    // under "warn", and under "approval" it takes the admin (their note is the reason).
+    const credit = await creditProblem(client, inv, rules.creditLimitMode);
+    const problems = credit ? [credit] : [];
+    const verdict = await resolveProblems(client, req, {
+      acknowledge: b.overLimit ? ['credit_limit'] : [],
+      override: b.overLimit ? { rules: ['credit_limit'], reason: b.note } : null,
+    }, problems, { customerId: inv.customer_id, hash: '' });
+    if (verdict.refuse) return { refuse: verdict.refuse };
     // Now it is a sale: the sales record a new invoice gets, and the customer's credit pays it first.
     await client.query(`UPDATE invoices SET status = 'unpaid' WHERE id = $1`, [inv.id]);
     await client.query(
@@ -107,6 +144,9 @@ async function decideInvoice(client, req, id, invoiceId, b) {
     if (inv.customer_id) await useCustomerCredit(client, inv.customer_id, inv.id);
     await recordPass(client, passOf(req, a, b.note), {
       invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId: inv.customer_id, customerName: inv.customer_name, problems: [a.problem],
+    });
+    await recordPass(client, verdict.pass, {
+      invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId: inv.customer_id, customerName: inv.customer_name, problems,
     });
     // the customer is billed only now; a rejected one was never a bill, so they hear nothing of it
     await queueBalanceEmail(client, inv.customer_id, { type: 'bill', invoiceId: inv.id });
@@ -146,24 +186,32 @@ async function decideQuotation(client, req, id, quotationId, b) {
   return { a, number: q.quote_number };
 }
 
-const decideSchema = z.object({ approve: z.boolean(), note: z.string().trim().min(1, 'Add a note').max(500) });
+const decideSchema = z.object({
+  approve: z.boolean(),
+  note: z.string().trim().min(1, 'Add a note').max(500),
+  // the approver saw that the invoice takes its customer over the credit limit and approves it anyway
+  overLimit: z.boolean().default(false),
+});
 r.post('/:id/decide', approver, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Request not found');
   const b = validate(decideSchema, req.body, res);
   if (!b) return;
   const head = (await query(`SELECT invoice_id, quotation_id FROM price_approvals WHERE id = $1`, [req.params.id])).rows[0];
   if (!head) return fail(res, 404, 'Request not found');
+  // read before the transaction, as on an invoice save (rules.js checkInvoiceRules)
+  const rules = await salesRules();
   const result = await tx(async (client) => {
     const done = head.invoice_id
-      ? await decideInvoice(client, req, req.params.id, head.invoice_id, b)
+      ? await decideInvoice(client, req, req.params.id, head.invoice_id, b, rules)
       : await decideQuotation(client, req, req.params.id, head.quotation_id, b);
-    if (done.status) return done;
+    if (done.status || done.refuse) return done;
     await client.query(
       `UPDATE price_approvals SET status = $1, decided_by = $2, decided_at = now(), decision_note = $3 WHERE id = $4`,
       [b.approve ? 'approved' : 'rejected', req.user.id, b.note, req.params.id],
     );
     return done;
   });
+  if (result.refuse) return res.status(result.refuse.status).json(result.refuse.body);
   if (result.status) return fail(res, result.status, result.message);
   const what = head.invoice_id ? 'Invoice' : 'Quotation';
   const said = b.approve

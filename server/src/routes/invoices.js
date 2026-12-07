@@ -568,6 +568,9 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       await holdForApproval(client, req, { invoiceId }, {
         number, customerId, customerName: b.customerName, total, locationId: loc.id, problem: low, note: price.pending.note,
       });
+      // a credit limit or licence it was let past is logged, and its admin approval used up, now: the
+      // approver decides the price only
+      await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });
       return { invoice: rows[0], remembered, pendingAmount: 0 };
     }
 
