@@ -679,6 +679,43 @@ describe('automatic salary entries', () => {
     await runJob();
     assert.deepEqual((await all(s)).map((x) => x.id), [paid.id]);
   });
+
+  test("a pay-out made this week for last week's day does not hold back this week's salary", async () => {
+    await settings();
+    const s = await hourly({ name: 'Late Paid Weekly', startDate: daysAgo(400) });
+    await present(s, daysAgo(7), '09:00', '17:00');
+    const paid = await pay(s, daysAgo(7), daysAgo(7));
+    assert.equal(paid.expenseDate, today(), 'paid today, for a day of last week');
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'weekly', weeklySalary: 700 }), 200, 'to weekly');
+    await runJob();
+    const rows = await all(s);
+    assert.deepEqual(rows.map((x) => x.amount).sort((a, b) => a - b), [160, 700]);
+    assert.equal(rows.find((x) => x.id !== paid.id).status, 'due');
+  });
+
+  test("a pay-out made this month for last month's day does not hold back this month's salary", async () => {
+    await settings();
+    const s = await hourly({ name: 'Late Paid Monthly', startDate: daysAgo(400) });
+    const lastMonth = addDays(monthStart(), -3);
+    await present(s, lastMonth, '09:00', '17:00');
+    const paid = await pay(s, lastMonth, lastMonth);
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'monthly', monthlySalary: 3000 }), 200, 'to monthly');
+    await runJob();
+    const monthly = (await all(s)).filter((x) => x.id !== paid.id);
+    assert.deepEqual(monthly.map((x) => [x.amount, x.periodStart, x.periodEnd]), [[3000, monthStart(), monthEnd()]]);
+  });
+
+  test('a pay-out made earlier for a day of this month still holds the monthly entry back', async () => {
+    await settings();
+    const s = await hourly({ name: 'Paid Before', startDate: daysAgo(400) });
+    await present(s, today(), '09:00', '17:00');
+    const paid = await pay(s, today(), today());
+    // as if it had been paid out last month, ahead of the day
+    await srv.db.query(`UPDATE expenses SET expense_date = $2, paid_date = $2 WHERE id = $1`, [paid.id, addDays(monthStart(), -3)]);
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'monthly', monthlySalary: 3000 }), 200, 'to monthly');
+    await runJob();
+    assert.deepEqual((await all(s)).map((x) => x.id), [paid.id]);
+  });
 });
 
 describe('existing data', () => {

@@ -74,6 +74,8 @@ export function recurringPeriod(t, today, settings) {
 // One due salary for every active staff member of this pay type working in the period, unless "Automatic
 // salary entries" is off for them or an entry of theirs already covers any of its days. So after a switch
 // from Weekly to Monthly the first monthly entry is for the first month no weekly entry reaches into.
+// A pay-out of marked hours covers the days it paid, whenever it was made: one made this week for last
+// week's days holds nothing back. A salary recorded by hand has no days, so it counts by its date.
 async function bookSalaries(categoryId, payType, amountColumn, period, label) {
   const { rowCount } = await query(
     `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, period_start, period_end, status, due_date, pay_method, staff_id, location_id)
@@ -84,7 +86,10 @@ async function bookSalaries(categoryId, payType, amountColumn, period, label) {
         AND s.start_date <= $3::date AND (s.end_date IS NULL OR s.end_date >= $2::date)
         AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.staff_id = s.id
               AND (e.period_start <= $3::date AND e.period_end >= $2::date
-                   OR e.period_start IS NULL AND e.expense_date BETWEEN $2::date AND $3::date))
+                   OR e.period_start IS NULL AND CASE
+                        WHEN EXISTS (SELECT 1 FROM staff_days d WHERE d.expense_id = e.id)
+                          THEN EXISTS (SELECT 1 FROM staff_days d WHERE d.expense_id = e.id AND d.work_day BETWEEN $2::date AND $3::date)
+                        ELSE e.expense_date BETWEEN $2::date AND $3::date END))
      ON CONFLICT DO NOTHING`,
     [categoryId, period.start, period.end, period.payDay, label, payType],
   );
