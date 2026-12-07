@@ -72,6 +72,16 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
   return after;
 }
 
+// A line in a product's history at a location that moves nothing. Units written off in transit left the
+// sender when they were dispatched; the write-off is recorded where they came from.
+export async function recordInHistory(client, { productId, productName, locationId, reason, ref = {}, userId = null, note = '' }) {
+  await client.query(
+    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id, note)
+     VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10)`,
+    [productId, productName, locationId, await stockAt(client, productId, locationId), reason, ref.type || '', ref.id || null, ref.number || '', userId, note],
+  );
+}
+
 // Sets a location's stock to a counted number: the difference is recorded as an adjustment.
 export async function setStockAt(client, { productId, locationId, quantity, ref = {}, userId = null, reason = 'adjustment' }) {
   if (!(await client.query(`SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows.length) return null;

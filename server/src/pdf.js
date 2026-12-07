@@ -799,6 +799,7 @@ export async function transferPdf(t, from, to, company) {
     .text(`No: ${t.transferNumber}`, L, 70, { width: W, align: 'right' })
     .text(`Date: ${fmtDate(t.transferDate)}`, { width: W, align: 'right' });
   if (t.status === 'cancelled') doc.font('bold').fillColor(RED).text('CANCELLED', { width: W, align: 'right' });
+  if (t.status === 'draft') doc.font('bold').fillColor(RED).text('DRAFT: NOT DISPATCHED', { width: W, align: 'right' });
 
   const boxY = 130;
   const place = (x, title, l) => {

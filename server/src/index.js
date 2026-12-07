@@ -34,6 +34,7 @@ import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes }
 import { generateDueExpenses } from './expenses.js';
 import locationRoutes from './routes/locations.js';
 import transferRoutes from './routes/transfers.js';
+import transferStepRoutes from './routes/transferSteps.js';
 import productStockRoutes from './routes/productStock.js';
 import stockRoutes from './routes/stock.js';
 import inventoryRoutes from './routes/inventory.js';
@@ -96,6 +97,8 @@ api.use('/vendors', vendorRoutes);
 api.use('/receivings', receivingRoutes);
 api.use('/purchase-orders', purchaseOrderRoutes);
 api.use('/locations', locationRoutes);
+// the two-step routes first: they pass a one-step transfer on to the routes after them
+api.use('/transfers', transferStepRoutes);
 api.use('/transfers', transferRoutes);
 api.use('/products', productStockRoutes);
 api.use('/stock', stockRoutes);

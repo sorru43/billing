@@ -15,11 +15,14 @@ import { activeUserOptions } from './users.js';
 // other in the same transaction, never taking the source below zero. Staff tied to a location
 // (users.location_id) only move stock in or out of their own and only see those transfers. Cancelling
 // puts the stock back, admin only, and only while it is still at the destination.
+// With Settings → Inventory "Transfers need Dispatched / Received" on, routes/transferSteps.js (mounted
+// first) saves new transfers as a draft or dispatched and takes them through receipt; the list, the
+// transfer and its slip here serve both kinds.
 const r = Router();
-const isAdmin = (req) => req.user.user_type === 1;
-const notFound = (res) => fail(res, 404, 'Transfer not found');
+export const isAdmin = (req) => req.user.user_type === 1;
+export const notFound = (res) => fail(res, 404, 'Transfer not found');
 
-const schema = z.object({
+export const schema = z.object({
   fromLocationId: z.string({ message: 'Choose where the stock comes from' }).uuid('Choose where the stock comes from'),
   toLocationId: z.string({ message: 'Choose where the stock goes' }).uuid('Choose where the stock goes'),
   transferDate: isoDate.optional().or(z.literal('')).transform((v) => v || null),
@@ -36,12 +39,22 @@ const schema = z.object({
 const SELECT = `
   SELECT t.*, f.name AS from_name, f.code AS from_code, tl.name AS to_name, tl.code AS to_code,
          trim(concat(cu.first_name, ' ', cu.last_name)) AS created_by_name,
-         trim(concat(xu.first_name, ' ', xu.last_name)) AS cancelled_by_name
+         trim(concat(xu.first_name, ' ', xu.last_name)) AS cancelled_by_name,
+         trim(concat(du.first_name, ' ', du.last_name)) AS dispatched_by_name,
+         trim(concat(ru.first_name, ' ', ru.last_name)) AS received_by_name,
+         trim(concat(su.first_name, ' ', su.last_name)) AS resolved_by_name
     FROM stock_transfers t
     JOIN locations f ON f.id = t.from_location_id
     JOIN locations tl ON tl.id = t.to_location_id
     LEFT JOIN users cu ON cu.id = t.created_by
-    LEFT JOIN users xu ON xu.id = t.cancelled_by`;
+    LEFT JOIN users xu ON xu.id = t.cancelled_by
+    LEFT JOIN users du ON du.id = t.dispatched_by
+    LEFT JOIN users ru ON ru.id = t.received_by
+    LEFT JOIN users su ON su.id = t.resolved_by`;
+
+// completed: a one-step transfer. Two-step ones go draft → dispatched (in transit) → received.
+export const TRANSFER_STATUS_NAMES = { draft: 'Draft', dispatched: 'In transit', received: 'Received', completed: 'Completed', cancelled: 'Cancelled' };
+export const TRANSFER_STATUSES = Object.keys(TRANSFER_STATUS_NAMES);
 
 const day = (d) => (d ? String(d).slice(0, 10) : null);
 const out = (t) => ({
@@ -61,11 +74,22 @@ const out = (t) => ({
   cancelledByName: t.cancelled_by_name || '',
   cancelledAt: t.cancelled_at,
   cancelReason: t.cancel_reason || '',
+  // two-step transfers: draft → dispatched (in transit) → received, and what a short receipt left open
+  dispatchedByName: t.dispatched_by_name || '',
+  dispatchedAt: t.dispatched_at,
+  receivedByName: t.received_by_name || '',
+  receivedAt: t.received_at,
+  receiveNote: t.receive_note || '',
+  shortQty: t.short_qty,
+  discrepancy: t.discrepancy,
+  resolvedByName: t.resolved_by_name || '',
+  resolvedAt: t.resolved_at,
+  resolveNote: t.resolve_note || '',
 });
-const fullOut = (t) => ({ ...out(t), items: t.items });
+export const fullOut = (t) => ({ ...out(t), items: t.items });
 
 // A transfer the user may see, or null.
-async function loadTransfer(req, id, db = { query }, lock = false) {
+export async function loadTransfer(req, id, db = { query }, lock = false) {
   if (!isUuid(id)) return null;
   const t = (await db.query(lock ? `SELECT * FROM stock_transfers WHERE id = $1 FOR UPDATE` : `${SELECT} WHERE t.id = $1`, [id])).rows[0];
   if (!t) return null;
@@ -83,7 +107,9 @@ r.get('/', requirePerm('transfers', 'view'), h(async (req, res) => {
   if (isUuid(req.query.from)) add('t.from_location_id = $?', req.query.from);
   if (isUuid(req.query.to)) add('t.to_location_id = $?', req.query.to);
   if (isUuid(req.query.location)) add('(t.from_location_id = $? OR t.to_location_id = $?)', req.query.location);
-  if (['completed', 'cancelled'].includes(req.query.status)) add('t.status = $?', req.query.status);
+  if (TRANSFER_STATUSES.includes(req.query.status)) add('t.status = $?', req.query.status);
+  // short receipts the admin has yet to resolve
+  if (req.query.status === 'discrepancy') add('t.discrepancy = $?', 'open');
   if (isUuid(req.query.userId)) add('t.created_by = $?', req.query.userId);
   if (isIsoDate(req.query.dateFrom)) add('t.transfer_date >= $?::date', req.query.dateFrom);
   if (isIsoDate(req.query.dateTo)) add('t.transfer_date <= $?::date', req.query.dateTo);
