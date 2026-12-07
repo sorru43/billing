@@ -24,7 +24,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 |---|---|---|
 | REQ-1.01 | A cheque or wire is saved as **Pending**. The invoice stays unpaid and the customer still owes the amount until someone marks it **Cleared**. | M |
 | REQ-1.02 | Payment statuses: pending, cleared, bounced, cancelled. Payments made before this change count as cleared. | M |
-| REQ-1.03 | A cheque can carry the date it was deposited, shown as "Pending (deposited 02/12/2026)". | C |
+| REQ-1.03 | A cheque taken to the bank is marked Deposited with the date, shown as "Deposited (deposited 02 Dec 2026)". It still counts as unpaid until it clears (REQ-13.05). | C |
 | REQ-1.04 | Settings → Payments chooses which methods wait for clearing (default Check and Wire; ACH added for this client). Cash, card and Zelle clear at once unless ticked. | M |
 | REQ-1.05 | The system records which invoices each payment paid and every status change, with who and when. | M |
 | REQ-1.06 | Mark Cleared pays the invoice the payment was taken against first, then the oldest open invoices, then customer credit. The 48-hour archive window starts only now. | M |
@@ -40,7 +40,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-1.16 | Payment History shows status, filters by it, and splits totals Cleared / Pending / Bounced. | M |
 | REQ-1.17 | Reports: Unpaid shows pending clearance; Sales splits collected and pending; new Cheque register (view and email). | M |
 | REQ-1.18 | Permission `payment_clearance` (view, edit). | M |
-| REQ-1.19 | Vendor cheques with the same statuses. *Open question 1; not in scope until confirmed.* | C |
+| REQ-1.19 | Vendor cheques with the same statuses. Confirmed by the client on 7–8 December and built as REQ-13.04. | C |
 | REQ-1.20 | Cash payments are paid at once, as before. | M |
 | REQ-1.21 | $600 cash + $400 cheque pending on a $1,000 invoice → Partial, $400 due, "Cheque pending $400". | M |
 | REQ-1.22 | A pending cheque marked Bounced leaves the invoice unpaid with the bounced badge. | M |
@@ -335,7 +335,7 @@ Source: client feedback point 11 (11a–11f).
 
 From the plan, still to confirm with the client:
 
-1. Vendor cheques with Pending / Cleared status (REQ-1.19).
+1. Vendor cheques with Pending / Cleared status (REQ-1.19). Answered on 7–8 December: yes, as REQ-13.04.
 2. Zelle and card always instant? Built as instant; the setting can change it.
 3. Bounce charge: typed each time (built) or a fixed amount.
 4. Salary week: Monday start, Friday pay (built as defaults, changeable in Settings).
@@ -354,3 +354,4 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
 | 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |
+| 2026-12-08 | REQ-1.03 reworded: Deposited is now a status of its own between Pending and Cleared (REQ-13.05), where it was a date noted on a pending cheque. REQ-1.19 and open question 1 marked answered by REQ-13.04. |
