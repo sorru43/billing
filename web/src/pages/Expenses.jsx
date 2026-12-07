@@ -85,7 +85,7 @@ export default function Expenses() {
           <Card label="This month" value={money(cards.thisMonth)} />
           <Card label="Fixed (shown)" value={money(totals?.fixed || 0)} tone="text-indigo-700" />
           <Card label="Variable (shown)" value={money(totals?.variable || 0)} tone="text-teal-700" />
-          <Card label="Due now" value={money(cards.dueNow)} sub={`${cards.dueCount} not paid yet`} tone={cards.dueNow > 0 ? 'text-amber-700' : 'text-gray-950'} />
+          <Card label="Due now" value={money(cards.dueNow)} sub={`${cards.dueCount} due today or earlier`} tone={cards.dueNow > 0 ? 'text-amber-700' : 'text-gray-950'} />
           <Card label="Overdue" value={money(cards.overdue)} sub={`${cards.overdueCount} past the due date`} tone={cards.overdue > 0 ? 'text-red-700' : 'text-gray-950'} />
         </div>
       )}

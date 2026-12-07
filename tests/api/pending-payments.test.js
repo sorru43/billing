@@ -103,6 +103,16 @@ describe('expenses not paid yet', () => {
     assert.equal((await admin.post('/expenses', expense({ dueDate: '2026-02-30' }))).status, 422, 'not a real day');
   });
 
+  test('"Due now" counts an expense from its due date, not from the day it was entered', async () => {
+    const before = (await expenses(admin)).cards;
+    await addExpense({ amount: 500, expenseDate: day(), dueDate: day(30) });
+    let cards = (await expenses(admin)).cards;
+    assert.deepEqual([cents(cards.dueNow), cards.dueCount], [cents(before.dueNow), before.dueCount], 'due in 30 days: not due now');
+    await addExpense({ amount: 20, expenseDate: day(-3), dueDate: day() });
+    cards = (await expenses(admin)).cards;
+    assert.deepEqual([cents(cards.dueNow), cards.dueCount], [cents(before.dueNow) + 2000, before.dueCount + 1], 'due today');
+  });
+
   test("an expense is overdue from the day after its due date, by the store's day", async () => {
     const before = await dashboard(admin);
     const cardsBefore = (await expenses(admin)).cards;
@@ -312,6 +322,25 @@ describe('cheques to vendors', () => {
     assert.deepEqual(all.map((x) => x.id), [res.payment.id], 'cash is not a cheque');
     assert.equal((await setStatus(admin, cash.payment.id, 'bounced')).status, 422);
     assert.equal((await statement(v)).payments.find((x) => x.id === cash.payment.id).status, 'cleared');
+  });
+
+  test('a vendor with a cheque that has not cleared is not deleted; once it clears they can be', async () => {
+    const v = await vendor();
+    const r = await receive(v, 100);
+    const c = await cheque(v, 100, { receivingId: r.id });
+    assert.deepEqual(await bill(v, r), [100, 'paid'], 'nothing is owed, yet the cheque may bounce');
+    const refused = await admin.del(`/vendors/${v.id}`);
+    assert.equal(refused.status, 409);
+    assert.match(refused.message, /has 1 cheque of ours that has not cleared/);
+    expectStatus(await setStatus(admin, c.id, 'deposited'), 200, 'deposited');
+    assert.equal((await admin.del(`/vendors/${v.id}`)).status, 409, 'deposited is still waiting');
+    // without cost prices the reason comes without figures
+    const clerk = await fx.staff(admin, srv.url, { receiving: { view: true, delete: true }, product_cost: {} });
+    const plain = await clerk.del(`/vendors/${v.id}`);
+    assert.equal(plain.status, 409);
+    assert.match(plain.message, /a cheque that has not cleared/);
+    expectStatus(await setStatus(admin, c.id, 'cleared'), 200, 'cleared');
+    expectStatus(await admin.del(`/vendors/${v.id}`), 200, 'delete once it cleared');
   });
 
   test('a cheque with no date written on it is dated the day it was given', async () => {
