@@ -459,6 +459,33 @@ describe('pay out', () => {
   });
 });
 
+describe('deleting a staff member with marked days', () => {
+  test('is refused while present days are not paid out; absent days and an empty sheet do not stop it', async () => {
+    await settings();
+    const s = await hourly({ name: 'Owed Hours' });
+    for (const day of ['2026-03-02', '2026-03-03', '2026-03-04']) await present(s, day, '08:00', '16:00');
+    assert.equal((await worked(s, '2026-03-02', '2026-03-08')).total, 480);
+    const r = await admin.del(`/staff/${s.id}`);
+    assert.equal(r.status, 409);
+    assert.equal(r.message, 'Owed Hours has 3 marked days not paid out yet. Pay them out or mark them absent first, or set an end date instead.');
+    assert.equal((await worked(s, '2026-03-02', '2026-03-08')).total, 480, 'the hours are still there');
+    for (const day of ['2026-03-02', '2026-03-03']) expectStatus(await mark(admin, s, day, { present: false }), 200);
+    assert.match((await admin.del(`/staff/${s.id}`)).message, /has 1 marked day not paid out yet/);
+    expectStatus(await mark(admin, s, '2026-03-04', { present: false }), 200);
+    expectStatus(await admin.del(`/staff/${s.id}`), 200, 'only absent days left');
+  });
+
+  test('once the days are paid out the salary entry keeps them from being deleted', async () => {
+    await settings();
+    const s = await hourly({ name: 'Paid Hours' });
+    await present(s, '2026-03-02', '08:00', '16:00');
+    await pay(s, '2026-03-02', '2026-03-02');
+    const r = await admin.del(`/staff/${s.id}`);
+    assert.equal(r.status, 409);
+    assert.match(r.message, /has 1 salary entry/);
+  });
+});
+
 describe('who may mark and pay out', () => {
   let s;
   before(async () => {

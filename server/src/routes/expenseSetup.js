@@ -221,6 +221,11 @@ staffRoutes.delete('/:id', requirePerm('staff', 'delete'), h(async (req, res) =>
   if (!s) return fail(res, 404, 'Staff member not found');
   const n = (await query(`SELECT count(*)::int AS n FROM expenses WHERE staff_id = $1`, [s.id])).rows[0].n;
   if (n) return fail(res, 409, `${s.name} has ${n} salary entr${n === 1 ? 'y' : 'ies'}. Set an end date or turn them off instead.`);
+  // marked hours not paid out are money owed, and they would go with the person
+  const owed = (await query(`SELECT count(*)::int AS n FROM staff_days WHERE staff_id = $1 AND present AND expense_id IS NULL`, [s.id])).rows[0].n;
+  if (owed) {
+    return fail(res, 409, `${s.name} has ${owed} marked day${owed === 1 ? '' : 's'} not paid out yet. Pay them out or mark them absent first, or set an end date instead.`);
+  }
   await query(`DELETE FROM staff WHERE id = $1`, [s.id]);
   ok(res, null, `${s.name} deleted`);
 }));
