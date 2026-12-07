@@ -25,6 +25,38 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **One branch per point**, each with its own tests, stacked in the order the sections are numbered so each pull request shows only its own change.
 
+## 2026-12-08 · Search-only invoices and customers for staff (REQ-14.01 to 14.06)
+
+**Asked for** in the client's points 4 and 5: staff get a search bar on Invoices and Customers and no list; matches show from 5 characters; the search takes phone, name, address and invoice number, and a phone however it is typed; locked invoices are found only this way; the Customers list loses Invoices Total and Paid. The admin and roles with "See full invoice and customer lists" (`full_lists`) keep both lists as they are.
+
+**The server holds to it, the screen only follows.** `GET /invoices` and `GET /customers` answer with no rows and a total of 0 for someone without the right until the search is long enough, whatever page, tab or filter is asked for (`listSearch.js`). The pages show "Search to find an invoice / a customer" in place of the table until then, and the same table and paging as before once there are matches.
+
+**Five letters or digits, not five characters.** Spaces and punctuation are not counted. Counting every character lets "(1) -" or "+1 ()" pass as a search and match nearly every phone, which is the list by another road. The prompt says "at least 5 letters or digits". REQ-14.03 is reworded to match. This leaves a customer whose whole name is under five letters ("Li Wu") to be found by phone, address or invoice number; see the open questions.
+
+**What the search matches.** Customers: name, company, email, address, and phone. Invoices: the number and the Bill To block kept on the invoice (name, address, phone), so walk-in invoices are found too; the email as well for those who can open past invoices. A cashier locked out of past invoices is not matched on the email, since a locked row does not show it and a match would confirm it. Everyone gets the wider search, with or without the right: an admin searching a phone number should find it too.
+
+**Phone numbers.** The phone is kept a second time as digits only, without the leading 1 of an 11-digit number: generated columns `customers.phone_digits` and `invoices.customer_phone_digits`, so they can never drift from the phone and need no backfill. A search made only of digits and phone punctuation is reduced to its digits and looked for anywhere in that column; when it starts with 1, the rest is also tried as the start of the number, so "15551234567" and "1 (555) 123" both find "+1 (555) 123-4567". A trigram index on each column makes "these digits anywhere" an index lookup; if the database user may not add `pg_trgm` the migration skips the index and the search still works, only by reading the column. Rejected: an expression index alone, which serves a match from the first digit but not the last seven digits a customer usually gives; and stripping the phone on every query with no index.
+
+**Locked invoices.** Nothing in the lock changes (`invoiceAccess.js`). A cashier without "See past invoices" and without the right now gets no rows before searching; a search returns the invoices they hold an open window for in full and the rest as number and customer with Request access, exactly as the list did. With the right and without "See past invoices" the locked rows are listed as before. An invoice the cashier just made is found by search like any other; it is also still on screen after saving.
+
+**Invoices Total and Paid.** Without the right the list's `totals` carry no `total`, `paid` or `invoiceCount`, and the two columns are gone. Owed, Credit Used, Update Balance and the rest stay. The balance lookup behind the Update Balance box (`GET /customers/:id/balance`) leaves the same three out, and the box shows Total Owed alone: it opens from the list row and would otherwise show the two figures one click away. The right decides it together with the Location Manager rule, which still takes all money off the list.
+
+**Other places that list invoices or customers**, each looked at for whether it hands search-only staff the list:
+
+| Where | Decision |
+|---|---|
+| Customer export (`GET /customers/export`, the Export button, Import / Export) | Refused (403) without the right: it is the whole list in a file. The button and the export card are hidden. Import still works. |
+| New Invoice's customer picker (`GET /customers/options`) | No customers before a search, where it used to offer the first 20 by name. Any search works, however short: billing a customer called Raj can't wait for five letters. It answers 20 names at most and never carried totals. It matches phone digits and address now too. |
+| Dashboard, Recent Invoices | Left out without the right: the five latest invoices are a list. The invoice count and totals stay, being figures. |
+| Dashboard, licences expiring | Kept: the customers whose licence is running out, which staff need in order to act on it. |
+| A customer's own page (`/statement`) | Kept. It is one customer, reached from a search result, and lists that customer's invoices by the Unpaid / Paid rights as before. |
+| Reports (Sales, Unpaid, Paid, Cheque register), Payment History, Pending Payments | Kept. Each has its own right, given on purpose by the admin, and is a record of money, not the invoice or customer list. |
+| Returns: find an invoice | Kept: it takes the exact invoice number. |
+
+**Location.** Staff tied to a location are search-only like anyone else and find what untied staff find; the invoice and customer lists were never narrowed by location. A Location Manager is still refused invoices whole, and given Customers still gets no money on it, searching or listing.
+
+**Existing roles** start without the right (REQ-14.01), so after the deploy every staff role is search-only until the admin ticks it.
+
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 
 **Asked for** by the owner: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". This replaces "Deleting an invoice puts its stock back", decided earlier at Module 8 close-out and never released.

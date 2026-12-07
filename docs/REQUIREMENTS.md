@@ -264,7 +264,7 @@ Source: client feedback points 4 and 5 (4a–4c, 5a).
 |---|---|---|
 | REQ-14.01 | Permission `full_lists` ("See full invoice and customer lists"). The admin and roles with it see both lists as today. Off for every existing role. | M |
 | REQ-14.02 | Without it, the Invoices and Customers pages show a search bar and no list until something is searched. | M |
-| REQ-14.03 | The search matches customer phone, name, address and invoice number, and shows results from 5 characters typed, as a list below the bar. | M |
+| REQ-14.03 | The search matches customer phone, name, address and invoice number, and shows results from 5 letters or digits typed (spaces and punctuation are not counted), as a list below the bar. | M |
 | REQ-14.04 | Phone search ignores spaces, brackets, dashes, dots and a leading +1 / 1: "+1 (555) 123-4567", "5551234567" and "15551234567" find the same customer. | M |
 | REQ-14.05 | Locked invoices (those the staff member can't open without approval) appear only through the search; from there they ask for access as today. | M |
 | REQ-14.06 | For staff without `full_lists` the Customers list leaves out the Invoices Total and Paid columns, on screen and in what the server sends. | M |
@@ -354,3 +354,4 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
 | 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |
+| 2026-12-08 | REQ-14.03 reworded: the 5 characters are letters or digits, so brackets, dashes and spaces can't stand in for a search (DECISIONS, section 14). |
