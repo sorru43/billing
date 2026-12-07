@@ -9,7 +9,7 @@ import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS, REASON_NAMES, lowAnywhereS
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
-import { localDay } from '../balance.js';
+import { localDay, WAITING_SQL } from '../balance.js';
 import { dayStart, storeDate } from '../storeDay.js';
 import { stockScope, ownLocation, seesPrices, stockedAtSql, NO_LOCATION } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
@@ -95,7 +95,7 @@ async function salesRows(where, params, order) {
 }
 
 // Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
-const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
+const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status ${WAITING_SQL} AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
 
 const MAX_ROWS = 5000;
@@ -586,6 +586,7 @@ async function build(b, sym, req = null) {
       summary: [
         { label: 'Cheques', value: rows.length },
         { label: `Pending (${count('pending')})`, value: money(sum('pending')) },
+        { label: `Deposited (${count('deposited')})`, value: money(sum('deposited')) },
         { label: `Cleared (${count('cleared')})`, value: money(sum('cleared')) },
         { label: `Bounced (${count('bounced')})`, value: money(sum('bounced')) },
         { label: `Cancelled (${count('cancelled')})`, value: money(sum('cancelled')) },

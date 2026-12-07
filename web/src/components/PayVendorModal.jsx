@@ -16,6 +16,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentDate, setPaymentDate] = useState('');
+  const [chequeDate, setChequeDate] = useState('');
   const [loading, setLoading] = useState(false);
 
   const totalOwed = receiving
@@ -35,6 +36,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
       setReference('');
       setNotes('');
       setPaymentDate(new Date().toLocaleDateString('en-CA')); // today in the store's time zone, not UTC
+      setChequeDate('');
     }
   }, [isOpen, vendor, receiving, totalOwed]);
 
@@ -46,6 +48,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
   const extra = Math.max(0, Math.round((numAmount - totalOwed) * 100) / 100);
   // Bank Account picked without a type yet: a plain reference box until Check / Zelle / Wire / ACH is chosen
   const m = VENDOR_METHODS.find((x) => x.id === method) || { label: 'Bank Account', ref: 'Reference #', ph: '' };
+  const isCheque = method === 'check';
   const getRefLabel = () => m.ref;
   const getRefPlaceholder = () => m.ph;
 
@@ -70,6 +73,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
           reference,
           notes,
           paymentDate,
+          chequeDate: isCheque ? chequeDate : '',
         });
         const summary = data ? paymentSummary(data, money) : '';
         toast.success(`Payment of ${money(numAmount)} recorded via ${m.label}${summary ? `. ${summary}` : ''}`);
@@ -81,6 +85,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
           reference,
           notes,
           paymentDate,
+          chequeDate: isCheque ? chequeDate : '',
         });
         toast.success(`Vendor payment of ${money(numAmount)} recorded via ${m.label}. ${paymentSummary(data, money)}`);
       }
@@ -205,6 +210,24 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
               />
             </div>
           </div>
+
+          {/* A cheque: the date written on it (post-dated), and how it is followed afterwards */}
+          {isCheque && (
+            <div className="space-y-2" data-testid="vendor-cheque-fields">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="vendor-cheque-date">Date on cheque (blank: the payment date)</label>
+                <DateInput
+                  id="vendor-cheque-date"
+                  value={chequeDate}
+                  onChange={setChequeDate}
+                  className="w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-600"
+                />
+              </div>
+              <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                The cheque pays this now and stays Pending until it is marked cleared. If it bounces, the amount is owed again.
+              </p>
+            </div>
+          )}
 
           {/* Notes */}
           <div>

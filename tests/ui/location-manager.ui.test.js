@@ -330,7 +330,7 @@ test('a Location Manager given buying and billing rights sees no money, no Pay a
   }), 201).data;
   const po = expectStatus(await api.post('/purchase-orders', { vendorId: vendor.id, orderDate: day, locationId: shop.id, items: [{ productId: id, quantity: 4 }] }), 201).data;
   const all = { view: true, create: true, edit: true, delete: true };
-  const mgr = await fx.locationManager(api, srv.url, shop, { receiving: all, invoices: all, invoices_unpaid: all, invoice_history: { view: true }, quotations: all, returns: all, customers: all });
+  const mgr = await fx.locationManager(api, srv.url, shop, { receiving: all, invoices: all, invoices_unpaid: all, invoice_history: { view: true }, quotations: all, returns: all, customers: all, full_lists: { view: true } });
   const customer = await fx.customer(api, { name: 'UI Mgr Owing Customer' });
   const pg = await newPage(browser);
   try {
@@ -495,7 +495,7 @@ test("a cashier tied to a shop gets no Delete on an invoice sold elsewhere, in t
   // paid: only a paid invoice has Delete at all
   const away = await sell(main);
   const here = await sell(shop);
-  const cashier = await fx.staff(api, srv.url, { invoices: { view: true }, invoices_paid: { view: true, delete: true }, invoice_history: { view: true } });
+  const cashier = await fx.staff(api, srv.url, { invoices: { view: true }, invoices_paid: { view: true, delete: true }, invoice_history: { view: true }, full_lists: { view: true } });
   await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, cashier.username]);
   const pg = await newPage(browser);
   try {

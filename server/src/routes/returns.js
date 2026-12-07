@@ -8,6 +8,7 @@ import { startRetentionWindow } from '../archive.js';
 import { returnMoney, moneyPaid } from '../returnMoney.js';
 import { moveStock, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 
 // Returns against an invoice. Items come back at the price the customer actually
 // paid on that invoice (never today's list price), optionally back into stock.
@@ -227,6 +228,7 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
       [returnId, returnNumber, inv.id, inv.invoice_number, inv.customer_id, inv.customer_name, b.settlement,
        JSON.stringify(items), total, b.reason, req.user.id, credit || offBill > 0, applied?.toInvoice || 0, cash, loc.id],
     );
+    await queueBalanceEmail(client, inv.customer_id, { type: 'return', credit: offBill, refund: cash });
     return { ret: saved[0], applied };
   });
   if (result.notFound) return fail(res, 404, 'Invoice not found');

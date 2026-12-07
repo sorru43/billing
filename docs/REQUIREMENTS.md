@@ -24,7 +24,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 |---|---|---|
 | REQ-1.01 | A cheque or wire is saved as **Pending**. The invoice stays unpaid and the customer still owes the amount until someone marks it **Cleared**. | M |
 | REQ-1.02 | Payment statuses: pending, cleared, bounced, cancelled. Payments made before this change count as cleared. | M |
-| REQ-1.03 | A cheque can carry the date it was deposited, shown as "Pending (deposited 02/12/2026)". | C |
+| REQ-1.03 | A cheque taken to the bank is marked Deposited with the date, shown as "Deposited (deposited 02 Dec 2026)". It still counts as unpaid until it clears (REQ-13.05). | C |
 | REQ-1.04 | Settings → Payments chooses which methods wait for clearing (default Check and Wire; ACH added for this client). Cash, card and Zelle clear at once unless ticked. | M |
 | REQ-1.05 | The system records which invoices each payment paid and every status change, with who and when. | M |
 | REQ-1.06 | Mark Cleared pays the invoice the payment was taken against first, then the oldest open invoices, then customer credit. The 48-hour archive window starts only now. | M |
@@ -40,7 +40,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-1.16 | Payment History shows status, filters by it, and splits totals Cleared / Pending / Bounced. | M |
 | REQ-1.17 | Reports: Unpaid shows pending clearance; Sales splits collected and pending; new Cheque register (view and email). | M |
 | REQ-1.18 | Permission `payment_clearance` (view, edit). | M |
-| REQ-1.19 | Vendor cheques with the same statuses. *Open question 1; not in scope until confirmed.* | C |
+| REQ-1.19 | Vendor cheques with the same statuses. Confirmed by the client on 7–8 December and built as REQ-13.04. | C |
 | REQ-1.20 | Cash payments are paid at once, as before. | M |
 | REQ-1.21 | $600 cash + $400 cheque pending on a $1,000 invoice → Partial, $400 due, "Cheque pending $400". | M |
 | REQ-1.22 | A pending cheque marked Bounced leaves the invoice unpaid with the bounced badge. | M |
@@ -234,7 +234,7 @@ Source: client feedback point 2 (2a–2j).
 | REQ-12.04 | Settings → Staff pay: "Daily marking" on or off (off by default). Off: pay is recorded by hand as an expense. | M |
 | REQ-12.05 | With daily marking on, a person with permission `staff_attendance` edit (or the admin) marks each day: Present fills in the preset hours; From and To can be changed; Absent clears the day. | M |
 | REQ-12.06 | A shift whose To is earlier than its From ends the next day. | M |
-| REQ-12.07 | Pay out: pick From–To dates; the app adds up the marked hours × rate (with overtime, breaks and rounding) and shows the total, which can be changed before it is saved as one salary expense for that staff member. A day already paid out can't be paid again. | M |
+| REQ-12.07 | Pay out: pick From–To dates; the app adds up the marked hours × rate (with overtime, breaks and rounding) and shows the total, which can be changed before it is saved as one salary expense for that staff member. A day already paid out can't be paid again. Paying out needs `staff_attendance` edit and Staff view. | M |
 | REQ-12.08 | Weekly staff get a salary entry each week as today; Monthly staff get one each month. A switch per staff member ("Automatic salary entries", on by default) stops them. | M |
 | REQ-12.09 | Overtime (Settings): weekly hours before overtime starts and the multiplier. Hours over the threshold within a week are paid at rate × multiplier. | M |
 | REQ-12.10 | Breaks (Settings): on or off; deduct N minutes from a shift longer than H hours; a staff member can have their own break length. | M |
@@ -264,7 +264,7 @@ Source: client feedback points 4 and 5 (4a–4c, 5a).
 |---|---|---|
 | REQ-14.01 | Permission `full_lists` ("See full invoice and customer lists"). The admin and roles with it see both lists as today. Off for every existing role. | M |
 | REQ-14.02 | Without it, the Invoices and Customers pages show a search bar and no list until something is searched. | M |
-| REQ-14.03 | The search matches customer phone, name, address and invoice number, and shows results from 5 characters typed, as a list below the bar. | M |
+| REQ-14.03 | The search matches customer phone, name, address and invoice number, and shows results from 5 letters or digits typed (spaces and punctuation are not counted), as a list below the bar. | M |
 | REQ-14.04 | Phone search ignores spaces, brackets, dashes, dots and a leading +1 / 1: "+1 (555) 123-4567", "5551234567" and "15551234567" find the same customer. | M |
 | REQ-14.05 | Locked invoices (those the staff member can't open without approval) appear only through the search; from there they ask for access as today. | M |
 | REQ-14.06 | For staff without `full_lists` the Customers list leaves out the Invoices Total and Paid columns, on screen and in what the server sends. | M |
@@ -335,7 +335,7 @@ Source: client feedback point 11 (11a–11f).
 
 From the plan, still to confirm with the client:
 
-1. Vendor cheques with Pending / Cleared status (REQ-1.19).
+1. Vendor cheques with Pending / Cleared status (REQ-1.19). Answered on 7–8 December: yes, as REQ-13.04.
 2. Zelle and card always instant? Built as instant; the setting can change it.
 3. Bounce charge: typed each time (built) or a fixed amount.
 4. Salary week: Monday start, Friday pay (built as defaults, changeable in Settings).
@@ -343,6 +343,9 @@ From the plan, still to confirm with the client:
 6. Cashiers tied to their shop's stock (planned) or free to pick a location.
 7. Selling directly from a warehouse (planned: yes, per location).
 8. Day-one licence types and their categories (REQ-4.16).
+9. Overtime for hourly staff: built to start at 40 hours a week × 1.5 (changeable in Settings). Should it start switched off (multiplier 1) instead?
+10. A monthly staff member who starts or leaves in the middle of a month: built as the full month's salary (as a week is for weekly staff). Should it be pro-rated by days?
+11. Paying hourly staff out needs "Staff hours & pay out" edit and Staff view. Should it also need Expenses create?
 
 ## Change log
 
@@ -354,4 +357,7 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
 | 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |
+| 2026-12-08 | REQ-12.07: who may pay out written down (`staff_attendance` edit and Staff view), since a pay-out shows the rate and saves a salary. Open questions 9–11 added. |
+| 2026-12-08 | REQ-14.03 reworded: the 5 characters are letters or digits, so brackets, dashes and spaces can't stand in for a search (DECISIONS, section 14). |
+| 2026-12-08 | REQ-1.03 reworded: Deposited is now a status of its own between Pending and Cleared (REQ-13.05), where it was a date noted on a pending cheque. REQ-1.19 and open question 1 marked answered by REQ-13.04. |
 | 2026-12-08 | REQ-15.02 wording: the reason and note are needed on a count that changes the stock; a count that matches it writes nothing. REQ-8.13: an adjustment is now a typed count (REQ-15.01), no longer a signed change. |

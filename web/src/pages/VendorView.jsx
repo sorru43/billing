@@ -6,6 +6,7 @@ import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { Loader, StatusBadge } from '../components/ui.jsx';
 import PayVendorModal from '../components/PayVendorModal.jsx';
 import { vendorMethodLabel } from '../components/PaymentMethods.jsx';
+import { ChequeTable, useChequeActions } from '../components/VendorCheques.jsx';
 
 const th = 'text-left px-3 py-2 text-xs font-semibold text-gray-600 uppercase';
 const td = 'px-3 py-2 text-sm text-gray-600';
@@ -21,7 +22,8 @@ function Stat({ label, value, tone = 'text-gray-950', sub }) {
   );
 }
 
-// One vendor: totals and the Pay button on top, then open / paid receivings, payments and purchase orders.
+// One vendor: totals and the Pay button on top, then Pending (receivings not fully paid, and our cheques
+// that have not cleared), paid receivings, payments and purchase orders.
 export default function VendorView() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -39,6 +41,7 @@ export default function VendorView() {
     api.get('/purchase-orders', { vendorId: id, limit: 100 }).then((r) => setOrders(r.data.purchaseOrders)).catch(() => setOrders([]));
   }, [id]);
   useEffect(load, [load]);
+  const cheques = useChequeActions(load);
 
   if (error)
     return (
@@ -61,8 +64,9 @@ export default function VendorView() {
   const canPay = can('receiving', 'edit');
   // the figures above are their location's (server vendors.js); they pay per receiving, not on account
   const paysOnAccount = canPay && !ownLocation;
+  const waiting = data.pendingCheques || [];
   const tabs = [
-    ['open', `Open Receivings (${open.length})`],
+    ['open', `Pending (${open.length + waiting.length})`],
     ['paid', `Paid Receivings (${paid.length})`],
     ['payments', `Payments (${data.payments.length})`],
     ['orders', `Purchase Orders (${orders.length})`],
@@ -136,7 +140,7 @@ export default function VendorView() {
             <thead className="bg-gray-50">
               <tr>
                 <th className={th}>Payment #</th><th className={th}>Date</th><th className={th}>Method</th><th className={th}>Reference</th>
-                <th className={th}>Notes</th><th className={`${th} text-right`}>Amount</th>
+                <th className={th}>Notes</th><th className={th}>Status</th><th className={`${th} text-right`}>Amount</th>
               </tr>
             </thead>
             <tbody>
@@ -147,10 +151,12 @@ export default function VendorView() {
                   <td className={td}>{vendorMethodLabel(p.payment_method)}</td>
                   <td className={td}>{p.reference || '-'}</td>
                   <td className={td}>{p.notes || '-'}</td>
-                  <td className={`${td} text-right font-semibold ${Number(p.amount) < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{money(p.amount)}</td>
+                  {/* only a cheque has a status to follow */}
+                  <td className={td}>{p.cheque_date ? <StatusBadge status={p.status} /> : ''}</td>
+                  <td className={`${td} text-right font-semibold ${Number(p.amount) < 0 || p.status === 'bounced' || p.status === 'cancelled' ? 'text-red-600' : 'text-emerald-700'} ${p.status === 'bounced' || p.status === 'cancelled' ? 'line-through' : ''}`}>{money(p.amount)}</td>
                 </tr>
               ))}
-              {!data.payments.length && <tr><td colSpan={6} className="text-center text-sm text-gray-500 py-6">No payments yet.</td></tr>}
+              {!data.payments.length && <tr><td colSpan={7} className="text-center text-sm text-gray-500 py-6">No payments yet.</td></tr>}
             </tbody>
           </table>
         ) : tab === 'orders' ? (
@@ -175,7 +181,7 @@ export default function VendorView() {
             </tbody>
           </table>
         ) : (
-          <table className="w-full">
+          <table className="w-full" data-testid="vendor-bills">
             <thead className="bg-gray-50">
               <tr>
                 <th className={th}>Receiving</th><th className={th}>Vendor Inv #</th><th className={th}>Received</th>
@@ -212,6 +218,18 @@ export default function VendorView() {
           </table>
         )}
       </div>
+
+      {tab === 'open' && (
+        <div className="space-y-2" data-testid="vendor-pending-cheques">
+          <h2 className="text-sm font-bold text-gray-950">
+            Our cheques not cleared yet ({waiting.length}{waiting.length ? ` · ${money(waiting.reduce((a, c) => a + c.amount, 0))}` : ''})
+          </h2>
+          <div className="overflow-x-auto border border-gray-200 rounded-md bg-white">
+            <ChequeTable cheques={waiting} actionsFor={cheques.actionsFor} emptyText="No cheque to this vendor is waiting to clear." />
+          </div>
+        </div>
+      )}
+      {cheques.modal}
 
       <PayVendorModal isOpen={payVendor} vendor={v} onClose={() => setPayVendor(false)} onDone={load} />
       <PayVendorModal isOpen={Boolean(payReceiving)} receiving={payReceiving} vendor={v} onClose={() => setPayReceiving(null)} onDone={load} />
