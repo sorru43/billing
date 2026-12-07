@@ -206,6 +206,39 @@ describe('quantity on the product and matrix forms', () => {
     assert.equal((await srv.db.query(`SELECT reason FROM stock_movements WHERE product_id = $1`, [lime.id])).rows[0].reason, 'opening');
   });
 
+  test('a new product or a new matrix variant is refused an opening quantity below zero, also with out-of-stock selling on', async () => {
+    const BELOW = "Opening stock can't be below zero";
+    const variant = (option1, quantity, id) => ({ id, option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
+    const m = { name: `Adj Below Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 };
+    const maker = await fx.staff(admin, srv.url, { products: { view: true, create: true, edit: true } });
+    expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: true }), 200, 'out-of-stock selling on');
+    try {
+      for (const who of [maker, admin]) {
+        const name = `Adj Below ${seq++}`;
+        const r = await who.post('/products', body({ name }, { quantity: -50 }));
+        assert.deepEqual([r.status, r.message, r.body.errors.quantity], [422, BELOW, BELOW]);
+        assert.equal((await srv.db.query(`SELECT count(*)::int AS n FROM products WHERE name = $1`, [name])).rows[0].n, 0);
+        const v = await who.post('/matrices', { ...m, variants: [variant('Mint', 2), variant('Lime', -7)] });
+        assert.deepEqual([v.status, v.body.errors.variants], [422, BELOW]);
+      }
+      assert.equal((await srv.db.query(`SELECT count(*)::int AS n FROM product_matrices WHERE name = $1`, [m.name])).rows[0].n, 0);
+      expectStatus(await maker.post('/products', body({ name: `Adj Zero ${seq++}` }, { quantity: 0 })), 201, 'zero is fine');
+      // a variant sold below zero keeps the number its form shows; a new one beside it can't open below zero
+      const made = expectStatus(await admin.post('/matrices', { ...m, attr1_values: ['Mint'], variants: [variant('Mint', 1)] }), 201).data;
+      const mint = (await admin.get(`/matrices/${made.id}`)).data.variants[0];
+      expectStatus(await admin.post('/invoices', {
+        invoiceDate: today(), customerName: 'Adj Walk-in', customerId: null, priceLevel: 'selling',
+        items: [{ productId: mint.id, quantity: 3, rate: 10 }], payment: { isNotPaid: true },
+      }), 201, 'sold below zero');
+      const added = await maker.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', -2, mint.id), variant('Lime', -1)] });
+      assert.deepEqual([added.status, added.body.errors.variants], [422, BELOW]);
+      expectStatus(await maker.put(`/matrices/${made.id}`, { ...m, variants: [variant('Mint', -2, mint.id), variant('Lime', 4)] }), 200, 'the shown -2 passes');
+      assert.equal(await total({ id: mint.id }), -2);
+    } finally {
+      expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: false }), 200);
+    }
+  });
+
   test("staff tied to a location who see every location can't move another location's stock through the matrix form", async () => {
     const variant = (option1, quantity, id) => ({ id, option1, quantity, cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 });
     const m = { name: `Adj Tied Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], cost: 5, selling_price: 10, top_customer_price: 10, jobber_price: 10 };
