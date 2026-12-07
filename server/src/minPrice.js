@@ -16,6 +16,20 @@ import { seesCost } from './locationScope.js';
 // A product's minimum, over products `p` left joined to their category `c`.
 export const MINIMUM_SQL = `round(p.cost * (1 + coalesce(c.min_margin_percent, 0) / 100), 2)`;
 
+// Which category a product sits in decides its minimum, so a move to a category with a lower margin takes
+// what selling below the minimum takes: the right, or the admin. No margin, or no category, counts as 0.
+export const LOWER_MARGIN_REFUSED = 'Only the admin or someone with "Sell below minimum price" can move a product to a category with a lower minimum margin';
+export const mayLowerMargin = (req) => can(req, 'sell_below_minimum', 'view');
+// Whether category `to` asks a lower margin than any of the categories `from` (ids, null for none).
+export async function lowersMargin(db, from, to) {
+  const { rows } = await db.query(
+    `SELECT coalesce((SELECT min_margin_percent FROM categories WHERE id = $2), 0)
+            < coalesce((SELECT max(min_margin_percent) FROM categories WHERE id = ANY($1::uuid[])), 0) AS lower`,
+    [from.filter(Boolean), to],
+  );
+  return rows[0].lower;
+}
+
 // All that staff without the right are told: never the cost or the minimum (REQ-11.06).
 export const BELOW_MINIMUM = 'Below minimum price, needs approval';
 const NEEDS_NOTE = 'Below the minimum price: add a note to save it';

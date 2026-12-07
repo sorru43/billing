@@ -160,9 +160,11 @@ const pushValue = (list, v) => {
  *                  moved into the matrix item (renamed, grouped) without touching its prices or stock.
  *   mode 'update': both also get the row's prices, stock, barcode and status.
  * ctx: { matrices: Map lower(name) → saved matrix row, byBarcode, byName (Map → { id, name, matrix_id }),
- *        categoryOf(item), brandOf(item), defaultCategoryId, errors, canMove (false: leave flat products alone) }
+ *        categoryOf(item), brandOf(item), defaultCategoryId, errors, canMove (false: leave flat products alone),
+ *        moveRefusal(fromCategoryId, toCategoryId) → message | null: a flat product moving in takes the
+ *        matrix item's category, which the caller may refuse }
  */
-export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null, stock = null }) {
+export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null, stock = null, moveRefusal = null }) {
   // stock: the caller's { check(productId | null, quantity) → message | null, apply(productId, quantity, reason) }.
   // Without it, quantities are product totals and the difference goes to the default receive location.
   let stockLoc;
@@ -260,6 +262,11 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
       const refused = flat ? (mode === 'update' ? await stockError(flat.id, quantity) : null) : await stockError(null, item.quantity);
       if (refused) {
         fail(item, refused);
+        continue;
+      }
+      const moveError = flat && moveRefusal ? moveRefusal(flat.category_id, m.category_id) : null;
+      if (moveError) {
+        fail(item, moveError);
         continue;
       }
 
