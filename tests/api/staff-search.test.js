@@ -317,6 +317,17 @@ describe('other places that list invoices or customers', () => {
     const st = expectStatus(await searcher.get(`/customers/${marigold.id}/statement`), 200).data;
     assert.deepEqual(st.unpaid.map((i) => i.id), [marigoldInvoice.id]);
   });
+
+  test("a customer's own page leaves out what they were invoiced and have paid in all; what they owe stays", async () => {
+    const full = expectStatus(await lister.get(`/customers/${marigold.id}/statement`), 200).data.totals;
+    assert.ok(full.invoiceCount >= 1 && full.total > 0, 'with the full lists the totals are there');
+    assert.equal(typeof full.paid, 'number');
+    for (const api of [searcher, cashier]) {
+      const t = expectStatus(await api.get(`/customers/${marigold.id}/statement`), 200).data.totals;
+      for (const k of ['invoiceCount', 'total', 'paid']) assert.ok(!(k in t), `${k} is left out`);
+      assert.deepEqual([t.unpaid, t.balance], [full.unpaid, full.balance]);
+    }
+  });
 });
 
 describe('staff tied to a location, and the Location Manager', () => {

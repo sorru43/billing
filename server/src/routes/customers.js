@@ -324,7 +324,8 @@ r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), noMoney, h(as
 
 // Customer statement: combined totals plus their unpaid and paid invoices and returns.
 // The invoice lists follow the role's Unpaid / Paid invoices rights and the payments follow Payment
-// History (modules.js), like everywhere else; the totals stay, since taking a payment needs the balance.
+// History (modules.js), like everywhere else; what is owed stays, since taking a payment needs the balance.
+// What they were invoiced and have paid in all goes with the full lists, as on the list (totalsFor).
 r.get('/:id/statement', requirePerm('customers', 'view'), noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
@@ -367,7 +368,7 @@ r.get('/:id/statement', requirePerm('customers', 'view'), noMoney, h(async (req,
   }));
   ok(res, {
     customer: out(rows[0]),
-    totals: totalsOut(rows[0]),
+    totals: totalsFor(req)(rows[0]),
     unpaid: inv.filter((i) => i.status !== 'paid'),
     paid: inv.filter((i) => i.status === 'paid'),
     returns: rets,
