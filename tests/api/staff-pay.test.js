@@ -475,6 +475,32 @@ describe('deleting a staff member with marked days', () => {
     expectStatus(await admin.del(`/staff/${s.id}`), 200, 'only absent days left');
   });
 
+  test('the pay type of hourly staff is not changed while present days are not paid out; once they are paid or absent it is', async () => {
+    await settings();
+    const s = await hourly({ name: 'Owed Then Weekly' });
+    for (const day of ['2026-03-02', '2026-03-03', '2026-03-04']) await present(s, day, '08:00', '16:00');
+    const to = (body) => admin.put(`/staff/${s.id}`, { name: s.name, ...body });
+    for (const body of [{ payType: 'weekly', weeklySalary: 700 }, { payType: 'monthly', monthlySalary: 3000 }]) {
+      const r = await to(body);
+      assert.equal(r.status, 409, body.payType);
+      assert.equal(r.message, 'Owed Then Weekly has 3 marked days not paid out yet. Pay them out or mark them absent first, then change the pay type.');
+    }
+    const kept = (await srv.db.query(`SELECT pay_type, weekly_salary::float AS weekly FROM staff WHERE id = $1`, [s.id])).rows[0];
+    assert.deepEqual(kept, { pay_type: 'hourly', weekly: 0 }, 'nothing of the refused change is saved');
+    assert.deepEqual(await entries(s), [], 'and no salary is booked');
+    assert.equal((await worked(s, '2026-03-02', '2026-03-08')).total, 480, 'the hours can still be paid');
+    // staying hourly, everything else saves
+    expectStatus(await to({ payType: 'hourly', hourlyRate: 22, notes: 'A raise' }), 200, 'a new rate');
+    expectStatus(await mark(admin, s, '2026-03-02', { present: false }), 200, 'absent');
+    await pay(s, '2026-03-03', '2026-03-03');
+    assert.match((await to({ payType: 'weekly', weeklySalary: 700 })).message, /has 1 marked day not paid out yet/);
+    await pay(s, '2026-03-04', '2026-03-04');
+    const changed = expectStatus(await to({ payType: 'weekly', weeklySalary: 700, autoSalary: false }), 200, 'all paid or absent').data;
+    assert.equal(changed.payType, 'weekly');
+    // staff who are not hourly have no such days and change freely
+    expectStatus(await to({ payType: 'monthly', monthlySalary: 3000, autoSalary: false }), 200, 'weekly to monthly');
+  });
+
   test('once the days are paid out the salary entry keeps them from being deleted', async () => {
     await settings();
     const s = await hourly({ name: 'Paid Hours' });
@@ -990,7 +1016,8 @@ describe('hourly pay and a salary already booked', () => {
     await settings();
     const s = await hourly();
     expectStatus(await mark(admin, s, today()), 200, 'mark today');
-    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'weekly', weeklySalary: 800 }), 200, 'to weekly');
+    // switched while the day was unpaid, as could be done before the change was refused
+    await srv.db.query(`UPDATE staff SET pay_type = 'weekly', weekly_salary = 800 WHERE id = $1`, [s.id]);
     await runJob();
     assert.equal((await entries(s)).length, 1, 'the week is booked');
     expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'hourly', hourlyRate: 20 }), 200, 'back to hourly');
