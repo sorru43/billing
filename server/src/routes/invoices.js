@@ -9,7 +9,7 @@ import { renderInvoicePdf, invoicePrintExtras } from '../invoicePrint.js';
 import { invoiceEmail, startRetentionWindow } from '../archive.js';
 import {
   receiveCustomerPayment, receiveWalkInPayment, useCustomerCredit, pendingOnInvoice, markAllocationsReversed, normalizeMethod, CUSTOMER_METHODS,
-  lockInvoice, allocationsToCredit, localDay, paymentSettings,
+  lockInvoice, allocationsToCredit, localDay, paymentSettings, WAITING_SQL, isWaiting,
 } from '../balance.js';
 import { checkInvoiceRules, resolveProblems, recordPass, draftHash, salesRules } from '../rules.js';
 import { rememberPrices } from '../customerPrices.js';
@@ -91,14 +91,14 @@ const schema = z.object({
     .max(200),
 });
 
-// Pending (not yet cleared) payments on each invoice, and a payment that bounced in the last 30 days,
+// Payments not yet cleared (pending or deposited) on each invoice, and a payment that bounced in the last 30 days,
 // for the badge next to the status. For a query over invoices aliased `i`.
 const PAYMENT_BADGE_JOIN = `
   LEFT JOIN LATERAL (
-    SELECT coalesce(sum(p.amount) FILTER (WHERE p.status = 'pending'), 0) AS pending_amount,
-           count(*) FILTER (WHERE p.status = 'pending')::int AS pending_count,
-           (array_agg(p.payment_method ORDER BY p.created_at) FILTER (WHERE p.status = 'pending'))[1] AS pending_method,
-           (array_agg(p.reference ORDER BY p.created_at) FILTER (WHERE p.status = 'pending'))[1] AS pending_reference,
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.status ${WAITING_SQL}), 0) AS pending_amount,
+           count(*) FILTER (WHERE p.status ${WAITING_SQL})::int AS pending_count,
+           (array_agg(p.payment_method ORDER BY p.created_at) FILTER (WHERE p.status ${WAITING_SQL}))[1] AS pending_method,
+           (array_agg(p.reference ORDER BY p.created_at) FILTER (WHERE p.status ${WAITING_SQL}))[1] AS pending_reference,
            (array_agg(p.payment_method ORDER BY p.bounced_at DESC) FILTER (WHERE p.status = 'bounced' AND p.bounced_at >= CURRENT_DATE - 30))[1] AS bounced_method,
            (array_agg(p.reference ORDER BY p.bounced_at DESC) FILTER (WHERE p.status = 'bounced' AND p.bounced_at >= CURRENT_DATE - 30))[1] AS bounced_reference
       FROM customer_payments p WHERE p.invoice_id = i.id
@@ -187,7 +187,7 @@ async function invoicePayments(db, invoiceId) {
   );
   return rows.map(paymentOut);
 }
-const pendingList = (payments) => payments.filter((p) => p.status === 'pending');
+const pendingList = (payments) => payments.filter((p) => isWaiting(p.status));
 // The list's badge fields (PAYMENT_BADGE_JOIN) from one invoice's payments.
 function badgeOf(payments) {
   const pend = pendingList(payments);
@@ -314,7 +314,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   else if (tab === 'cancelled') statuses = seesCancelled ? ['cancelled'] : [];
   else if (!tab && seesCancelled) statuses.push('cancelled');
   const pendingOnly = tab === 'pending'
-    ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status = 'pending')`
+    ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status ${WAITING_SQL})`
     : '';
   if (seesAllInvoices(req)) {
     const where = `WHERE i.status = ANY($1::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_email ILIKE $2)' : ''}`;
@@ -941,7 +941,7 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be cancelled` };
     const pays = (await client.query(
-      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status = 'pending')::int AS pending,
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status ${WAITING_SQL})::int AS pending,
               EXISTS (SELECT 1 FROM payment_allocations WHERE invoice_id = $1) AS allocated
          FROM customer_payments WHERE invoice_id = $1`,
       [inv.id],

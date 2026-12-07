@@ -5,7 +5,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes, noMoney } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
 import { toCsv } from '../pdf.js';
-import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
+import { receiveCustomerPayment, normalizeMethod, localDay, WAITING_SQL } from '../balance.js';
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { seesPrices } from '../locationScope.js';
@@ -62,7 +62,7 @@ const TOTALS_SQL = `
   -- Owed outside invoices (a bounced cheque whose invoice was archived, bounce charges).
   (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj_owed,
   -- Cheques / wires received but not cleared: shown, never taken off the balance.
-  (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending,
+  (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p WHERE p.customer_id = c.id AND p.status ${WAITING_SQL}) AS pending,
   c.credit_balance AS credit_balance`;
 const round2 = (n) => Math.round(n * 100) / 100;
 const totalsOut = (c) => {
@@ -508,7 +508,7 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
             (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS n,
             (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS owed,
             (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj,
-            (SELECT count(*)::int FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending
+            (SELECT count(*)::int FROM customer_payments p WHERE p.customer_id = c.id AND p.status ${WAITING_SQL}) AS pending
        FROM customers c WHERE c.id = $1`,
     [req.params.id],
   )).rows[0];

@@ -5,7 +5,8 @@ import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 import { CancelButton, DateInput, Field, Modal, inputCls } from './ui.jsx';
-import { useClearanceNoun } from './PaymentMethods.jsx';
+import { isWaiting, useClearanceNoun } from './PaymentMethods.jsx';
+import { refreshReminders } from './Reminders.jsx';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 
@@ -72,7 +73,7 @@ export function ClearPaymentModal({ payments, onClose, onDone }) {
   );
 }
 
-// Note the day a pending cheque went to the bank. It stays pending (unpaid) until marked cleared.
+// The day a pending cheque went to the bank: it becomes Deposited, and stays unpaid until marked cleared.
 export function DepositPaymentModal({ payment, onClose, onDone }) {
   const money = useMoney();
   const { t } = useI18n();
@@ -213,8 +214,13 @@ export function BouncePaymentModal({ payment, mode = 'bounce', onClose, onDone }
 }
 
 // Row actions + the dialogs for one list of payments. `onDone` reloads the list.
-// Pending: "Payment clearance" edit may clear / bounce / cancel. Cleared: admin only may bounce / cancel.
-export function usePaymentActions(onDone) {
+// Pending or deposited: "Payment clearance" edit may clear / bounce / cancel. Cleared: admin only may
+// bounce / cancel. The bell's count follows each change.
+export function usePaymentActions(reload) {
+  const onDone = () => {
+    refreshReminders();
+    reload?.();
+  };
   const { can, user } = useAuth();
   const { t } = useI18n();
   const [clearing, setClearing] = useState(null); // array of payments
@@ -225,7 +231,7 @@ export function usePaymentActions(onDone) {
 
   const actionsFor = (p) => {
     if (Number(p.amount) <= 0) return [];
-    if (p.status === 'pending' && mayEdit) {
+    if (isWaiting(p.status) && mayEdit) {
       return [
         { label: t('pay.mark_cleared', 'Mark Cleared'), icon: <CircleCheckBig size={14} className="text-emerald-600" />, onClick: () => setClearing([p]) },
         {
