@@ -36,6 +36,7 @@ import locationRoutes from './routes/locations.js';
 import transferRoutes from './routes/transfers.js';
 import productStockRoutes from './routes/productStock.js';
 import stockRoutes from './routes/stock.js';
+import inventoryRoutes from './routes/inventory.js';
 import { stockMismatches } from './stock.js';
 import { query } from './db.js';
 
@@ -98,6 +99,7 @@ api.use('/locations', locationRoutes);
 api.use('/transfers', transferRoutes);
 api.use('/products', productStockRoutes);
 api.use('/stock', stockRoutes);
+api.use('/inventory', inventoryRoutes);
 api.use('/returns', returnRoutes);
 api.use('/roles', roleRoutes);
 api.use('/users', userRoutes);
