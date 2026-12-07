@@ -18,6 +18,7 @@ import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
 import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
 import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
+import { staffPaySettings, ROUND_TO } from '../staffPay.js';
 
 const r = Router();
 // Settings decide what everyone may see or do (the see-every-location switch among them): staff tied to a
@@ -187,6 +188,33 @@ r.put('/expenses', requirePerm('settings', 'edit'), h(async (req, res) => {
   const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
   await setSetting('expenses', { ...(await expenseSettings()), ...given });
   ok(res, await expenseSettings(), 'Expense settings saved');
+}));
+
+// Staff pay (REQ-12.04, 12.09 to 12.11): daily marking of hourly staff on or off, the weekly hours before
+// overtime and its multiplier (1 pays overtime at the normal rate), the break taken off a long shift, and
+// rounding of each shift. Anyone signed in may read it; settings editors change it. Fields left out keep
+// their value.
+r.get('/staff-pay', h(async (req, res) => {
+  ok(res, await staffPaySettings());
+}));
+
+r.put('/staff-pay', requirePerm('settings', 'edit'), h(async (req, res) => {
+  // an emptied box is refused, not read as 0
+  const number = (message) => z.preprocess((v) => (v === null || (typeof v === 'string' && v.trim() === '') ? Number.NaN : v), z.coerce.number({ message }));
+  const b = validate(z.object({
+    dailyMarking: z.boolean().optional(),
+    overtimeAfterHours: number('Enter the weekly hours (1 to 168)').pipe(z.number().min(1, 'At least 1 hour').max(168, 'A week has 168 hours')).optional(),
+    overtimeMultiplier: number('Enter the multiplier (1 to 5)').transform((n) => Math.round(n * 100) / 100)
+      .pipe(z.number().min(1, 'At least 1 (the normal rate)').max(5, 'At most 5')).optional(),
+    breakDeduction: z.boolean().optional(),
+    breakAfterHours: number('Enter the hours (0 to 24)').pipe(z.number().min(0, 'At least 0').max(24, 'At most 24')).optional(),
+    breakMinutes: number('Enter the minutes (0 to 240)').pipe(z.number().int('Whole minutes only').min(0, 'At least 0').max(240, 'At most 240')).optional(),
+    roundTo: z.coerce.number().refine((n) => ROUND_TO.includes(n), 'Choose Off, 15 or 30 minutes').optional(),
+  }), req.body, res);
+  if (!b) return;
+  const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  await setSetting('staff_pay', { ...(await staffPaySettings()), ...given });
+  ok(res, await staffPaySettings(), 'Staff pay settings saved');
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may
