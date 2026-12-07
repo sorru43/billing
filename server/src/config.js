@@ -24,8 +24,9 @@ export const config = {
   // Customer balance emails (balanceEmail.js). CUSTOMER_EMAIL_TO: every automatic customer email goes to
   // this one address instead of the customer's. Set it on the demo and staging; leave it empty on the live site.
   customerEmailTo: (process.env.CUSTOMER_EMAIL_TO || '').trim().toLowerCase(),
-  // How long a balance email waits after the change, so a quick fix sends one email, not two.
-  balanceEmailDelaySeconds: Math.max(1, Number(process.env.BALANCE_EMAIL_DELAY_SECONDS) || 120),
+  // How long a balance email waits after the change, so a quick fix sends one email, not two. Just over
+  // the 5 minutes a new invoice can be cancelled in: a bill cancelled by mistake is never emailed.
+  balanceEmailDelaySeconds: Math.max(1, Number(process.env.BALANCE_EMAIL_DELAY_SECONDS) || 360),
   smtpDefaults: {
     host: process.env.SMTP_HOST || '',
     port: Number(process.env.SMTP_PORT || 465),
