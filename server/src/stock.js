@@ -2,6 +2,7 @@
 // the location's row, the product's total (products.quantity, kept as the sum over all locations so lists
 // and reports read one number) and writes a stock_movements row, in the caller's transaction.
 import { getSetting } from './settings.js';
+import { stockedAtSql } from './locationScope.js';
 
 // Low stock alert level: each product can set its own; otherwise the default applies.
 export const DEFAULT_ALERT = 5;
@@ -10,6 +11,45 @@ export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
 // At one location: its own level, else the product's, else the default. For a product_stock row aliased
 // `s` (left joined, so a location that never held the product falls back) and its product `p`.
 export const LOCATION_ALERT_SQL = `COALESCE(s.low_stock_alert, p.low_stock_alert, ${DEFAULT_ALERT})`;
+
+// Low at any turned-on location (REQ-16.01): above zero and at or below that location's alert level, else
+// the product's. Zero is out of stock, not low. For a product row aliased `p`.
+// level: SQL for one number to compare with instead of the alert levels (the report's own threshold).
+export const lowAnywhereSql = (level = LOCATION_ALERT_SQL) =>
+  `EXISTS (SELECT 1 FROM product_stock s JOIN locations l ON l.id = s.location_id AND l.status
+            WHERE s.product_id = p.id AND s.quantity > 0 AND s.quantity <= ${level})`;
+// To reorder: at or below the alert (zero too: an empty shelf needs it most) at any turned-on location
+// that stocks the product, or out of stock altogether.
+export const reorderAnywhereSql = `(p.quantity <= 0 OR EXISTS (
+    SELECT 1 FROM product_stock s JOIN locations l ON l.id = s.location_id AND l.status
+     WHERE s.product_id = p.id AND s.quantity <= ${LOCATION_ALERT_SQL} AND ${stockedAtSql('l.id')}))`;
+
+// What the low-stock lists show beside the total (REQ-16.02): the turned-on locations, default first, and
+// for each product what every one of them holds, the alert level that applies there, where it is low, and
+// where it is to reorder (at or below the alert, zero too, at a location that stocks it: stockedAtSql).
+// only: one location's id, for someone who sees one location.
+export async function stockPerLocation(db, productIds, only = null) {
+  const locations = (await db.query(
+    `SELECT id, name FROM locations WHERE status ${only ? 'AND id = $1' : ''} ORDER BY is_default DESC, lower(name)`, only ? [only] : [],
+  )).rows;
+  const byProduct = new Map(productIds.map((id) => [id, { stock: {}, alerts: {}, low: [], reorder: [] }]));
+  if (!productIds.length || !locations.length) return { locations, byProduct };
+  const { rows } = await db.query(
+    `SELECT p.id AS product_id, l.id AS location_id, coalesce(s.quantity, 0) AS quantity, ${LOCATION_ALERT_SQL} AS alert,
+            ${stockedAtSql('l.id')} AS stocked
+       FROM products p CROSS JOIN locations l LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = l.id
+      WHERE p.id = ANY($1::uuid[]) AND l.id = ANY($2::uuid[])`,
+    [productIds, locations.map((l) => l.id)],
+  );
+  for (const c of rows) {
+    const cell = byProduct.get(c.product_id);
+    cell.stock[c.location_id] = c.quantity;
+    cell.alerts[c.location_id] = c.alert;
+    if (c.quantity > 0 && c.quantity <= c.alert) cell.low.push(c.location_id);
+    if (c.stocked && c.quantity <= c.alert) cell.reorder.push(c.location_id);
+  }
+  return { locations, byProduct };
+}
 
 // Why stock moved. Shown in the history and the stock movement report.
 export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'invoice_cancel', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];

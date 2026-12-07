@@ -55,7 +55,7 @@ describe('inventory reports by location', () => {
     assert.equal(summary(atWh)['Stock Value (Cost)'], '$12.00');
     assert.match(atWh.subtitle, /at Grid WH One/);
     assert.deepEqual(rows(await view({ type: 'low-stock', categoryId: cat.id, locationId: wh1.id })), [['Rep Inv A', 3]]);
-    assert.deepEqual(rows(await view({ type: 'low-stock', categoryId: cat.id })), [], 'in total neither is low');
+    assert.deepEqual(rows(await view({ type: 'low-stock', categoryId: cat.id })), [['Rep Inv A', 23]], 'low at the warehouse, shown with its total');
     assert.deepEqual(rows(await view({ type: 'out-of-stock', categoryId: cat.id, locationId: wh1.id })), [['Rep Inv B', 0]]);
     assert.deepEqual(rows(await view({ type: 'out-of-stock', categoryId: cat.id })), []);
 

@@ -3,7 +3,7 @@ import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { h, ok } from '../http.js';
-import { ALERT_SQL, LOCATION_ALERT_SQL } from '../stock.js';
+import { ALERT_SQL, LOCATION_ALERT_SQL, lowAnywhereSql, stockPerLocation } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
 import { stockScope, seesPrices, ownLocation, stockedAtSql } from '../locationScope.js';
@@ -16,17 +16,19 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   // Active products only. A user who sees one location (locationScope.js) gets the products stocked
   // there, with its count and its own alert level, else the product's. Stocked: it holds some (or is
   // below zero), or stock has moved there; a row that only carries a location's alert is not stock.
+  // Everyone else counts a product as low when it is low at any location (REQ-16.01).
   const scope = await stockScope(req);
   const qty = scope ? 's.quantity' : 'p.quantity';
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
   const from = scope ? 'products p JOIN product_stock s ON s.product_id = p.id AND s.location_id = $1' : 'products p';
   const scopeParams = scope ? [scope.id] : [];
   const stocked = scope ? ` AND ${stockedAtSql('$1')}` : '';
+  const low = scope ? `${qty} > 0 AND ${qty} <= ${alert}` : lowAnywhereSql();
   if (can(req, 'products', 'view')) {
     data.stockLocation = scope;
     const counts = (await query(`SELECT count(*)::int total,
         count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
-        count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock
+        count(*) FILTER (WHERE ${low})::int low_stock
       FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
     // stock value is at cost, so not for those who don't see prices; like the Inventory report it takes
     // turned-off products too, since their stock is still on the shelf
@@ -34,11 +36,15 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
       counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(${qty},0) * p.cost),0) v FROM ${from}`, scopeParams)).rows[0].v;
     }
     data.products = counts;
-    data.lowStock = (await query(
+    const lowest = (await query(
       `SELECT p.id, p.name, ${qty} AS quantity, ${alert} AS alert_level FROM ${from}
-        WHERE p.status AND ${qty} > 0 AND ${qty} <= ${alert} ORDER BY ${qty}, p.name LIMIT 5`,
+        WHERE p.status AND ${low} ORDER BY ${qty}, p.name LIMIT 5`,
       scopeParams,
     )).rows;
+    // a column per location beside the total (REQ-16.02); one location's staff get theirs alone
+    const { locations, byProduct } = await stockPerLocation({ query }, lowest.map((p) => p.id), scope?.id);
+    data.stockColumns = locations;
+    data.lowStock = lowest.map((p) => ({ ...p, stock: byProduct.get(p.id).stock, low: byProduct.get(p.id).low }));
   }
   // The latest transfers: someone tied to a location sees those in or out of it (as in routes/transfers.js).
   if (can(req, 'transfers', 'view')) {
