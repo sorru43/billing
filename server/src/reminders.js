@@ -8,6 +8,7 @@ import { getSetting } from './settings.js';
 import { localDay, round2, chequeToDepositSql } from './balance.js';
 import { ownLocation, seesCost } from './locationScope.js';
 import { chequesDue } from './vendorCheques.js';
+import { TRIES_PER_APPROVER } from './minPrice.js';
 
 const cheques = (n) => `${n} cheque${n === 1 ? '' : 's'}`;
 
@@ -38,6 +39,34 @@ export async function transferNotices(req) {
   return items;
 }
 
+// Wrong tries at an approver's PIN or password on a staff screen (minPrice.js): once one staff member has
+// used up a round of tries on an approver within a day, the admin and that approver are told who it was.
+// It goes when the day is over, or when that staff member gets the approver's sign-on right.
+export async function approvalTryNotices(req) {
+  const isAdmin = req.user.user_type === 1;
+  if (!isAdmin && !can(req, 'sell_below_minimum', 'view')) return [];
+  const { rows } = await query(
+    `SELECT t.approver_id, count(*)::int AS tries,
+            trim(concat(a.first_name, ' ', a.last_name)) AS approver_name, trim(concat(s.first_name, ' ', s.last_name)) AS staff_name
+       FROM approval_attempts t JOIN users a ON a.id = t.approver_id JOIN users s ON s.id = t.attempted_by
+      WHERE t.created_at > now() - interval '24 hours' AND ($1::uuid IS NULL OR t.approver_id = $1)
+      GROUP BY t.approver_id, t.attempted_by, a.first_name, a.last_name, s.first_name, s.last_name
+     HAVING count(*) >= $2
+      ORDER BY max(t.created_at) DESC`,
+    [isAdmin ? null : req.user.id, TRIES_PER_APPROVER],
+  );
+  if (!rows.length) return [];
+  const whose = (x) => (x.approver_id === req.user.id ? 'your' : `${x.approver_name || 'an approver'}'s`);
+  const each = rows.map((x) => `${x.tries} at ${whose(x)} by ${x.staff_name || 'a staff member'}`);
+  // one entry on the bell however many staff tried; the admin goes to Users (where a PIN is replaced)
+  return [{
+    type: 'approval_tries',
+    count: rows.length,
+    text: `Wrong tries at an approval PIN or password in the last day: ${each.join('; ')}`,
+    link: isAdmin ? '/admin/users' : '/admin/settings/profile',
+  }];
+}
+
 export async function remindersFor(req) {
   const items = [];
   // Cheques both ways, for the admin and roles with Payment clearance view.
@@ -66,5 +95,6 @@ export async function remindersFor(req) {
     }
   }
   if (can(req, 'transfers', 'view')) items.push(...await transferNotices(req));
+  items.push(...await approvalTryNotices(req));
   return items;
 }

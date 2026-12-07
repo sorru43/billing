@@ -6,6 +6,7 @@
 //   later       the document is saved as Pending approval and waits for an approver (price_approvals)
 // It is not a Settings mode like the credit limit and licences (rules.js): it always needs one of the three.
 // Every sale let through is logged with the other sales rules (rules.js recordPass).
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { query, tx } from './db.js';
@@ -98,30 +99,46 @@ export function problemFor(req, problem) {
 
 // ---- approval on the spot ---------------------------------------------------------------------------
 
-// Guessing an approver's PIN or password from a staff screen: a few tries per approver and per staff
-// member, counted in the database so every server process and browser tab shares them.
+// Guessing an approver's PIN or password from a staff screen. Tries are counted in the database, so every
+// server process and browser tab shares them:
+//   a staff member gets TRIES_PER_APPROVER on one approver and TRIES_PER_STAFF over all of them in
+//   WINDOW_MINUTES (their own tries only, so one member can't lock an approver for the others);
+//   an approver takes TRIES_PER_DAY wrong tries in 24 hours from everyone together, which keeps a
+//   6-digit PIN out of reach of slow guessing. A run of wrong tries shows on the bell (reminders.js).
+// A login that does not exist is counted under what was typed, with the same limits, so the answer never
+// tells a real login from a made-up one.
 const WINDOW_MINUTES = 15;
-const TRIES_PER_APPROVER = 5;
+export const TRIES_PER_APPROVER = 5;
 const TRIES_PER_STAFF = 10;
+const TRIES_PER_DAY = 15;
 const TOO_MANY = `Too many wrong tries. Wait ${WINDOW_MINUTES} minutes, or save it as Pending approval.`;
+const TOO_MANY_TODAY = 'Too many wrong tries on this approver today. Save it as Pending approval, or ask another approver.';
 // one answer for a wrong login, a wrong PIN and someone who may not approve: it tells a guesser nothing
 const NOT_APPROVED = "Wrong login or PIN, or that person can't approve a sale below the minimum";
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-secret', 10);
 
-// Counts this try. False when the approver or the staff member has used theirs up.
-async function countTry(approverId, staffId) {
+// Who a try was aimed at: the approver, or for a login that does not exist what was typed (hashed).
+const targetKey = (target, typed) => (target ? target.id : `?${crypto.createHash('sha256').update(String(typed || '')).digest('hex')}`);
+
+// Counts this try. Returns the message to refuse it with when a limit is used up, or null.
+async function countTry(target, typed, staffId) {
+  const key = targetKey(target, typed);
   return tx(async (client) => {
-    // one at a time per approver and per staff member, so tries sent together are each counted
-    for (const key of [approverId, staffId].filter(Boolean).sort()) await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
+    // one at a time per target and per staff member, so tries sent together are each counted
+    for (const lock of [key, staffId].sort()) await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [lock]);
+    await client.query(`DELETE FROM approval_attempts WHERE created_at < now() - interval '7 days'`);
     const { rows } = await client.query(
-      `SELECT count(*) FILTER (WHERE approver_id = $1)::int AS on_approver, count(*) FILTER (WHERE attempted_by = $2)::int AS by_staff
+      `SELECT count(*) FILTER (WHERE target_key = $1)::int AS today,
+              count(*) FILTER (WHERE target_key = $1 AND attempted_by = $2 AND created_at > now() - make_interval(mins => $3))::int AS on_target,
+              count(*) FILTER (WHERE attempted_by = $2 AND created_at > now() - make_interval(mins => $3))::int AS by_staff
          FROM approval_attempts
-        WHERE created_at > now() - make_interval(mins => $3) AND (approver_id = $1 OR attempted_by = $2)`,
-      [approverId, staffId, WINDOW_MINUTES],
+        WHERE created_at > now() - interval '24 hours' AND (target_key = $1 OR attempted_by = $2)`,
+      [key, staffId, WINDOW_MINUTES],
     );
-    if (rows[0].on_approver >= TRIES_PER_APPROVER || rows[0].by_staff >= TRIES_PER_STAFF) return false;
-    await client.query(`INSERT INTO approval_attempts (approver_id, attempted_by) VALUES ($1, $2)`, [approverId, staffId]);
-    return true;
+    if (rows[0].on_target >= TRIES_PER_APPROVER || rows[0].by_staff >= TRIES_PER_STAFF) return TOO_MANY;
+    if (rows[0].today >= TRIES_PER_DAY) return TOO_MANY_TODAY;
+    await client.query(`INSERT INTO approval_attempts (approver_id, attempted_by, target_key) VALUES ($1, $2, $3)`, [target?.id || null, staffId, key]);
+    return null;
   });
 }
 
@@ -141,7 +158,8 @@ export async function verifyApprover(req, approver) {
   else if (!byPin && approver.login) {
     target = (await query(`${USER_SQL} WHERE ${approver.login.includes('@') ? 'lower(u.email) = $1' : 'lower(u.username) = $1'}`, [approver.login])).rows[0];
   }
-  if (!(await countTry(target?.id || null, req.user.id))) return refuse(429, TOO_MANY);
+  const tooMany = await countTry(target, byPin ? approver.userId : approver.login, req.user.id);
+  if (tooMany) return refuse(429, tooMany);
   const hash = byPin ? target?.approval_pin_hash : target?.password_hash;
   const good = await bcrypt.compare(byPin ? approver.pin : approver.password, hash || DUMMY_HASH);
   if (!target || !hash || !good || !target.status || !(await mayApprove(target))) return refuse(403, NOT_APPROVED);
@@ -163,7 +181,8 @@ export async function pinApprovers() {
   return rows;
 }
 
-export const PIN_FORMAT = z.string().regex(/^\d{4,8}$/, 'Use 4 to 8 digits');
+// Six digits at least: with TRIES_PER_DAY, guessing one takes longer than anyone stays unnoticed.
+export const PIN_FORMAT = z.string().regex(/^\d{6,8}$/, 'Use 6 to 8 digits');
 export const hashPin = (pin) => bcrypt.hash(pin, 10);
 
 // ---- deciding a save --------------------------------------------------------------------------------

@@ -1204,6 +1204,13 @@ CREATE INDEX IF NOT EXISTS stock_transfers_discrepancy_idx ON stock_transfers(id
 -- push those paid days past the overtime line; the premium still owed on them is the difference from this.
 -- NULL on days paid before the column: they are taken as paid in full.
 ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_minutes integer;
+
+-- 2026-12-08: tries at an approver's PIN or password are counted per target: the approver, or for a login
+-- that does not exist what was typed (hashed), so both are limited alike and a day's tries on one approver
+-- can be capped (minPrice.js). Rows from before take their approver.
+ALTER TABLE approval_attempts ADD COLUMN IF NOT EXISTS target_key text;
+UPDATE approval_attempts SET target_key = approver_id::text WHERE target_key IS NULL AND approver_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS approval_attempts_target_idx ON approval_attempts(target_key, created_at);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

@@ -311,17 +311,17 @@ describe('approval on the spot', () => {
     assert.equal((await srv.db.query(`SELECT count(*)::int n FROM invoices WHERE created_by = $1`, [await idOf(fresh)])).rows[0].n, 0, 'nothing was saved');
   });
 
-  test('an approval PIN: set by the admin or by the approver, kept hashed, 4 to 8 digits; the approvers list gives names only', async () => {
-    for (const bad of ['123', '123456789', '12a4']) assert.equal((await admin.put(`/users/${await idOf(approver)}/approval-pin`, { pin: bad })).status, 422, bad);
-    await setPin(approver, '4821');
+  test('an approval PIN: set by the admin or by the approver, kept hashed, 6 to 8 digits; the approvers list gives names only', async () => {
+    for (const bad of ['12345', '123456789', '12a456']) assert.equal((await admin.put(`/users/${await idOf(approver)}/approval-pin`, { pin: bad })).status, 422, bad);
+    await setPin(approver, '482100');
     const hash = (await srv.db.query(`SELECT approval_pin_hash FROM users WHERE username = $1`, [approver.username])).rows[0].approval_pin_hash;
     assert.match(hash, /^\$2[aby]\$/);
-    assert.equal((await costSeller.put(`/users/${await idOf(approver)}/approval-pin`, { pin: '1111' })).status, 403, 'only the admin sets someone else\'s');
+    assert.equal((await costSeller.put(`/users/${await idOf(approver)}/approval-pin`, { pin: '111100' })).status, 403, 'only the admin sets someone else\'s');
 
     // their own, with their password; not for someone without the right
-    assert.equal((await approver.put('/auth/approval-pin', { pin: '9753', currentPassword: 'Wrong-Password-1' })).status, 422);
-    assert.equal((await seller.put('/auth/approval-pin', { pin: '9753', currentPassword: seller.password })).status, 403);
-    expectStatus(await approver.put('/auth/approval-pin', { pin: '9753', currentPassword: approver.password }), 200, 'own PIN');
+    assert.equal((await approver.put('/auth/approval-pin', { pin: '975300', currentPassword: 'Wrong-Password-1' })).status, 422);
+    assert.equal((await seller.put('/auth/approval-pin', { pin: '975300', currentPassword: seller.password })).status, 403);
+    expectStatus(await approver.put('/auth/approval-pin', { pin: '975300', currentPassword: approver.password }), 200, 'own PIN');
     assert.equal((await approver.get('/auth/me')).data.user.hasApprovalPin, true);
 
     const list = expectStatus(await seller.get('/price-approvals/approvers'), 200, 'approvers').data;
@@ -332,25 +332,25 @@ describe('approval on the spot', () => {
     const outsider = await fx.staff(admin, srv.url, { products: { view: true } });
     assert.equal((await outsider.get('/price-approvals/approvers')).status, 403);
 
-    const inv = expectStatus(await seller.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'PIN at the till', approver: { userId: me.id, pin: '9753' } } })), 201, 'by PIN').data;
+    const inv = expectStatus(await seller.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'PIN at the till', approver: { userId: me.id, pin: '975300' } } })), 201, 'by PIN').data;
     assert.equal((await logOf(inv.invoiceNumber))[0].approved_by, me.id);
-    const old = await seller.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Old PIN', approver: { userId: me.id, pin: '4821' } } }));
+    const old = await seller.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Old PIN', approver: { userId: me.id, pin: '482100' } } }));
     assert.deepEqual([old.status, old.message], [403, NOT_APPROVED]);
   });
 
   test('a PIN stops working when its owner loses the right, and the PIN of staff without the right never works', async () => {
     const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
     const lapsed = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
-    await setPin(lapsed, '2468');
+    await setPin(lapsed, '246800');
     const by = (api, pin) => async () => fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'PIN', approver: { userId: await idOf(api), pin } } }));
-    expectStatus(await by(lapsed, '2468')(), 201, 'while they hold it');
+    expectStatus(await by(lapsed, '246800')(), 201, 'while they hold it');
     const roleId = (await srv.db.query(`SELECT role_id FROM users WHERE username = $1`, [lapsed.username])).rows[0].role_id;
     expectStatus(await admin.put(`/roles/${roleId}/permissions`, { permissions: { products: { view: true, create: false, edit: false, delete: false } } }), 200, 'right removed');
-    const r = await by(lapsed, '2468')();
+    const r = await by(lapsed, '246800')();
     assert.deepEqual([r.status, r.message], [403, NOT_APPROVED]);
     // the admin gave plain staff a PIN: it approves nothing, their own sale included
-    await setPin(fresh, '1357');
-    const own = await by(fresh, '1357')();
+    await setPin(fresh, '135700');
+    const own = await by(fresh, '135700')();
     assert.deepEqual([own.status, own.message], [403, NOT_APPROVED]);
   });
 
@@ -358,19 +358,79 @@ describe('approval on the spot', () => {
     const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
     const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
     const other = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
-    await setPin(target, '5555');
-    await setPin(other, '6666');
+    await setPin(target, '555500');
+    await setPin(other, '666600');
     const by = async (api, pin) => fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Guess', approver: { userId: await idOf(api), pin } } }));
     const all = await Promise.all(['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008'].map((pin) => by(target, pin)));
     assert.deepEqual(all.map((r) => r.status).sort(), [403, 403, 403, 403, 403, 429, 429, 429]);
-    const locked = await by(target, '5555');
+    const locked = await by(target, '555500');
     assert.equal(locked.status, 429, 'the right PIN too, while locked');
     assert.match(locked.message, /Too many wrong tries/);
     // another approver still approves for them
-    expectStatus(await by(other, '6666'), 201, 'another approver');
+    expectStatus(await by(other, '666600'), 201, 'another approver');
+    // the lock is this staff member's: someone else signs the same approver on
+    const colleague = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    expectStatus(await colleague.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Other till', approver: { userId: await idOf(target), pin: '555500' } } })), 201, 'a colleague');
     // and the lock ends with its 15 minutes
     await srv.db.query(`UPDATE approval_attempts SET created_at = now() - interval '16 minutes' WHERE approver_id = $1`, [await idOf(target)]);
-    expectStatus(await by(target, '5555'), 201, 'after the wait');
+    expectStatus(await by(target, '555500'), 201, 'after the wait');
+  });
+
+  test('a login that does not exist locks after the same five tries as a real one', async () => {
+    const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const tryAs = (login) => fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Guess', approver: { login, password: 'Guess-12345-x' } } }));
+    const statuses = async (login) => {
+      const out = [];
+      for (let i = 0; i < 6; i++) out.push((await tryAs(login)).status);
+      return out;
+    };
+    assert.deepEqual(await statuses('no-such-login'), [403, 403, 403, 403, 403, 429]);
+    await srv.db.query(`DELETE FROM approval_attempts WHERE attempted_by = $1`, [await idOf(fresh)]);
+    assert.deepEqual(await statuses(approver.username), [403, 403, 403, 403, 403, 429]);
+    // the shared approver's day starts clean for the tests that follow
+    await srv.db.query(`DELETE FROM approval_attempts WHERE attempted_by = $1`, [await idOf(fresh)]);
+  });
+
+  test('fifteen wrong tries on one approver in a day lock that approver for everyone until the day is over', async () => {
+    const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    await setPin(target, '774411');
+    const targetId = await idOf(target);
+    const guess = (api, pin) => api.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Guess', approver: { userId: targetId, pin } } }));
+    // three staff members, five tries each: none of them is past their own fifteen minutes' worth
+    for (let i = 0; i < 3; i++) {
+      const guesser = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+      for (let k = 0; k < 5; k++) assert.equal((await guess(guesser, `00000${k}`)).status, 403);
+    }
+    const honest = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const capped = await guess(honest, '774411');
+    assert.equal(capped.status, 429, 'the right PIN too');
+    assert.match(capped.message, /Too many wrong tries on this approver today/);
+    // waiting out the fifteen minutes does not lift it; the next day does
+    await srv.db.query(`UPDATE approval_attempts SET created_at = now() - interval '2 hours' WHERE approver_id = $1`, [targetId]);
+    assert.equal((await guess(honest, '774411')).status, 429);
+    await srv.db.query(`UPDATE approval_attempts SET created_at = now() - interval '25 hours' WHERE approver_id = $1`, [targetId]);
+    expectStatus(await guess(honest, '774411'), 201, 'the next day');
+  });
+
+  test('a run of wrong tries is on the bell of the admin and of that approver, with who tried; nobody else is told', async () => {
+    const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    const guesser = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const bystander = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    await setPin(target, '774411');
+    const targetId = await idOf(target);
+    const guess = (pin) => guesser.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Guess', approver: { userId: targetId, pin } } }));
+    const notice = async (api) => expectStatus(await api.get('/reminders'), 200, 'bell').data.items.find((i) => i.type === 'approval_tries');
+    for (let k = 0; k < 4; k++) await guess(`00000${k}`);
+    assert.ok(!(await notice(target))?.text.includes('at your by Staff'), 'four tries: a slip, not a run');
+    await guess('000004');
+    const mine = await notice(target);
+    assert.match(mine.text, /5 at your by Staff/);
+    assert.equal(mine.link, '/admin/settings/profile');
+    const seen = await notice(admin);
+    assert.match(seen.text, /5 at Staff's by Staff/);
+    assert.equal(seen.link, '/admin/users');
+    assert.equal(await notice(guesser), undefined);
+    assert.ok(!(await notice(bystander))?.text.includes('at your'), "another approver is not told of tries on someone else's PIN");
   });
 
   test('ten wrong tries by one staff member, over any approvers, lock that staff member', async () => {
