@@ -49,7 +49,9 @@ const lineNet = (it) => {
 
 // The lines priced below their minimum, as a sales-rule problem (rules.js), or null.
 // `agreed`: lines already let through (the saved invoice being edited, the quotation being converted): a
-// product keeps a price it had there, or a higher one, without asking again.
+// product keeps a price it had there, or a higher one, without asking again, for as many units as it had
+// there. More units below the minimum than that ask again: a loss agreed on one unit is not agreed on a
+// thousand.
 export async function checkMinimumPrice(client, items, agreed = []) {
   const ids = [...new Set(items.map((it) => it.productId))];
   const { rows } = await client.query(
@@ -58,20 +60,27 @@ export async function checkMinimumPrice(client, items, agreed = []) {
     [ids],
   );
   const byId = new Map(rows.map((p) => [p.id, p]));
-  const passed = new Map(); // productId -> the lowest unit price it had
+  const passed = new Map(); // productId -> the lines it had there, as [{ unit, quantity }]
   for (const it of agreed || []) {
     const qty = Number(it.quantity) || 0;
     if (!qty) continue;
-    const unit = lineNet(it) / qty;
-    if (!passed.has(it.productId) || unit < passed.get(it.productId)) passed.set(it.productId, unit);
+    if (!passed.has(it.productId)) passed.set(it.productId, []);
+    passed.get(it.productId).push({ unit: lineNet(it) / qty, quantity: qty });
   }
+  const unitOf = (it) => lineNet(it) / it.quantity;
+  const isLow = (it) => byId.has(it.productId) && cents(lineNet(it)) < cents(Number(byId.get(it.productId).minimum) * it.quantity);
+  const low = items.filter(isLow);
+  // units of a product at `unit` or less: on this document now, and on the one already let through
+  const unitsUpTo = (list, productId, unit) => list.filter((x) => x.productId === productId && x.unit <= unit + 1e-9).reduce((a, x) => a + x.quantity, 0);
+  const now = low.map((it) => ({ productId: it.productId, unit: unitOf(it), quantity: it.quantity }));
   const lines = [];
   items.forEach((it, i) => {
+    if (!isLow(it)) return;
     const p = byId.get(it.productId);
-    if (!p) return;
     const net = lineNet(it);
-    if (cents(net) >= cents(Number(p.minimum) * it.quantity)) return;
-    if (passed.has(it.productId) && net / it.quantity >= passed.get(it.productId) - 1e-9) return;
+    const had = (passed.get(it.productId) || []).map((x) => ({ ...x, productId: it.productId }));
+    const covered = unitsUpTo(had, it.productId, unitOf(it));
+    if (covered > 0 && unitsUpTo(now, it.productId, unitOf(it)) <= covered + 1e-9) return;
     lines.push({
       line: i + 1, productId: p.id, product: p.name, quantity: it.quantity, price: round2(net / it.quantity),
       minimum: Number(p.minimum), cost: Number(p.cost),

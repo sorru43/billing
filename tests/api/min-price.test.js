@@ -645,17 +645,37 @@ describe('an edit that lowers a price', () => {
     assert.deepEqual(log.map((l) => [l.reason, l.approved_by]), [['Damaged box', await idOf(approver)]]);
 
     // the approved 11.00 stays through later edits; lower than that asks again
-    expectStatus(await edit(seller, [line(widget, 11, 3)]), 200, 'more units at the approved price');
-    expectStatus(await edit(seller, [line(widget, 11.5, 3)]), 200, 'a higher price, still under the minimum');
-    assert.equal((await edit(seller, [line(widget, 11.4, 3)])).status, 409, 'lower than what it now has');
+    expectStatus(await edit(seller, [line(widget, 11, 2)], { notes: 'Deliver Friday' }), 200, 'the approved price again');
+    expectStatus(await edit(seller, [line(widget, 11.5, 2)]), 200, 'a higher price, still under the minimum');
+    assert.equal((await edit(seller, [line(widget, 11.4, 2)])).status, 409, 'lower than what it now has');
     assert.equal((await logOf(inv.invoiceNumber)).length, 1, 'no new log rows for prices already approved');
+  });
+
+  test('an approved low price covers the units it was approved for: more of them ask again, fewer do not', async () => {
+    const inv = expectStatus(await holder.post('/invoices', draft([line(widget, 11, 2)], { belowMinimum: { note: 'Two at a loss' } })), 201, 'two units approved').data;
+    const edit = (api, items, belowMinimum) => api.put(`/invoices/${inv.id}`, draft(items, belowMinimum ? { belowMinimum } : {}));
+    const more = await edit(seller, [line(widget, 11, 1000)]);
+    assert.equal(more.status, 409);
+    assert.equal(more.message, BELOW);
+    assert.equal((await edit(seller, [line(widget, 11, 3)])).status, 409, 'one more unit asks too');
+    assert.equal((await edit(seller, [line(widget, 11, 1), line(widget, 11.5, 2)])).status, 409, 'split over two lines, three units in all');
+    assert.equal(Number((await invoiceRow(inv.id)).total), 22, 'unchanged');
+    expectStatus(await edit(seller, [line(widget, 11, 1), line(widget, 11.5, 1)]), 200, 'the same two units over two lines');
+    expectStatus(await edit(seller, [line(widget, 11.5, 1)]), 200, 'fewer units');
+    // units at or above the minimum are never counted
+    expectStatus(await edit(seller, [line(widget, 11.5, 1), line(widget, 12, 50)]), 200, 'more units at the minimum');
+    // with an approver the larger quantity saves, and is logged
+    expectStatus(await edit(seller, [line(widget, 11.5, 5)], { note: 'Five agreed', approver: { login: approver.username, password: approver.password } }), 200, 'approved for five');
+    assert.deepEqual((await logOf(inv.invoiceNumber)).map((l) => l.reason), ['Two at a loss', 'Five agreed']);
+    expectStatus(await edit(seller, [line(widget, 11.5, 5)], { notes: 'Deliver Friday' }), 200, 'five stay approved');
   });
 
   test('a cost that went up since does not stop an edit that keeps the saved prices', async () => {
     const p = await product(4, 10, { name: 'Min Price Cost Rises' }); // minimum 4.80
     const inv = expectStatus(await seller.post('/invoices', draft([line(p, 5, 2)])), 201, 'above the minimum').data;
     expectStatus(await admin.put(`/products/${p.id}`, { name: p.name, category_id: cat.id, cost: 6, selling_price: 10, top_customer_price: 10, jobber_price: 10 }), 200, 'cost up');
-    expectStatus(await seller.put(`/invoices/${inv.id}`, draft([line(p, 5, 3)], { notes: 'One more' })), 200, 'same price');
+    expectStatus(await seller.put(`/invoices/${inv.id}`, draft([line(p, 5, 2)], { notes: 'Deliver Friday' })), 200, 'same price, same units');
+    assert.equal((await seller.put(`/invoices/${inv.id}`, draft([line(p, 5, 3)]))).status, 409, 'a third unit at 5.00 is a new sale below 7.20');
     assert.equal((await seller.post('/invoices', draft([line(p, 5, 1)]))).status, 409, 'a new invoice at 5.00 is below 7.20');
   });
 });
