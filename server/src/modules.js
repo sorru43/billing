@@ -38,10 +38,10 @@ export const MODULE_GROUPS = [
       { slug: 'stock_locations', moduleName: 'Stock by location', actions: ['view'], note: 'The products × locations grid and its Excel export.' },
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
-      // Correcting a location's count (damaged, lost, found), always with a reason. No existing role has it.
       // Client changes of 8 Dec (REQ-18.01): location cards with their goods and value.
       { slug: 'inventory', moduleName: 'Inventory', actions: ['view'], note: 'The Inventory page. Cost values also need See cost prices.' },
-      { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: "Add or take off stock at a location from the product page, with a reason. It can't go below zero." },
+      // Changing a location's count by hand (damaged, lost, found), always with a reason and a note. No existing role has it.
+      { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: 'Count stock at a location (Stock by Location, a stock take, the product page), with a reason and a note.' },
     ],
   },
   {
@@ -59,7 +59,7 @@ export const MODULE_GROUPS = [
         slug: 'payment_clearance',
         moduleName: 'Payment clearance (cheque / wire / ACH)',
         actions: ['view', 'edit'],
-        note: 'View: the Pending Payments list. Edit: Mark Cleared / Mark Bounced / Cancel on pending payments.',
+        note: 'View: Pending Payments, Vendor Cheques and the cheque reminders. Edit: Mark Deposited / Cleared / Bounced / Cancel, for customers and vendors.',
       },
       // Without this, staff can open an invoice only right after creating it (until the first print,
       // or 30 minutes) or after an admin approves their request. Only "view" applies.
@@ -88,7 +88,7 @@ export const MODULE_GROUPS = [
     children: [
       { slug: 'expenses', moduleName: 'Expenses', note: 'Edit also covers paying due expenses and managing categories. Salaries need Staff view too.' },
       { slug: 'staff', moduleName: 'Staff & salaries', note: 'Staff list, pay type and pay. View also shows salary entries in Expenses.' },
-      { slug: 'staff_attendance', moduleName: 'Staff hours & pay out', actions: ['view', 'edit'], note: 'Edit: mark the days of hourly staff and pay them out.' },
+      { slug: 'staff_attendance', moduleName: 'Staff hours & pay out', actions: ['view', 'edit'], note: 'Edit: mark the days of hourly staff. Paying them out also needs Staff view.' },
     ],
   },
   {

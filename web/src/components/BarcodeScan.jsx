@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, PackagePlus, ScanBarcode, ScanLine, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 import { Modal } from './ui.jsx';
 
@@ -296,11 +297,11 @@ function QuickAddProduct({ code, onBack, onCreated, autoFill = false }) {
           <input required type="number" step="1" value={form.quantity} onChange={set('quantity')} className={fieldCls} />
           {err('quantity')}
         </label>
-        <label className="block text-sm font-medium text-gray-700">
+        {seesCost && <label className="block text-sm font-medium text-gray-700">
           {t('scan.cost', 'Cost (optional)')}
           <input type="number" min="0" step="0.01" value={form.cost} onChange={set('cost')} className={fieldCls} />
           {err('cost')}
-        </label>
+        </label>}
       </div>
       <p className="text-xs text-gray-500">{t('scan.price_note', 'Top customer and jobber prices start at the selling price; change them later under Products.')}</p>
       {(errors.form || errors.barcode) && <p className="text-sm text-red-600">{errors.form || errors.barcode}</p>}

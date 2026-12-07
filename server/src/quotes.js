@@ -63,11 +63,20 @@ const day = (d) => (d ? String(d).slice(0, 10) : null);
 // Is a draft / sent quotation past its valid-until date (today, the store's day)?
 export const isPastValidity = (q, today = localDay()) => OPEN_STATUSES.includes(q.status) && Boolean(q.valid_until) && day(q.valid_until) < today;
 
+// A quotation with a line below the minimum price that no approver has let through (minPrice.js) is held:
+// it is not sent, printed, approved or converted until an approver approves it or its prices are changed.
+export const heldProblem = (q) => (q.price_approval === 'pending'
+  ? `Quotation ${q.quote_number} is waiting for approval of a price below the minimum`
+  : q.price_approval === 'rejected'
+    ? `A price below the minimum on quotation ${q.quote_number} was rejected: change its prices first`
+    : null);
+
 // Why this quotation can't become an invoice now, or null when it can. Approved ones can (they no longer
 // expire); sent ones only when Settings → Quotations allows it.
 export function convertProblem(q, settings, today = localDay()) {
   if (!q) return 'Quotation not found: it was rejected, deleted or has already become an invoice';
   const n = q.quote_number;
+  if (q.price_approval) return heldProblem(q);
   if (q.status === 'expired' || isPastValidity(q, today)) return `Quotation ${n} has expired. Extend it first.`;
   if (q.status === 'approved') return null;
   if (q.status === 'sent' && settings.allowConvertWhenSent) return null;
@@ -92,6 +101,8 @@ export const quoteOut = (q) => ({
   notes: q.notes,
   terms: q.terms,
   status: q.status,
+  // 'pending' | 'rejected' while a price below the minimum holds it (heldProblem), else null
+  priceApproval: q.price_approval || null,
   sentAt: q.sent_at,
   decidedAt: q.decided_at,
   decisionNote: q.decision_note,

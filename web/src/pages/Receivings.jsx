@@ -11,7 +11,7 @@ import PayVendorModal from '../components/PayVendorModal.jsx';
 
 export default function Receivings() {
   const navigate = useNavigate();
-  const { can, seesPrices } = useAuth();
+  const { can, seesCost } = useAuth();
   const money = useMoney();
   const [params, setParams] = useSearchParams();
   const vendorId = params.get('vendorId') || '';
@@ -38,14 +38,14 @@ export default function Receivings() {
     [
       { label: 'View', icon: <Eye size={14} />, onClick: () => navigate(`/admin/receiving/view/${x.id}`) },
       // no vendor money for someone who doesn't see prices (a Location Manager given Receiving rights)
-      seesPrices && can('receiving', 'edit') &&
+      seesCost && can('receiving', 'edit') &&
         (x.status === 'paid'
           ? { label: 'Mark Unpaid', icon: <Undo2 size={14} />, onClick: () => setStatus(x, 'unpaid') }
           : { label: 'Pay Portion / Mark Paid', icon: <CircleCheckBig size={14} />, onClick: () => setPayingReceiving(x) }),
     ].filter(Boolean);
 
-  const canPay = seesPrices && can('receiving', 'edit');
-  const headers = ['#', 'Receiving ID', 'Vendor', 'Received On', 'Location', ...(seesPrices ? ['Total', 'Paid', 'Owed', 'Status'] : []), ...(canPay ? ['Pay'] : []), 'Actions'];
+  const canPay = seesCost && can('receiving', 'edit');
+  const headers = ['#', 'Receiving ID', 'Vendor', 'Received On', 'Location', ...(seesCost ? ['Total', 'Paid', 'Owed', 'Status'] : []), ...(canPay ? ['Pay'] : []), 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader
@@ -56,8 +56,8 @@ export default function Receivings() {
       {vendorId && (
         <div className="flex items-center gap-2 text-sm">
           <span className="bg-purple-100 text-purple-600 px-2 py-1 rounded-md">
-            Vendor: {seesPrices ? <Link to={`/admin/vendors/${vendorId}`} className="font-bold underline">{vendor?.name || '…'}</Link> : <b>{vendor?.name || '…'}</b>}
-            {vendor && seesPrices && <> · owed {money(vendor.totals?.owed || 0)} · paid {money(vendor.totals?.paid || 0)}</>}
+            Vendor: {seesCost ? <Link to={`/admin/vendors/${vendorId}`} className="font-bold underline">{vendor?.name || '…'}</Link> : <b>{vendor?.name || '…'}</b>}
+            {vendor && seesCost && <> · owed {money(vendor.totals?.owed || 0)} · paid {money(vendor.totals?.paid || 0)}</>}
           </span>
           <button onClick={() => setParams({})} className="flex items-center gap-1 text-gray-500 hover:text-gray-900 cursor-pointer">
             <X size={14} /> Show all
@@ -80,7 +80,7 @@ export default function Receivings() {
                 </span>,
                 formatDate(x.receivedDate),
                 x.locationName || '—',
-                ...(seesPrices ? [
+                ...(seesCost ? [
                   <span className="text-gray-950 font-medium">{money(x.total)}</span>,
                   <span className="text-emerald-600 font-semibold">{money(x.paidAmount || 0)}</span>,
                   <span className={(x.balance ?? (x.total - (x.paidAmount || 0))) > 0 ? 'text-red-600 font-bold' : 'text-gray-500'}>

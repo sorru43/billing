@@ -31,7 +31,7 @@ const location = async (extra = {}) => expectStatus(await admin.post('/locations
 // a product counted at each location given: [[loc, n], ...]
 const product = async (counts, extra = {}) => {
   const name = extra.name || `Mgr product ${seq++}`;
-  const id = (await fx.product(admin, { name, quantity: 0, categoryId: cat.id })).id;
+  const id = (await fx.product(admin, { name, quantity: 0, cost: 5, categoryId: cat.id })).id;
   for (const [loc, n] of counts) await fx.countAt(admin, id, loc.id, n);
   return { id, name };
 };
@@ -64,12 +64,12 @@ after(async () => {
 });
 
 describe('the Location Manager role', () => {
-  test('is seeded once with Dashboard, Products view, Stock by location view and Transfers view / create, and no billing', async () => {
+  test('is seeded once with Dashboard, Products view, Stock by location view, Inventory view and Transfers view / create, and no billing', async () => {
     const role = await managerRole();
     assert.ok(role, 'seeded');
     const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
     const granted = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, Object.keys(p).filter((a) => p[a])]));
-    assert.deepEqual(granted, { dashboard: ['view'], products: ['view'], stock_locations: ['view'], transfers: ['view', 'create'] });
+    assert.deepEqual(granted, { dashboard: ['view'], products: ['view'], stock_locations: ['view'], inventory: ['view'], transfers: ['view', 'create'] });
     const modules = (await admin.get('/roles/modules')).data.flatMap((g) => g.children.map((c) => c.slug));
     assert.ok(modules.includes('stock_locations'), 'the slug is on the Role Permissions screen');
 
@@ -80,6 +80,21 @@ describe('the Location Manager role', () => {
     const roles = (await admin.get('/roles', { limit: 100 })).data.roles.filter((r) => r.roleName === 'Location Manager');
     assert.equal(roles.length, 1);
     assert.equal((await admin.get(`/roles/${role.id}/permissions`)).data.permissions.products, undefined);
+    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
+  });
+
+  test('"See cost prices" given once to the roles with receivings, stock reports, locations or the export never goes to the Location Manager role', async () => {
+    const role = await managerRole();
+    const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
+    const row = { view: true, create: true, edit: false, delete: false };
+    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, receiving: row, report_low_stock: row } }), 200);
+    const clerk = expectStatus(await admin.post('/roles', { roleName: `Mgr Receiving Clerk ${seq++}`, status: true }), 201).data;
+    expectStatus(await admin.put(`/roles/${clerk.id}/permissions`, { permissions: { receiving: row } }), 200);
+    // as the database was before the right reached these screens
+    await srv.db.query(`DELETE FROM settings WHERE key = 'perm_product_cost_2026_12_08'`);
+    srv.migrate();
+    assert.equal((await admin.get(`/roles/${role.id}/permissions`)).data.permissions.product_cost, undefined, 'not the Location Manager role');
+    assert.equal((await admin.get(`/roles/${clerk.id}/permissions`)).data.permissions.product_cost.view, true, 'a role with Receiving');
     expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
   });
 
@@ -409,13 +424,13 @@ describe('own stock', () => {
         permissions: { ...perms, products: { view: true, create: false, edit: true, delete: false }, stock_adjustments: { view: false, create: true, edit: false, delete: false } },
       }), 200);
       assert.equal((await mgr.put(`/products/${p.id}`, body)).status, 422, 'not with the right either');
-      const adjusted = expectStatus(await mgr.post('/stock/adjust', { productId: p.id, locationId: shop.id, change: 3, reason: 'Found in the back' }), 201).data;
+      const adjusted = expectStatus(await mgr.post('/stock/count', { lines: [{ productId: p.id, locationId: shop.id, count: 8, seen: 5, reasonKey: 'count_correction', note: 'Found in the back' }] }), 201).data.lines[0];
       assert.equal(adjusted.quantity, 8);
       assert.equal(adjusted.total, undefined, 'no total across every location');
-      assert.equal((await mgr.post('/stock/adjust', { productId: p.id, locationId: wh1.id, change: -1, reason: 'Lost' })).status, 403);
+      assert.equal((await mgr.post('/stock/count', { lines: [{ productId: p.id, locationId: wh1.id, count: 39, seen: 40, reasonKey: 'theft', note: 'Lost' }] })).status, 403);
       const rows = (await srv.db.query(`SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0 ORDER BY quantity`, [p.id])).rows;
       assert.deepEqual(rows, [{ location_id: shop.id, quantity: 8 }, { location_id: wh1.id, quantity: 40 }]);
-      const office = expectStatus(await admin.post('/stock/adjust', { productId: p.id, locationId: wh1.id, change: 1, reason: 'Count' }), 201).data;
+      const office = await fx.countAt(admin, p.id, wh1.id, 41);
       assert.equal(office.total, 49, 'the admin gets the total');
     } finally {
       expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
@@ -536,7 +551,7 @@ describe('other locations seen by someone tied to one', () => {
     const spot = await location({ name: 'Mgr Count Spot', type: 'shop' });
     await product([[spot, 3]], { name: 'Mgr Count Low' });
     const out = await product([[spot, 4]], { name: 'Mgr Count Out' });
-    expectStatus(await admin.post('/stock/adjust', { productId: out.id, locationId: spot.id, change: -4, reason: 'Sold off the books' }), 201);
+    await fx.countAt(admin, out.id, spot.id, 0, 'Sold off the books');
     const off = await product([[spot, 9]], { name: 'Mgr Count Off' });
     expectStatus(await admin.patch(`/products/${off.id}/status`, { status: false }), 200);
     await product([[wh1, 8]], { name: 'Mgr Count Elsewhere' });
@@ -633,7 +648,10 @@ describe('staff tied to a location', () => {
     const c = await fx.customer(admin, { name: `Mgr Export Customer ${seq++}` });
     await srv.db.query(`UPDATE customers SET credit_limit_type = 'amount', credit_limit_value = 4321.98 WHERE id = $1`, [c.id]);
     expectStatus(await admin.post('/invoices', { ...sale(p, 3), customerId: c.id, customerName: c.name, locationId: shop.id }), 201);
-    const mgr = await fx.locationManager(admin, srv.url, shop, { import_export: { view: true, create: true }, customers: { view: true }, products: { view: true } });
+    // the export is the whole list, so it also takes "See full invoice and customer lists" (REQ-14)
+    const mgr = await fx.locationManager(admin, srv.url, shop, {
+      import_export: { view: true, create: true }, customers: { view: true }, products: { view: true }, full_lists: { view: true },
+    });
     try {
       const res = await mgr.get('/customers/export');
       assert.equal(res.status, 200);
@@ -801,7 +819,7 @@ describe('staff tied to a location', () => {
   test('the reorder list at one location leaves out products never stocked there', async () => {
     const spot = await location({ name: 'Mgr Reorder Spot', type: 'shop' });
     const sold = await product([[spot, 2]], { name: `Mgr Reorder Sold ${seq++}` });
-    expectStatus(await admin.post('/stock/adjust', { productId: sold.id, locationId: spot.id, change: -2, reason: 'Sold off the books' }), 201);
+    await fx.countAt(admin, sold.id, spot.id, 0, 'Sold off the books');
     const never = await product([[wh1, 1]], { name: `Mgr Reorder Never ${seq++}` });
     const mgr = await manager(spot);
     const ids = (await mgr.get('/products/low-stock', { show: 'alert' })).data.products.map((x) => x.id);
@@ -953,7 +971,7 @@ describe('staff tied to a location', () => {
     const cat2 = await fx.category(admin);
     const sold = (await fx.product(admin, { name: `Mgr Report Sold ${seq++}`, quantity: 0, categoryId: cat2.id })).id;
     await fx.countAt(admin, sold, spot.id, 2);
-    expectStatus(await admin.post('/stock/adjust', { productId: sold, locationId: spot.id, change: -2, reason: 'Sold off the books' }), 201);
+    await fx.countAt(admin, sold, spot.id, 0, 'Sold off the books');
     const never = (await fx.product(admin, { name: `Mgr Report Never ${seq++}`, quantity: 0, categoryId: cat2.id })).id;
     await fx.countAt(admin, never, wh1.id, 3);
     const rights = { reports: { view: true }, report_inventory: { view: true }, report_out_of_stock: { view: true } };
@@ -1509,7 +1527,7 @@ describe('staff tied to a location', () => {
         assert.doesNotMatch(JSON.stringify(expectStatus(await mgr.get(`/vendors/${v.id}`), 200).data), MONEY);
         const statement = await mgr.get(`/vendors/${v.id}/statement`);
         assert.equal(statement.status, 403);
-        assert.equal(statement.message, 'Only staff who see prices can read a vendor statement');
+        assert.equal(statement.message, 'Only staff who see cost prices can read a vendor statement');
         assert.ok((await admin.get(`/vendors/${v.id}`)).data.totals, 'the admin keeps them');
       } finally {
         await mgr.restore();
@@ -1551,7 +1569,7 @@ describe('staff tied to a location', () => {
         vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', status: 'paid', locationId: shop.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
       }), 201).data;
       const mgr = await fx.locationManager(admin, srv.url, shop, { receiving: { view: true, create: true, edit: true, delete: true } });
-      const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+      const NO_VENDOR_MONEY = 'Only staff who see cost prices can pay or unpay a vendor invoice';
       try {
         for (const [what, call] of [
           ['pay', () => mgr.patch(`/receivings/${rcv.id}/status`, { status: 'paid' })],

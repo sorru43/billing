@@ -1,11 +1,12 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, ArrowRightLeft, Box, Boxes, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, Logo } from '../auth.jsx';
 import { useI18n, LanguageSelector } from '../i18n.jsx';
+import { ReminderBell } from './Reminders.jsx';
 
 const MENU = [
   { type: 'header', key: 'nav.main', title: 'Main' },
@@ -47,6 +48,8 @@ const MENU = [
     createKey: 'nav.new_quotation',
     createTitle: 'New Quotation',
   },
+  // sales below the minimum price waiting for an approver; `waiting` shows how many
+  { type: 'link', to: '/admin/price-approvals', icon: <CircleCheckBig size={16} />, key: 'nav.price_approvals', title: 'Pending Approvals', slug: 'sell_below_minimum', waiting: true },
   {
     type: 'collapsible',
     id: 'payments',
@@ -56,6 +59,8 @@ const MENU = [
     children: [
       { to: '/admin/payments', end: true, key: 'nav.payment_history', title: 'Payment History', slug: 'payment_history' },
       { to: '/admin/payments/pending', key: 'nav.pending_payments', title: 'Pending Payments', slug: 'payment_clearance' },
+      // vendor money: also needs "See cost prices"
+      { to: '/admin/vendor-cheques', key: 'nav.vendor_cheques', title: 'Vendor Cheques', slug: 'payment_clearance', also: 'product_cost' },
     ],
   },
   { type: 'link', to: '/admin/returns', icon: <Undo2 size={16} />, key: 'nav.returns', title: 'Returns', slug: 'returns', addPath: '/admin/returns/new' },
@@ -68,6 +73,7 @@ const MENU = [
     children: [
       { to: '/admin/expenses', end: true, key: 'nav.expense_list', title: 'Expenses', slug: 'expenses' },
       { to: '/admin/expenses/staff', key: 'nav.staff', title: 'Staff & Salaries', slug: 'staff' },
+      { to: '/admin/expenses/hours', key: 'nav.staff_hours', title: 'Staff Hours', slug: 'staff_attendance' },
       { to: '/admin/expenses/recurring', key: 'nav.recurring', title: 'Recurring', slug: 'expenses' },
       { to: '/admin/expenses/categories', key: 'nav.expense_categories', title: 'Categories', slug: 'expenses' },
     ],
@@ -93,8 +99,8 @@ const MENU = [
     title: 'Locations',
     children: [
       { to: '/admin/locations', key: 'nav.warehouses_shops', title: 'Warehouses & Shops', slug: 'locations' },
-      // waiting: a count of what waits there for this user (GET /transfers/notifications)
-      { to: '/admin/transfers', key: 'nav.transfers', title: 'Transfers', slug: 'transfers', addPath: '/admin/transfers/new', waiting: '/transfers/notifications' },
+      // onTheWay: shows how many transfers wait there for this user (GET /transfers/notifications)
+      { to: '/admin/transfers', key: 'nav.transfers', title: 'Transfers', slug: 'transfers', addPath: '/admin/transfers/new', onTheWay: true },
       { to: '/admin/stock', key: 'nav.stock_by_location', title: 'Stock by Location', slug: 'stock_locations' },
     ],
   },
@@ -164,7 +170,7 @@ function Sidebar({ isOpen }) {
         return null;
       }
       if (item.type === 'collapsible') {
-        const children = item.children.filter((c) => !c.slug || can(c.slug));
+        const children = item.children.filter((c) => (!c.slug || can(c.slug)) && (!c.also || can(c.also)));
         return children.length ? { ...item, children } : null;
       }
       return item;
@@ -173,14 +179,29 @@ function Sidebar({ isOpen }) {
     return visible.filter((item, i) => item.type !== 'header' || (visible[i + 1] && visible[i + 1].type !== 'header'));
   }, [can]);
 
+  // How many sales below the minimum price wait for this approver: asked again on each page and every minute.
+  const approves = can('sell_below_minimum');
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!approves) return undefined;
+    const load = () => api.get('/price-approvals/count').then((r) => setWaiting(r.data.count)).catch(() => {});
+    load();
+    const timer = setInterval(load, 60000);
+    window.addEventListener('price-approvals-changed', load);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('price-approvals-changed', load);
+    };
+  }, [approves, pathname]);
+
   // Stock on its way to this user's location and, for the admin, short receipts to resolve. Asked again
   // on each page change, so the count follows what was just received or dispatched.
-  const [waiting, setWaiting] = useState({});
+  const [onTheWay, setOnTheWay] = useState(0);
   const seesTransfers = can('transfers');
   useEffect(() => {
     if (!seesTransfers) return;
     api.get('/transfers/notifications')
-      .then((r) => setWaiting({ '/transfers/notifications': r.data.items.reduce((a, x) => a + x.count, 0) }))
+      .then((r) => setOnTheWay(r.data.items.reduce((a, x) => a + x.count, 0)))
       .catch(() => {});
   }, [seesTransfers, pathname]);
   const waitingBadge = (n, testId) => (n > 0 ? (
@@ -233,6 +254,9 @@ function Sidebar({ isOpen }) {
                     <span className={`ml-2 transition-opacity font-medium duration-300 whitespace-nowrap ${isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
                       {t(item.key, item.title)}
                     </span>
+                    {item.waiting && waiting > 0 && (
+                      <span className="ml-2 rounded-full bg-purple-600 px-1.5 text-[11px] font-semibold leading-5 text-white" data-testid="price-approvals-count">{waiting}</span>
+                    )}
                   </div>
                 </Link>
                 {isOpen && item.addPath && can(item.slug, 'create') && (
@@ -256,7 +280,7 @@ function Sidebar({ isOpen }) {
                   {item.icon}
                   <span className={`ml-2 transition-opacity duration-300 whitespace-nowrap font-medium ${isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
                     {t(item.key, item.title)}
-                    {!isExpanded && waitingBadge(item.children.reduce((a, c) => a + (waiting[c.waiting] || 0), 0), `nav-${item.id}-waiting`)}
+                    {!isExpanded && waitingBadge(item.children.some((c) => c.onTheWay) ? onTheWay : 0, `nav-${item.id}-waiting`)}
                   </span>
                 </div>
                 {isOpen && <ChevronDown size={16} className={`transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`} />}
@@ -267,7 +291,7 @@ function Sidebar({ isOpen }) {
                     <div key={c.to} className="relative group/subitem">
                       <NavLink to={c.to} end={c.end} className={subLinkCls}>
                         <span>{t(c.key, c.title)}</span>
-                        {waitingBadge(waiting[c.waiting] || 0, 'nav-transfers-waiting')}
+                        {waitingBadge(c.onTheWay ? onTheWay : 0, 'nav-transfers-waiting')}
                       </NavLink>
                       {c.addPath && can(c.slug, 'create') && (
                         <Link to={c.addPath} className={addBtnCls('group-hover/subitem:opacity-100')} aria-label={`New ${t(c.key, c.title)}`}>
@@ -332,6 +356,7 @@ function Header({ toggleSidebar }) {
       </div>
       <div className="flex items-center space-x-3">
         <LanguageSelector />
+        <ReminderBell />
         {quickItems.length > 0 && (
           <div className="relative">
             <button

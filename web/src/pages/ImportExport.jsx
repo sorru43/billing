@@ -23,7 +23,7 @@ import BarcodeListCard from '../components/BarcodeListCard.jsx';
 import { fileToCsv, downloadProductsTemplate, downloadCustomersTemplate } from '../spreadsheet.js';
 
 export default function ImportExport() {
-  const { can } = useAuth();
+  const { can, seesCost } = useAuth();
   const money = useMoney();
 
   const canProductsView = can('products', 'view') && can('import_export', 'view');
@@ -67,7 +67,8 @@ export default function ImportExport() {
         const res = await api.get('/products', { limit: 1 });
         setProductCount(res.data?.pagination?.total ?? 0);
       }
-      if (canCustomersView) {
+      // search-only staff are not told how many customers there are
+      if (canCustomersView && can('full_lists')) {
         const res = await api.get('/customers', { limit: 1 });
         setCustomerCount(res.data?.pagination?.total ?? 0);
       }
@@ -458,7 +459,7 @@ export default function ImportExport() {
                         <table className="w-full text-xs">
                           <thead className="bg-gray-50 text-gray-600 font-semibold">
                             <tr>
-                              {['Product Name', 'Category', 'Barcode', 'Cost', 'Selling', 'Qty', 'Status'].map((h) => (
+                              {['Product Name', 'Category', 'Barcode', ...(seesCost ? ['Cost'] : []), 'Selling', 'Qty', 'Status'].map((h) => (
                                 <th key={h} className="text-left px-2.5 py-1.5">{h}</th>
                               ))}
                             </tr>
@@ -476,7 +477,7 @@ export default function ImportExport() {
                                 </td>
                                 <td className="px-2.5 py-1.5 text-gray-600">{p.category || 'General'}</td>
                                 <td className="px-2.5 py-1.5 text-gray-500 font-mono text-[11px]">{p.barcode || '—'}</td>
-                                <td className="px-2.5 py-1.5 text-gray-700">{money(p.cost)}</td>
+                                {seesCost && <td className="px-2.5 py-1.5 text-gray-700">{money(p.cost)}</td>}
                                 <td className="px-2.5 py-1.5 font-medium text-purple-700">{money(p.sellingPrice)}</td>
                                 <td className="px-2.5 py-1.5 text-gray-700">{p.quantity}</td>
                                 <td className="px-2.5 py-1.5">
@@ -542,62 +543,64 @@ export default function ImportExport() {
       {/* TAB 2: CUSTOMERS */}
       {tab === 'customers' && canCustomersView && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Customer Export Card */}
-          <div className="lg:col-span-5 bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-600">
-                  <FileSpreadsheet size={22} />
+          {/* Customer Export Card: the whole list in a file, so not for search-only staff */}
+          {can('full_lists') && (
+            <div className="lg:col-span-5 bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-600">
+                    <FileSpreadsheet size={22} />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-gray-900">Export Customers</h2>
+                    <p className="text-xs text-gray-500">Download customer directory to CSV</p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-lg font-bold text-gray-900">Export Customers</h2>
-                  <p className="text-xs text-gray-500">Download customer directory to CSV</p>
+
+                <div className="p-4 bg-gray-50 rounded-lg border border-gray-200 space-y-2 text-xs text-gray-600">
+                  <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
+                    <span className="font-medium text-gray-700">Total Customers:</span>
+                    <span className="font-bold text-gray-900 text-sm">
+                      {customerCount !== null ? customerCount : '…'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
+                    <span className="font-medium text-gray-700">Export Format:</span>
+                    <span className="font-mono bg-white px-2 py-0.5 border border-gray-200 rounded text-gray-700">
+                      CSV (UTF-8)
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center py-1">
+                    <span className="font-medium text-gray-700">Included Fields:</span>
+                    <span className="text-gray-500">Name, Company, Email, Phone, Address, TRN, Price Tier</span>
+                  </div>
                 </div>
+
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  The customer export contains complete contact and invoicing details.
+                  Useful for client list backups, external marketing tools, or wholesale accounting.
+                </p>
               </div>
 
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-200 space-y-2 text-xs text-gray-600">
-                <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
-                  <span className="font-medium text-gray-700">Total Customers:</span>
-                  <span className="font-bold text-gray-900 text-sm">
-                    {customerCount !== null ? customerCount : '…'}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
-                  <span className="font-medium text-gray-700">Export Format:</span>
-                  <span className="font-mono bg-white px-2 py-0.5 border border-gray-200 rounded text-gray-700">
-                    CSV (UTF-8)
-                  </span>
-                </div>
-                <div className="flex justify-between items-center py-1">
-                  <span className="font-medium text-gray-700">Included Fields:</span>
-                  <span className="text-gray-500">Name, Company, Email, Phone, Address, TRN, Price Tier</span>
-                </div>
+              <div className="pt-6 mt-4 border-t border-gray-100 flex flex-col sm:flex-row gap-2">
+                <a
+                  href="/api/customers/export"
+                  download
+                  className="flex-1 inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-4 rounded-lg shadow-sm transition-colors text-sm text-center"
+                >
+                  <Download size={16} />
+                  <span>Export Customers (CSV)</span>
+                </a>
+                <Link
+                  to="/admin/customers"
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-sm font-medium rounded-lg transition-colors"
+                >
+                  <span>View Customers</span>
+                  <ArrowRight size={14} />
+                </Link>
               </div>
-
-              <p className="text-xs text-gray-500 leading-relaxed">
-                The customer export contains complete contact and invoicing details.
-                Useful for client list backups, external marketing tools, or wholesale accounting.
-              </p>
             </div>
-
-            <div className="pt-6 mt-4 border-t border-gray-100 flex flex-col sm:flex-row gap-2">
-              <a
-                href="/api/customers/export"
-                download
-                className="flex-1 inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-4 rounded-lg shadow-sm transition-colors text-sm text-center"
-              >
-                <Download size={16} />
-                <span>Export Customers (CSV)</span>
-              </a>
-              <Link
-                to="/admin/customers"
-                className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-sm font-medium rounded-lg transition-colors"
-              >
-                <span>View Customers</span>
-                <ArrowRight size={14} />
-              </Link>
-            </div>
-          </div>
+          )}
 
           {/* Customer Import Card */}
           <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-5 shadow-xs space-y-4">

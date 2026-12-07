@@ -8,7 +8,8 @@ export async function category(api, name = uniq('Cat')) {
   return expectStatus(await api.post('/categories', { name }), 201, 'create category').data;
 }
 
-export async function product(api, { name = uniq('Product'), price = 10, cost = 5, quantity = 1000, categoryId } = {}) {
+// No cost unless asked for, so any price is at or above its minimum price (server minPrice.js).
+export async function product(api, { name = uniq('Product'), price = 10, cost = 0, quantity = 1000, categoryId } = {}) {
   const catId = categoryId || (await category(api)).id;
   const r = await api.post('/products', {
     name, cost, selling_price: price, top_customer_price: price, jobber_price: price, quantity, category_id: catId,
@@ -33,13 +34,13 @@ export async function locationManager(admin, base, loc, extra = {}) {
   return a;
 }
 
-// Counts `n` of a product at a location: one adjustment by the difference, the only way stock changes on
-// an existing product (needs Stock adjustments, which the admin holds).
-export async function countAt(api, productId, locationId, n, reason = 'Stock count') {
+// Counts `n` of a product at a location: the only way stock changes by hand on an existing product (needs
+// Stock adjustments, which the admin holds). Returns the count's answer, or undefined when nothing differs.
+export async function countAt(api, productId, locationId, n, note = 'Stock count', reasonKey = 'count_correction') {
   const stock = expectStatus(await api.get(`/products/${productId}/stock`), 200, 'product stock').data;
   const now = stock.locations.find((l) => l.locationId === locationId)?.quantity ?? 0;
-  if (n === now) return;
-  expectStatus(await api.post('/stock/adjust', { productId, locationId, change: n - now, reason }), 201, 'count by adjustment');
+  if (n === now) return undefined;
+  return expectStatus(await api.post('/stock/count', { lines: [{ productId, locationId, count: n, seen: now, reasonKey, note }] }), 201, 'count').data.lines[0];
 }
 
 export async function customer(api, { name = uniq('Customer'), email = '' } = {}) {
@@ -70,13 +71,16 @@ export async function balance(api, customerId) {
 }
 
 // A staff role with exactly these rights ({ slug: { view, create, edit, delete } }), a user in it, logged in.
-export async function staff(admin, base, perms) {
+// "See cost prices" comes with it, as the roles made before that right existed got it; pass
+// product_cost: {} for a role without it.
+// `user`: more fields for the user (locationId ties them to a location).
+export async function staff(admin, base, perms, user = {}) {
   const role = expectStatus(await admin.post('/roles', { roleName: uniq('Role'), status: true }), 201, 'create role').data;
-  const full = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
+  const full = Object.fromEntries(Object.entries({ product_cost: { view: true }, ...perms }).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
   expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: full }), 200, 'set permissions');
   const username = uniq('user').replace(/\s+/g, '').toLowerCase().slice(0, 30);
   const password = 'Staff-Test-12345';
-  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true }), 201, 'create user');
+  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true, ...user }), 201, 'create user');
   const a = await new Api(base).login(username, password);
   a.username = username;
   a.password = password;

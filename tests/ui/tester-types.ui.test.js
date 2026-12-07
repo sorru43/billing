@@ -12,12 +12,15 @@ let api;
 let browser;
 let page;
 let prod;
+// what the receivings buy: its cost follows them, which would put prod's invoices below the minimum price
+let bought;
 let cust;
 
 before(async () => {
   srv = await startServer({ name: 'billing_autotest_qa_types_ui', port: 3788 });
   api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   prod = await fx.product(api, { name: 'QA Types Widget', price: 40, quantity: 5000 });
+  bought = await fx.product(api, { name: 'QA Types Bought Part', price: 40, quantity: 0 });
   cust = await fx.customer(api, { name: 'QA Types Buyer' });
   browser = await launch();
   page = await newPage(browser);
@@ -218,7 +221,7 @@ test('customer page "Mark Paid" on one invoice by Zelle: counted at once, not pe
 test('Pay Vendor: opens on Check, Bank Account without a type is refused, Wire then shows as "Wire"', async () => {
   const v = expectStatus(await api.post('/vendors', { name: 'QA Types Vendor' }), 201, 'vendor').data;
   expectStatus(await api.post('/receivings', {
-    vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: prod.id, quantity: 1, cost: 300 }],
+    vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: bought.id, quantity: 1, cost: 300 }],
   }), 201, 'receiving');
   await go(`/admin/vendors/${v.id}`);
   await page.getByRole('button', { name: /^Pay Vendor/ }).click();
@@ -248,7 +251,7 @@ test('Pay Vendor: opens on Check, Bank Account without a type is refused, Wire t
 });
 
 test('Pay one receiving from the vendor page by ACH: history says "ACH"', async () => {
-  await page.getByRole('button', { name: /^Open/ }).first().click();
+  await page.getByRole('button', { name: /^Pending \(/ }).first().click();
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
   await radio('ACH').click();
   await page.getByPlaceholder('e.g. ACH-20931').fill('VR-ACH');
@@ -517,7 +520,7 @@ test('round 2: Pay Vendor on a short phone (375×667) scrolls inside the screen 
     await loginUI(phone, srv.url, ADMIN.email, ADMIN.password);
     const v = expectStatus(await api.post('/vendors', { name: 'QA Short Phone Vendor' }), 201, 'vendor').data;
     expectStatus(await api.post('/receivings', {
-      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: prod.id, quantity: 1, cost: 60 }],
+      vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: bought.id, quantity: 1, cost: 60 }],
     }), 201, 'receiving');
     await phone.goto(`${srv.url}/admin/vendors/${v.id}`);
     await phone.getByRole('button', { name: /^Pay Vendor/ }).click();

@@ -144,7 +144,7 @@ export default function CustomerPrices({ customer }) {
             {rows.map((x) => {
               const normal = x.levelPrices[level];
               const draft = drafts[x.id];
-              const risen = x.price > x.givenPrice && x.costBasis > 0;
+              const risen = x.price > x.givenPrice && x.risePercent > 0;
               return (
                 <tr key={x.id}>
                   <td className={td}>
@@ -175,9 +175,13 @@ export default function CustomerPrices({ customer }) {
                       <span className="font-semibold text-gray-950">{money(x.price)}</span>
                     )}
                     {risen && (
-                      <p className="text-[11px] text-amber-700" title={`Cost was ${money(x.costBasis)} when this price was given; it is ${money(x.cost)} now`}>
-                        Given {money(x.givenPrice)} · cost {money(x.costBasis)} → {money(x.cost)} (+{Math.round((x.cost / x.costBasis - 1) * 1000) / 10}%)
-                      </p>
+                      x.cost === undefined ? (
+                        <p className="text-[11px] text-amber-700">Given {money(x.givenPrice)} · cost up {x.risePercent}%</p>
+                      ) : (
+                        <p className="text-[11px] text-amber-700" title={`Cost was ${money(x.costBasis)} when this price was given; it is ${money(x.cost)} now`}>
+                          Given {money(x.givenPrice)} · cost {money(x.costBasis)} → {money(x.cost)} (+{x.risePercent}%)
+                        </p>
+                      )
                     )}
                     {x.price < normal && <p className="text-[11px] text-emerald-700">{money(normal - x.price)} below normal</p>}
                   </td>

@@ -2,9 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
-import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, localDay } from '../balance.js';
+import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, vendorChequeStart, isCheque, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
-import { ownLocation, seesPrices, withoutCosts } from '../locationScope.js';
+import { ownLocation, seesCost, withoutCosts } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -51,7 +51,7 @@ const listOut = (x) => ({
 // the location's name, for the list and the view (REQ-8.06)
 const WITH_LOCATION = `*, (SELECT name FROM locations WHERE id = receivings.location_id) AS location_name`;
 // Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
-export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+export const NO_VENDOR_MONEY = 'Only staff who see cost prices can pay or unpay a vendor invoice';
 
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
 // For someone who doesn't see prices: no cost, and no paid status (unpaid, partial or paid is vendor money).
@@ -89,8 +89,8 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT ${WITH_LOCATION} FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
-  const shown = seesPrices(req) ? listOut : (x) => withoutMoney(listOut(x));
+  // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesCost)
+  const shown = seesCost(req) ? listOut : (x) => withoutMoney(listOut(x));
   ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
@@ -100,7 +100,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT ${WITH_LOCATION} FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
   const x = fullOut(rows[0]);
-  ok(res, seesPrices(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));
+  ok(res, seesCost(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
@@ -109,9 +109,9 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   // staff tied to a location receive there only, whatever the purchase order says
   const own = ownLocation(req);
   if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only receive stock at your own location');
-  // A Location Manager given Receiving create (locationScope.js seesPrices) neither sees nor sets cost:
+  // A Location Manager given Receiving create (locationScope.js seesCost) neither sees nor sets cost:
   // the cost sent is ignored, the stored one kept, and prices left as they are.
-  const seen = seesPrices(req);
+  const seen = seesCost(req);
   const priceRule = seen ? b.priceRule : 'none';
   // nor pays the vendor: their receiving is saved unpaid, for the office to pay
   if (!seen) b.status = 'unpaid';
@@ -207,7 +207,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
 }));
 
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
-  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
+  if (!seesCost(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
   // staff tied to a location pay only for what came into it, as their list shows
   const own = ownLocation(req);
@@ -246,12 +246,16 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
   const note = String(req.body?.notes || '').trim().slice(0, 2000);
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
   const pDate = req.body?.paymentDate || localDay();
+  // the date written on a cheque (post-dated), for its reminder
+  if (req.body?.chequeDate && !isIsoDate(req.body.chequeDate)) return fail(res, 422, BAD_DATE, { chequeDate: BAD_DATE });
+  const chequeDate = req.body?.chequeDate || null;
   const memo = note ? `Receiving ${rcv.receiving_number} - ${note}` : `Receiving ${rcv.receiving_number}`;
 
   if (rcv.vendor_id) {
     // Saved vendor: this receiving first, then older ones, then credit. Nothing is dropped.
     const result = await tx((client) => payVendor(client, {
       vendorId: rcv.vendor_id, amount: requested, method, date: pDate, reference: ref, notes: memo, userId: req.user?.id, receivingId: rcv.id, onlyAt: own,
+      chequeDate,
     }));
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
@@ -259,6 +263,7 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
       creditAdded: result.creditAdded,
       // the vendor's credit is the office's, not one location's
       creditBalance: own ? 0 : result.creditBalance,
+      chequePending: isCheque(method),
     }, 'Vendor payment recorded');
   }
 
@@ -274,15 +279,17 @@ r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
     await client.query(`UPDATE receivings SET status=$1, paid_amount=$2 WHERE id=$3`, [newStatus, newPaid, rcv.id]);
     const pSeq = (await client.query(`SELECT nextval('vendor_payment_seq') AS n`)).rows[0].n;
     const pay = (await client.query(
-      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by)
-       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null],
+      `INSERT INTO vendor_payments (payment_number, vendor_id, vendor_name, amount, payment_date, payment_method, reference, notes, receiving_id, created_by,
+                                    status, cheque_date)
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [`VPAY_${String(pSeq).padStart(6, '0')}`, rcv.vendor_name, payAmount, pDate, method, ref, memo, rcv.id, req.user?.id || null,
+       ...vendorChequeStart(method, pDate, chequeDate)],
     )).rows[0];
     await recordVendorAllocations(client, pay.id, [{ id: rcv.id, applied: payAmount }], 0, req.user?.id);
     return { newStatus };
   });
   if (done.message) return fail(res, done.status, done.message);
-  ok(res, null, `Vendor invoice status updated to ${done.newStatus}`);
+  ok(res, { chequePending: isCheque(method) }, `Vendor invoice status updated to ${done.newStatus}`);
 }));
 
 export default r;

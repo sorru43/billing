@@ -55,7 +55,7 @@ describe('inventory reports by location', () => {
     assert.equal(summary(atWh)['Stock Value (Cost)'], '$12.00');
     assert.match(atWh.subtitle, /at Grid WH One/);
     assert.deepEqual(rows(await view({ type: 'low-stock', categoryId: cat.id, locationId: wh1.id })), [['Rep Inv A', 3]]);
-    assert.deepEqual(rows(await view({ type: 'low-stock', categoryId: cat.id })), [], 'in total neither is low');
+    assert.deepEqual(rows(await view({ type: 'low-stock', categoryId: cat.id })), [['Rep Inv A', 23]], 'low at the warehouse, shown with its total');
     assert.deepEqual(rows(await view({ type: 'out-of-stock', categoryId: cat.id, locationId: wh1.id })), [['Rep Inv B', 0]]);
     assert.deepEqual(rows(await view({ type: 'out-of-stock', categoryId: cat.id })), []);
 
@@ -217,7 +217,7 @@ describe('reports for someone who does not see prices', () => {
     const here = await fx.staff(admin, srv.url, { stock_adjustments: { create: true } });
     await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [wh2.id, here.username]);
     expectStatus(await admin.post('/transfers', { fromLocationId: wh1.id, toLocationId: wh2.id, items: [{ productId: p.id, quantity: 4 }] }), 201);
-    expectStatus(await here.post('/stock/adjust', { productId: p.id, locationId: wh2.id, change: -1, reason: 'Broken' }), 201);
+    expectStatus(await here.post('/stock/count', { lines: [{ productId: p.id, locationId: wh2.id, count: 3, seen: 4, reasonKey: 'damaged', note: 'Broken' }] }), 201);
     const elsewhere = await fx.staff(admin, srv.url, { transfers: { view: true, create: true } });
     expectStatus(await elsewhere.post('/transfers', { fromLocationId: wh1.id, toLocationId: main.id, items: [{ productId: p.id, quantity: 1 }] }), 201);
     const idOf = async (api) => (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [api.username])).rows[0].id;

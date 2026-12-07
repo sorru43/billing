@@ -5,12 +5,12 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import {
-  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage,
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, reorderAnywhereSql, stockPerLocation, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage,
 } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { stockScope, ownLocation, OWN_ALERT, ownQtySql, stockedAtSql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
+import { stockScope, ownLocation, OWN_ALERT, ownQtySql, stockedAtSql, seesCost, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
 const r = Router();
 
@@ -41,13 +41,11 @@ const schema = z.object({
   low_stock_alert: alertLevel,
 });
 
-// Someone who doesn't see prices (locationScope.js seesPrices) sends none: a new product starts at 0,
-// an edit keeps what is stored.
-const schemaWithoutPrices = schema.omit(OMIT_PRICES);
+// The price fields someone doesn't see (locationScope.js hiddenPrices: the cost, or all of them) are not
+// taken from them: a new product starts at 0 there, an edit keeps what is stored.
+const schemaWithout = (hidden) => schema.omit(omitPrices(hidden));
 // Create also takes where the opening stock goes (default: the default receive location).
 const openingAt = { location_id: z.string().uuid('Choose a location').optional().or(z.literal('')).or(z.null()).transform((v) => v || null) };
-const createSchema = schema.extend(openingAt);
-const createWithoutPrices = schemaWithoutPrices.extend(openingAt);
 
 const COLS = `p.*, c.name AS category_name, b.name AS brand_name, m.name AS matrix_name, m.status AS matrix_status`;
 const FROM = `FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN brands b ON b.id = p.brand_id
@@ -81,8 +79,11 @@ const out = (p) => ({
   createdAt: p.created_at,
   updatedAt: p.updated_at,
 });
-// `out`, without cost and the price levels for those who don't see prices (locationScope.js seesPrices).
-const outFor = (req) => (seesPrices(req) ? out : (p) => withoutPrices(out(p)));
+// `out`, without the price fields this user doesn't see (locationScope.js hiddenPrices).
+const outFor = (req) => {
+  const hidden = hiddenPrices(req);
+  return hidden.length ? (p) => withoutPrices(out(p), hidden) : out;
+};
 
 r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -282,7 +283,7 @@ const EXPORT_COLUMNS = [
 // Someone who sees one location gets its count in the quantity column, and no price columns without prices.
 r.get('/export', requirePerm('import_export', 'view'), requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
-  const prices = seesPrices(req);
+  const hidden = hiddenPrices(req);
   const { rows } = await query(
     `SELECT p.*, c.name AS category_name, b.name AS brand_name${scope ? `, ${ownQtySql('$1')} AS own_qty` : ''}
      FROM products p
@@ -293,10 +294,10 @@ r.get('/export', requirePerm('import_export', 'view'), requirePerm('products', '
   );
   const money = (n) => Number(n || 0).toFixed(2);
   const csv = toCsv(
-    prices ? EXPORT_COLUMNS : EXPORT_COLUMNS.filter((c) => !OMIT_PRICES[c.key]),
+    EXPORT_COLUMNS.filter((c) => !hidden.includes(c.key)),
     rows.map((p) => ({
       ...withoutPrices(p),
-      ...(prices ? { cost: money(p.cost), selling_price: money(p.selling_price), top_customer_price: money(p.top_customer_price), jobber_price: money(p.jobber_price) } : {}),
+      ...withoutPrices({ cost: money(p.cost), selling_price: money(p.selling_price), top_customer_price: money(p.top_customer_price), jobber_price: money(p.jobber_price) }, hidden),
       barcode: p.barcode || '',
       quantity: scope ? p.own_qty : p.quantity,
       category_name: p.category_name || '',
@@ -454,15 +455,16 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
 
   // Someone tied to a location takes stock at that location only. When they see its stock, the file's
   // Quantity (from the export) is its count; when the Settings show them every location, it is the
-  // total, which they can't change here. Without prices the price columns are ignored and new products
-  // start at 0, as on the product form.
+  // total, which they can't change here. The price columns someone doesn't see (the cost, or all of
+  // them) are ignored and new products start at 0 there, as on the product form.
   const own = ownLocation(req);
   const scope = await stockScope(req);
-  const prices = seesPrices(req);
-  if (!prices) {
-    for (const item of valid) {
-      Object.assign(item, { cost: 0, sellingPrice: 0, topCustomerPrice: 0, jobberPrice: 0 });
-      Object.assign(item.given, { cost: false, sellingPrice: false, topCustomerPrice: false, jobberPrice: false });
+  const IMPORT_KEY = { cost: 'cost', selling_price: 'sellingPrice', top_customer_price: 'topCustomerPrice', jobber_price: 'jobberPrice' };
+  const hidden = hiddenPrices(req).map((f) => IMPORT_KEY[f]);
+  for (const item of valid) {
+    for (const k of hidden) {
+      item[k] = 0;
+      item.given[k] = false;
     }
   }
 
@@ -739,9 +741,8 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     errors: errors.slice(0, 200),
     columns,
     ignoredColumns: ignored,
-    preview: valid.slice(0, 5).map(({ row, barcodeKey, nameKey, given, cost, sellingPrice, topCustomerPrice, jobberPrice, ...p }) => ({
-      ...p,
-      ...(prices ? { cost, sellingPrice, topCustomerPrice, jobberPrice } : {}),
+    preview: valid.slice(0, 5).map(({ row, barcodeKey, nameKey, given, ...p }) => ({
+      ...withoutPrices(p, hidden),
       category: p.categoryName || 'General',
       brand: p.brandName || '',
       matrix: grouped.get(row)?.matrix || '',
@@ -762,8 +763,11 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
 }));
 
 // Products to reorder (purchase order screen). Filters:
-//   show = alert (default: at or below each product's alert level) | all (every quantity) | below (quantity < below)
+//   show = alert (default: to reorder at any location, stock.js reorderAnywhereSql) | all (every quantity) | below (quantity < below)
 //   category, brand = uuid filters
+// Each product comes with what every turned-on location holds and the alert level there (REQ-16.02), so the
+// screen shows a column per location and fills an order for where it delivers. Someone who sees one
+// location gets that location only: its count is their quantity, and there is no total.
 r.get('/low-stock', h(async (req, res) => {
   if (!can(req, 'products', 'view') && !can(req, 'receiving', 'view')) return fail(res, 403, 'You do not have permission');
   const show = ['alert', 'all', 'below'].includes(req.query.show) ? req.query.show : 'alert';
@@ -774,11 +778,8 @@ r.get('/low-stock', h(async (req, res) => {
   // one location: its count and its own alert level (else the product's)
   const qty = scope ? 'coalesce(s.quantity, 0)' : 'p.quantity';
   const alert = scope ? LOCATION_ALERT_SQL : ALERT_SQL;
-  if (show === 'alert') conds.push(`${qty} <= ${alert}`);
   // at one location, only what is stocked there, as on the dashboard: a count, or stock moved there
-  if (show === 'alert' && scope) {
-    conds.push(stockedAtSql('$1'));
-  }
+  if (show === 'alert') conds.push(scope ? `${qty} <= ${alert} AND ${stockedAtSql('$1')}` : reorderAnywhereSql);
   if (show === 'below') {
     const n = Number(req.query.below);
     if (!Number.isInteger(n) || n < 0 || n > 1e9) return fail(res, 422, 'Type a whole number to show items with less than that quantity');
@@ -800,11 +801,17 @@ r.get('/low-stock', h(async (req, res) => {
       ORDER BY ${show === 'all' ? 'p.name' : `(${qty} - ${alert}), p.name`} LIMIT 2000`,
     params,
   );
-  const prices = seesPrices(req);
-  ok(res, { products: rows.map((p) => ({
-    id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(prices ? { cost: Number(p.cost) } : {}),
-    alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',
-  })) });
+  const { locations, byProduct } = await stockPerLocation({ query }, rows.map((p) => p.id), scope?.id);
+  const cost = seesCost(req);
+  ok(res, {
+    locations,
+    stockLocation: scope,
+    products: rows.map((p) => ({
+      id: p.id, name: p.name, barcode: p.barcode || '', quantity: p.quantity, ...(cost ? { cost: Number(p.cost) } : {}),
+      alertLevel: p.alert_level, category: p.category_name || '', brand: p.brand_name || '',
+      ...byProduct.get(p.id),
+    })),
+  });
 }));
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
@@ -831,10 +838,10 @@ function dupError(e, res) {
 }
 
 r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
-  const prices = seesPrices(req);
-  const b = validate(prices ? createSchema : createWithoutPrices, req.body, res);
+  const hidden = hiddenPrices(req);
+  const b = validate(schemaWithout(hidden).extend(openingAt), req.body, res);
   if (!b) return;
-  if (!prices) Object.assign(b, storedPrices(null));
+  Object.assign(b, storedPrices(null, hidden));
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
   // A user tied to a location puts a new product's opening stock there, whatever the location settings say.
@@ -863,8 +870,8 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
 
 r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Product not found');
-  const prices = seesPrices(req);
-  const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
+  const hidden = hiddenPrices(req);
+  const b = validate(schemaWithout(hidden), req.body, res);
   if (!b) return;
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });
@@ -878,7 +885,7 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
     const out = await tx(async (client) => {
       const stored = (await client.query(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
       if (!stored) return { notFound: true };
-      if (!prices) Object.assign(b, storedPrices(stored));
+      Object.assign(b, storedPrices(stored, hidden));
       if (own && b.low_stock_alert !== stored.low_stock_alert) return { status: 403, message: OWN_ALERT };
       // The form never changes stock: an adjustment is a signed change with a reason (Adjust stock).
       // The same count passes, so an older form that still sends it saves.

@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
-import { stockScope, seesPrices, ownLocation, untiedOnly } from '../locationScope.js';
+import { stockScope, seesCost, ownLocation, untiedOnly } from '../locationScope.js';
 import { loginSchema, insertUser, taken } from './users.js';
 
 // Warehouses and shops (Module 8). One location is the default: it takes stock when nothing else is
@@ -52,10 +52,10 @@ const out = (x) => ({
 });
 
 // Someone who sees one location (stockScope) gets the stock figures of that one only, and no stock
-// value at all when they don't see prices.
+// value (it is at cost) without "See cost prices".
 async function outFor(req) {
   const scope = await stockScope(req);
-  const prices = seesPrices(req);
+  const prices = seesCost(req);
   return (x) => {
     const o = out(x);
     if (scope && x.id !== scope.id) Object.assign(o, { productCount: null, unitCount: null, stockValue: null });

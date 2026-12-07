@@ -21,6 +21,7 @@ import PurchaseOrders from './pages/PurchaseOrders.jsx';
 import PurchaseOrderCreate from './pages/PurchaseOrderCreate.jsx';
 import PurchaseOrderView from './pages/PurchaseOrderView.jsx';
 import Vendors from './pages/Vendors.jsx';
+import VendorCheques from './pages/VendorCheques.jsx';
 import Receivings from './pages/Receivings.jsx';
 import ReceivingCreate from './pages/ReceivingCreate.jsx';
 import ReceivingView from './pages/ReceivingView.jsx';
@@ -29,6 +30,7 @@ import Transfers, { TransferView } from './pages/Transfers.jsx';
 import TransferCreate from './pages/TransferCreate.jsx';
 import StockByLocation from './pages/StockByLocation.jsx';
 import Inventory from './pages/Inventory.jsx';
+import StockTake from './pages/StockTake.jsx';
 import Returns from './pages/Returns.jsx';
 import ReturnCreate from './pages/ReturnCreate.jsx';
 import ReturnView from './pages/ReturnView.jsx';
@@ -41,11 +43,13 @@ import Quotations from './pages/Quotations.jsx';
 import QuotationView from './pages/QuotationView.jsx';
 import Expenses from './pages/Expenses.jsx';
 import Staff, { StaffView } from './pages/Staff.jsx';
+import StaffAttendance from './pages/StaffAttendance.jsx';
 import { RecurringExpenses, ExpenseCategories } from './pages/ExpenseSetup.jsx';
 import Roles from './pages/Roles.jsx';
 import RolePermissions from './pages/RolePermissions.jsx';
 import Users from './pages/Users.jsx';
 import Reports from './pages/Reports.jsx';
+import PriceApprovals from './pages/PriceApprovals.jsx';
 import ImportExport from './pages/ImportExport.jsx';
 import { CompanySettings, Profile } from './pages/Settings.jsx';
 
@@ -81,6 +85,7 @@ function Home() {
     ['products', '/admin/products'],
     ['customers', '/admin/customers'],
     ['categories', '/admin/categories'],
+    ['staff_attendance', '/admin/expenses/hours'],
     ['reports', '/admin/reports'],
     ['users', '/admin/users'],
     ['roles', '/admin/roles'],
@@ -161,6 +166,7 @@ export default function App() {
               <Route path="transfers/view/:id" element={g('transfers', <TransferView />)} />
               <Route path="stock" element={g('stock_locations', <StockByLocation />)} />
               <Route path="inventory" element={g('inventory', <Inventory />)} />
+              <Route path="stock/count" element={g('stock_adjustments', <StockTake />, 'create')} />
               <Route path="returns" element={g('returns', <Returns />)} />
               <Route path="returns/new" element={g('returns', <ReturnCreate />, 'create')} />
               <Route path="returns/view/:id" element={g('returns', <ReturnView />)} />
@@ -168,6 +174,7 @@ export default function App() {
               <Route path="invoices/create-invoice" element={g('invoices', <InvoiceCreate />, 'create')} />
               <Route path="invoices/view/:id" element={g('invoices', <InvoiceView />)} />
               <Route path="invoices/edit/:id" element={g('invoices', <InvoiceCreate />, 'edit')} />
+              <Route path="price-approvals" element={g('sell_below_minimum', <PriceApprovals />)} />
               <Route path="quotations" element={g('quotations', <Quotations />)} />
               <Route path="quotations/create" element={g('quotations', <InvoiceCreate key="new-quote" kind="quote" />, 'create')} />
               <Route path="quotations/edit/:id" element={g('quotations', <InvoiceCreate key="edit-quote" kind="quote" />, 'edit')} />
@@ -175,10 +182,19 @@ export default function App() {
               <Route path="expenses" element={g('expenses', <Expenses />)} />
               <Route path="expenses/staff" element={g('staff', <Staff />)} />
               <Route path="expenses/staff/:id" element={g('staff', <StaffView />)} />
+              <Route path="expenses/hours" element={g('staff_attendance', <StaffAttendance />)} />
               <Route path="expenses/recurring" element={g('expenses', <RecurringExpenses />)} />
               <Route path="expenses/categories" element={g('expenses', <ExpenseCategories />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
               <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
+              <Route
+                path="vendor-cheques"
+                element={
+                  <Guard check={(can) => can('payment_clearance') && can('product_cost')}>
+                    <VendorCheques />
+                  </Guard>
+                }
+              />
               <Route
                 path="import-export"
                 element={

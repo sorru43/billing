@@ -199,7 +199,7 @@ function ManagerLoginModal({ location, onClose, onSaved }) {
 }
 
 export default function Locations() {
-  const { can, seesPrices, ownLocation } = useAuth();
+  const { can, seesCost, ownLocation } = useAuth();
   // staff tied to a location edit their own location's details and nothing else here (server routes/locations.js)
   const admin = !ownLocation;
   const navigate = useNavigate();
@@ -239,7 +239,7 @@ export default function Locations() {
     admin && can('locations', 'delete') && !l.isDefault && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting(l) },
   ].filter(Boolean);
 
-  const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Manager', 'Products in stock', 'Units', ...(seesPrices ? ['Stock value'] : []), 'Status', 'Actions'];
+  const headers = ['#', 'Code', 'Name', 'Type', 'City', 'Manager', 'Products in stock', 'Units', ...(seesCost ? ['Stock value'] : []), 'Status', 'Actions'];
   // null: another location's figures, which someone tied to one location does not see
   const figure = (v, show = (x) => x) => (v === null || v === undefined ? '—' : show(v));
   return (
@@ -275,7 +275,7 @@ export default function Locations() {
                 l.managerName || '—',
                 figure(l.productCount),
                 figure(l.unitCount),
-                ...(seesPrices ? [figure(l.stockValue, money)] : []),
+                ...(seesCost ? [figure(l.stockValue, money)] : []),
                 <span className={`text-xs font-medium ${l.status ? 'text-green-700' : 'text-gray-400'}`}>{l.status ? 'On' : 'Off'}</span>,
               ]}
               actions={actions(l)}

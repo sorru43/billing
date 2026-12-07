@@ -14,9 +14,9 @@ const EMPTY = { name: '', company: '', email: '', phone: '', address: '', notes:
 
 export default function Vendors() {
   // a Location Manager given Receiving rights gets no vendor money: no totals, no statement, no paying
-  const { can, seesPrices, ownLocation } = useAuth();
+  const { can, seesCost, ownLocation } = useAuth();
   // staff tied to a location pay one of their receivings (on the vendor's page), never the vendor on account
-  const paysVendor = seesPrices && !ownLocation && can('receiving', 'edit');
+  const paysVendor = seesCost && !ownLocation && can('receiving', 'edit');
   const navigate = useNavigate();
   const money = useMoney();
   const list = useList('/vendors', 'vendors');
@@ -28,7 +28,7 @@ export default function Vendors() {
   const [deleting, setDeleting] = useState(false);
 
   const actions = [
-    seesPrices && { label: 'View / Statement', icon: <Eye size={14} />, onClick: (v) => navigate(`/admin/vendors/${v.id}`) },
+    seesCost && { label: 'View / Statement', icon: <Eye size={14} />, onClick: (v) => navigate(`/admin/vendors/${v.id}`) },
     paysVendor && { label: 'Pay Vendor', icon: <DollarSign size={14} />, onClick: (v) => setPayingVendor(v) },
     { label: 'Receivings', icon: <ReceiptText size={14} />, onClick: (v) => navigate(`/admin/receiving?vendorId=${v.id}`) },
     can('receiving', 'create') && { label: 'New Purchase Order', icon: <ClipboardList size={14} />, onClick: (v) => navigate(`/admin/purchase-orders/new?vendorId=${v.id}`) },
@@ -36,7 +36,7 @@ export default function Vendors() {
     can('receiving', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (v) => (setErrors({}), setEditing({ ...EMPTY, ...v })) },
     can('receiving', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Vendor', 'Contact', ...(seesPrices ? ['Total Received', 'Total Paid', 'Owed to Vendor', ...(paysVendor ? ['Pay'] : [])] : []), 'Status', 'Actions'];
+  const headers = ['#', 'Vendor', 'Contact', ...(seesCost ? ['Total Received', 'Total Paid', 'Owed to Vendor', ...(paysVendor ? ['Pay'] : [])] : []), 'Status', 'Actions'];
   const set = (k) => (e) => setEditing((v) => ({ ...v, [k]: e.target.value }));
 
   const save = async (e) => {
@@ -94,13 +94,13 @@ export default function Vendors() {
               index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
               row={v}
               columns={[
-                seesPrices ? <Link to={`/admin/vendors/${v.id}`} className="block hover:opacity-80"><Avatar name={v.name} sub={v.company} /></Link> : <Avatar name={v.name} sub={v.company} />,
+                seesCost ? <Link to={`/admin/vendors/${v.id}`} className="block hover:opacity-80"><Avatar name={v.name} sub={v.company} /></Link> : <Avatar name={v.name} sub={v.company} />,
                 <span className="block">
                   {v.email && <span className="block">{v.email}</span>}
                   {v.phone && <span className="block text-xs">{v.phone}</span>}
                   {!v.email && !v.phone && '-'}
                 </span>,
-                ...(seesPrices ? [
+                ...(seesCost ? [
                 <span className="text-gray-950 font-medium">{money(v.totals?.bought || 0)}</span>,
                 <span className="text-emerald-600 font-semibold">{money(v.totals?.paid || 0)}</span>,
                 <span className={v.totals?.owed > 0 ? 'text-red-600 font-bold' : 'text-gray-500'}>{money(v.totals?.owed || 0)}</span>,

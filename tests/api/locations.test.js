@@ -316,7 +316,7 @@ describe('stock at a location', () => {
     expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: true }), 200);
     try {
       assert.equal((await move(wh, shop, 3)).status, 422, 'a transfer of more than it holds');
-      assert.equal((await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change: -3, reason: 'Count' })).status, 422, 'an adjustment below zero');
+      assert.equal((await admin.post('/stock/count', { lines: [{ productId: p.id, locationId: wh.id, count: -1, seen: 2, reasonKey: 'count_correction', note: 'Count' }] })).status, 422, 'a count below zero');
       const inv = expectStatus(await admin.post('/invoices', sale(p, 3, { locationId: wh.id })), 201, 'a sale may').data;
       expectStatus(await admin.put(`/invoices/${inv.id}`, sale(p, 4)), 200, 'and its edit');
       assert.deepEqual(await stock(p.id), { [wh.id]: -2 });

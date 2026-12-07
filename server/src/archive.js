@@ -1,5 +1,6 @@
 import { query } from './db.js';
 import { getSetting } from './settings.js';
+import { WAITING_SQL } from './balance.js';
 import { config } from './config.js';
 import { renderInvoicePdf } from './invoicePrint.js';
 import { sendMail, escapeHtml } from './mailer.js';
@@ -85,11 +86,12 @@ export async function purgeExpiredInvoices() {
   }
   running = true;
   try {
-    // An invoice with a cheque / wire still pending is kept until that payment is cleared, bounced or cancelled.
+    // An invoice with a cheque / wire still waiting (pending or deposited) is kept until that payment is cleared,
+    // bounced or cancelled.
     const { rows } = await query(
       `SELECT i.id, i.invoice_number FROM invoices i
         WHERE i.expires_at <= now() AND i.status = 'paid'
-          AND NOT EXISTS (SELECT 1 FROM customer_payments p WHERE p.invoice_id = i.id AND p.status = 'pending')
+          AND NOT EXISTS (SELECT 1 FROM customer_payments p WHERE p.invoice_id = i.id AND p.status ${WAITING_SQL})
         ORDER BY i.expires_at LIMIT 50`,
     );
     for (const { id, invoice_number } of rows) {

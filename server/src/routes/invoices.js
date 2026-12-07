@@ -9,9 +9,10 @@ import { renderInvoicePdf, invoicePrintExtras } from '../invoicePrint.js';
 import { invoiceEmail, startRetentionWindow } from '../archive.js';
 import {
   receiveCustomerPayment, receiveWalkInPayment, useCustomerCredit, pendingOnInvoice, markAllocationsReversed, normalizeMethod, CUSTOMER_METHODS,
-  lockInvoice, allocationsToCredit, localDay, paymentSettings,
+  lockInvoice, allocationsToCredit, localDay, paymentSettings, WAITING_SQL, isWaiting,
 } from '../balance.js';
 import { checkInvoiceRules, resolveProblems, recordPass, draftHash, salesRules } from '../rules.js';
+import { belowMinimumField, checkMinimumPrice, resolveBelowMinimum, approverOf, holdForApproval, approvalOf } from '../minPrice.js';
 import { rememberPrices } from '../customerPrices.js';
 import { atLocationPrices } from '../locationPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
@@ -19,6 +20,8 @@ import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
+import { mustSearchMore, phoneMatchSql } from '../listSearch.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -71,6 +74,8 @@ const schema = z.object({
   acknowledge: z.array(z.string().max(40)).max(10).default([]),
   override: z.object({ rules: z.array(z.string().max(40)).max(10), reason: z.string().trim().max(500).default('') }).optional(),
   approvalId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+  // A line below the minimum price (minPrice.js): the note, an approver on the spot, or Pending approval.
+  belowMinimum: belowMinimumField,
   // "Convert to Invoice": the approved quotation this invoice is made from (its prices stand as quoted)
   quotationId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   // where the stock comes from (stock.js saleLocation); fixed once the invoice is saved
@@ -92,14 +97,14 @@ const schema = z.object({
     .max(200),
 });
 
-// Pending (not yet cleared) payments on each invoice, and a payment that bounced in the last 30 days,
+// Payments not yet cleared (pending or deposited) on each invoice, and a payment that bounced in the last 30 days,
 // for the badge next to the status. For a query over invoices aliased `i`.
 const PAYMENT_BADGE_JOIN = `
   LEFT JOIN LATERAL (
-    SELECT coalesce(sum(p.amount) FILTER (WHERE p.status = 'pending'), 0) AS pending_amount,
-           count(*) FILTER (WHERE p.status = 'pending')::int AS pending_count,
-           (array_agg(p.payment_method ORDER BY p.created_at) FILTER (WHERE p.status = 'pending'))[1] AS pending_method,
-           (array_agg(p.reference ORDER BY p.created_at) FILTER (WHERE p.status = 'pending'))[1] AS pending_reference,
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.status ${WAITING_SQL}), 0) AS pending_amount,
+           count(*) FILTER (WHERE p.status ${WAITING_SQL})::int AS pending_count,
+           (array_agg(p.payment_method ORDER BY p.created_at) FILTER (WHERE p.status ${WAITING_SQL}))[1] AS pending_method,
+           (array_agg(p.reference ORDER BY p.created_at) FILTER (WHERE p.status ${WAITING_SQL}))[1] AS pending_reference,
            (array_agg(p.payment_method ORDER BY p.bounced_at DESC) FILTER (WHERE p.status = 'bounced' AND p.bounced_at >= CURRENT_DATE - 30))[1] AS bounced_method,
            (array_agg(p.reference ORDER BY p.bounced_at DESC) FILTER (WHERE p.status = 'bounced' AND p.bounced_at >= CURRENT_DATE - 30))[1] AS bounced_reference
       FROM customer_payments p WHERE p.invoice_id = i.id
@@ -116,6 +121,10 @@ const badgeOut = (i) => ({
 // An invoice made by mistake can be cancelled for this long after it was created (never after an edit).
 const CANCEL_MINUTES = 5;
 const wasCancelled = (inv, done) => `Invoice ${inv.invoice_number} was cancelled, so it can't be ${done}`;
+// Saved for an approver (minPrice.js): its stock is held, but until it is approved it is not a sale. It
+// takes no payment, is not printed or emailed, and changes only by Approve or Reject (priceApprovals.js).
+const HELD = 'pending_approval';
+const awaitsApproval = (inv, done) => `Invoice ${inv.invoice_number} is waiting for approval, so it can't be ${done}`;
 // Seconds left to cancel an invoice aliased `i`, by the database clock; null once it can't be: paid on,
 // a payment recorded against it or that ever paid part of it (whatever became of it), a return, or past
 // the window. The cancel route checks the same on the locked row.
@@ -188,7 +197,7 @@ async function invoicePayments(db, invoiceId) {
   );
   return rows.map(paymentOut);
 }
-const pendingList = (payments) => payments.filter((p) => p.status === 'pending');
+const pendingList = (payments) => payments.filter((p) => isWaiting(p.status));
 // The list's badge fields (PAYMENT_BADGE_JOIN) from one invoice's payments.
 function badgeOf(payments) {
   const pend = pendingList(payments);
@@ -305,22 +314,34 @@ async function nextNumber(client, peek) {
 
 r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
+  // Search-only staff get no invoices until they have typed enough (listSearch.js); a locked invoice
+  // reaches them only as a search result, where they ask for access.
+  if (mustSearchMore(req, search)) return ok(res, { invoices: [], pagination: pagination(0, page, limit) });
   // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
-  // cancelled, or pending = any invoice with a cheque / wire waiting to clear. A cancelled invoice was
-  // unpaid, so it is listed for those who see unpaid ones.
-  const tab = ['unpaid', 'partial', 'paid', 'pending', 'cancelled'].includes(req.query.status) ? req.query.status : null;
+  // cancelled | pending_approval, or pending = any invoice with a cheque / wire waiting to clear. A
+  // cancelled invoice was unpaid and one waiting for approval will be, so both are listed for those who
+  // see unpaid ones.
+  const tab = ['unpaid', 'partial', 'paid', 'pending', 'cancelled', HELD].includes(req.query.status) ? req.query.status : null;
   const seesCancelled = canOnInvoice(req, 'cancelled', 'view');
   let statuses = visibleStatuses(req, tab === 'paid' ? 'paid' : tab === 'unpaid' || tab === 'partial' ? 'unpaid' : null);
   if (tab === 'unpaid' || tab === 'partial') statuses = statuses.filter((s) => s === tab);
-  else if (tab === 'cancelled') statuses = seesCancelled ? ['cancelled'] : [];
-  else if (!tab && seesCancelled) statuses.push('cancelled');
+  else if (tab === 'cancelled' || tab === HELD) statuses = seesCancelled ? [tab] : [];
+  else if (!tab && seesCancelled) statuses.push('cancelled', HELD);
   const pendingOnly = tab === 'pending'
-    ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status = 'pending')`
+    ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status ${WAITING_SQL})`
     : '';
-  if (seesAllInvoices(req)) {
-    const where = `WHERE i.status = ANY($1::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_email ILIKE $2)' : ''}`;
-    const params = search ? [statuses, likeEscape(search)] : [statuses];
-    const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  const seesAll = seesAllInvoices(req);
+  const params = [statuses];
+  let where = `WHERE i.status = ANY($1::text[])${pendingOnly}`;
+  if (search) {
+    // the invoice's number and its Bill To block: name, address, and the phone as typed or as digits
+    // (listSearch.js); the email only for those who are shown it
+    params.push(likeEscape(search));
+    where += ` AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_address ILIKE $2 OR i.customer_phone ILIKE $2
+      ${seesAll ? 'OR i.customer_email ILIKE $2' : ''} OR ${phoneMatchSql('i.customer_phone_digits', search, params)})`;
+  }
+  const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  if (seesAll) {
     const { rows } = await query(
       `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL} FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
@@ -328,16 +349,10 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(await cancelFor(req)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
-  const like = search ? likeEscape(search) : null;
-  const total = (await query(
-    `SELECT count(*)::int n FROM invoices i WHERE i.status = ANY($1::text[])${pendingOnly} ${search ? 'AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2)' : ''}`,
-    search ? [statuses, like] : [statuses],
-  )).rows[0].n;
-  const where = `WHERE i.status = ANY($2::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $3 OR i.customer_name ILIKE $3)' : ''}`;
-  const params = search ? [req.user.id, statuses, like] : [req.user.id, statuses];
+  params.push(req.user.id);
   const { rows } = await query(
     `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL}, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
-       FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $1
+       FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $${params.length}
        ${PAYMENT_BADGE_JOIN}
        ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
@@ -430,6 +445,8 @@ r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
   out.locationId ||= await defaultLocationId({ query });
   out.items = (out.items || []).map((it, i) => ({ ...it, category: extras.itemInfo[i]?.category || '', brand: extras.itemInfo[i]?.brand || '' }));
   out.quotationNumber = rows[0].quotation_number || null;
+  // where a request to sell below the minimum stands: waiting, approved, or rejected (then it is cancelled)
+  out.approval = await approvalOf({ query }, { invoiceId: rows[0].id });
   ok(res, {
     ...(await cancelFor(req))(out), customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber, soldFrom: extras.soldFrom,
     ...badgeOf(payments), payments, locked: false, access: lock.restricted ? { viewUntil: lock.viewUntil } : null,
@@ -441,6 +458,7 @@ r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
   const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
+  if (rows[0].status === HELD) return fail(res, 422, awaitsApproval(rows[0], 'printed'));
   const pending = pendingList(await invoicePayments({ query }, rows[0].id));
   const pdf = await renderInvoicePdf(rows[0], { pending });
   await closeAfterPrint(req, rows[0].id); // a PDF download counts as printing it
@@ -459,6 +477,8 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   const allowOversell = (await getSetting('inventory')).allowOutOfStockSales === true;
   if (b.quotationId && !can(req, 'quotation_convert', 'view')) return fail(res, 403, 'Your role can\'t convert quotations to invoices');
   const [rules, { clearanceMethods }, quoteRules] = await Promise.all([salesRules(), paymentSettings(), quotationSettings()]);
+  const signed = await approverOf(req, b);
+  if (signed.refuse) return res.status(signed.refuse.status).json(signed.refuse.body);
   const result = await tx(async (client) => {
     // Converting a quotation: it is locked first (only quotation routes lock quotations, never with a
     // customer), so two saves can't both convert it.
@@ -505,9 +525,17 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     const problems = await checkInvoiceRules(client, { customerId, newOwed, rules, items: b.items, invoiceDate: b.invoiceDate, customerName: b.customerName });
     const verdict = await resolveProblems(client, req, b, problems, { customerId, hash: draftHash(customerId, b.items, null, newOwed, b.invoiceDate) });
     if (verdict.refuse) return { refuse: verdict.refuse };
+    // Minimum price. A quotation's prices passed this when it was saved, so they stand; converting one
+    // can't wait for an approver, as the quotation would be gone by then.
+    const low = await checkMinimumPrice(client, b.items, quote?.items);
+    const price = resolveBelowMinimum(req, b, low, { approver: signed.approver, canHold: !quote });
+    if (price.refuse) return { refuse: price.refuse };
 
     const { payEntries, notPaid } = paymentEntries(b);
     const markedPaid = !notPaid && !payEntries.length && b.status === 'paid' && total > 0;
+    if (price.pending && (payEntries.length || markedPaid)) {
+      return { status: 422, message: 'An invoice waiting for approval takes no payment: save it as Not Paid and take the money once it is approved' };
+    }
     // Saved with no amount but "Paid in Full": recorded as one "Marked paid" payment for what is still owed.
     if (markedPaid && !customerId) payEntries.push({ method: 'other', amount: total, reference: '', notes: 'Marked paid' });
 
@@ -520,7 +548,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
                              location_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + make_interval(hours => $18), $19, $20) RETURNING *`,
       [number, b.invoiceDate, b.dueDate, b.customerName, b.customerEmail, b.customerPhone, b.customerAddress, b.priceLevel,
-       JSON.stringify(items), round2(subtotal), round2(discountTotal), round2(taxTotal), total, 0, b.notes, 'unpaid', req.user.id,
+       JSON.stringify(items), round2(subtotal), round2(discountTotal), round2(taxTotal), total, 0, b.notes, price.pending ? HELD : 'unpaid', req.user.id,
        config.invoiceRetentionHours, customerId, loc.id],
     );
     const invoiceId = rows[0].id;
@@ -530,9 +558,18 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
         ref: { type: 'invoice', id: invoiceId, number }, userId: req.user.id, allowNegative: allowOversell,
       });
     }
-    const remembered = await rememberPrices(client, { customerId, items: b.items, byId, priceLevel: b.priceLevel, invoiceNumber: number });
+    // a price that still needs approving is not the customer's own price yet
+    const remembered = price.pending ? 0 : await rememberPrices(client, { customerId, items: b.items, byId, priceLevel: b.priceLevel, invoiceNumber: number });
     // The creator can open and print it now; for a locked-out cashier this window closes on the first print.
     await openWindow(client, invoiceId, req.user.id);
+    if (price.pending) {
+      // Its stock is held for the customer (taken above). The sales record, the customer's credit and what
+      // they owe wait for the approver (priceApprovals.js).
+      await holdForApproval(client, req, { invoiceId }, {
+        number, customerId, customerName: b.customerName, total, locationId: loc.id, problem: low, note: price.pending.note,
+      });
+      return { invoice: rows[0], remembered, pendingAmount: 0 };
+    }
 
     // Keep sales records in sync (settlement below updates this row too)
     await client.query(
@@ -582,6 +619,8 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     }
     rows = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [invoiceId])).rows;
     await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });
+    await recordPass(client, price.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems: [low] });
+    await queueBalanceEmail(client, customerId, { type: 'bill', invoiceId });
 
     return { invoice: rows[0], remembered, pendingAmount };
   });
@@ -589,6 +628,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   if (!result.invoice) return fail(res, result.status, result.message);
   let msg = result.remembered ? `Invoice created. ${pricesNote(result.remembered)}` : 'Invoice created';
+  if (result.invoice.status === HELD) msg = `Invoice ${result.invoice.invoice_number} saved as Pending approval. Its stock is held until an approver decides.`;
   if (result.pendingAmount > 0) msg += `. ${result.pendingAmount.toFixed(2)} is pending clearance: the invoice counts it as paid once it clears`;
   ok(res, { ...fullOut(result.invoice), pricesRemembered: result.remembered, pendingAmount: result.pendingAmount }, msg, 201);
 }));
@@ -612,6 +652,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
       const inv = await lockInvoice(client, req.params.id); // its customer first, as a bounce does
       if (!inv) return { status: 404, message: 'Invoice not found' };
       if (inv.status === 'cancelled') return { status: 422, message: wasCancelled(inv, 'marked unpaid') };
+      if (inv.status === HELD) return { status: 422, message: awaitsApproval(inv, 'marked unpaid') };
       const total = Number(inv.total);
       const paid = round2(Number(inv.paid_amount) || 0);
       const kept = Math.min(paid, (await returnMoney(client, inv.id)).credited);
@@ -632,6 +673,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
         [`PAY_${String(pSeq).padStart(6, '0')}`, inv.customer_id, inv.customer_name, -reversed, pDate,
          `Invoice ${inv.invoice_number} marked unpaid: payment reversed`, req.user?.id || null, inv.id],
       );
+      await queueBalanceEmail(client, inv.customer_id, { type: 'payment_reversed', amount: reversed });
       return { reversed, kept, newStatus };
     });
     if (result.message) return fail(res, result.status, result.message);
@@ -644,6 +686,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const inv = rows[0];
   if (!canOnInvoice(req, inv.status, 'edit')) return fail(res, 403, noAccessMessage(inv.status, 'take payments on'));
   if (inv.status === 'cancelled') return fail(res, 422, wasCancelled(inv, 'paid'));
+  if (inv.status === HELD) return fail(res, 422, awaitsApproval(inv, 'paid'));
 
   const total = Number(inv.total);
   const currentPaid = Number(inv.paid_amount) || 0;
@@ -665,10 +708,14 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (inv.customer_id) {
     // Saved customer: this invoice first, then older bills, then credit. Nothing is dropped.
     // A cheque / wire waits as pending and settles when it is marked cleared.
-    const result = await tx((client) => receiveCustomerPayment(client, {
-      customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
-      userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
-    }));
+    const result = await tx(async (client) => {
+      const paid = await receiveCustomerPayment(client, {
+        customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
+        userId: req.user?.id, invoiceId: inv.id, bankName, chequeDate,
+      });
+      if (!paid.error) await queueBalanceEmail(client, inv.customer_id, { type: 'payment', paymentId: paid.payment.id, amount: requested });
+      return paid;
+    });
     if (result.error) return fail(res, result.status || 400, result.error);
     return ok(res, {
       paymentNumber: result.payment.payment_number,
@@ -685,6 +732,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const locked = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [inv.id])).rows[0];
     if (!locked) return { status: 404, error: 'Invoice not found' };
     if (locked.status === 'cancelled') return { status: 422, error: wasCancelled(locked, 'paid') };
+    if (locked.status === HELD) return { status: 422, error: awaitsApproval(locked, 'paid') };
     const r = await receiveWalkInPayment(client, locked, {
       amount: requested, method, date: pDate, reference, notes: pNotes, userId: req.user?.id, bankName, chequeDate,
     });
@@ -725,6 +773,7 @@ r.get('/:id/edit', requirePerm('invoices', 'edit'), h(async (req, res) => {
   const elsewhere = await madeElsewhere({ query }, req, inv);
   if (elsewhere) return fail(res, 403, elsewhere);
   if (inv.status === 'cancelled') return fail(res, 422, wasCancelled(inv, 'edited'));
+  if (inv.status === HELD) return fail(res, 422, awaitsApproval(inv, 'edited'));
   const returned = await returnsFor({ query }, inv.id);
   if (returned.length) return fail(res, 422, `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited`);
   const ids = [...new Set((inv.items || []).map((it) => it.productId).filter(Boolean))];
@@ -747,6 +796,8 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
   if (!b) return;
   const allowOversell = (await getSetting('inventory')).allowOutOfStockSales === true;
   const rules = await salesRules();
+  const signed = await approverOf(req, b);
+  if (signed.refuse) return res.status(signed.refuse.status).json(signed.refuse.body);
 
   const result = await tx(async (client) => {
     const inv = await lockInvoice(client, req.params.id); // its customer first, then the invoice, then products
@@ -756,6 +807,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const elsewhere = await madeElsewhere(client, req, inv);
     if (elsewhere) return { status: 403, message: elsewhere };
     if (inv.status === 'cancelled') return { status: 422, message: wasCancelled(inv, 'edited') };
+    if (inv.status === HELD) return { status: 422, message: awaitsApproval(inv, 'edited') };
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be edited` };
 
@@ -810,6 +862,11 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
       customerId, hash: draftHash(customerId, b.items, inv.id, round2(total - paid), b.invoiceDate),
     });
     if (verdict.refuse) return { refuse: verdict.refuse };
+    // Minimum price: a product keeps a price it already had on this invoice. An edit can't wait for an
+    // approver: the invoice is already a sale, with its payments.
+    const low = await checkMinimumPrice(client, b.items, inv.items);
+    const price = resolveBelowMinimum(req, b, low, { approver: signed.approver, canHold: false });
+    if (price.refuse) return { refuse: price.refuse };
 
     if (!customerId && pend > 0 && round2(paid + pend) > total) {
       return {
@@ -864,6 +921,14 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     }
     const saved = (await client.query(`SELECT * FROM invoices WHERE id=$1`, [inv.id])).rows[0];
     await recordPass(client, verdict.pass, { invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId, customerName: b.customerName, problems });
+    await recordPass(client, price.pass, { invoiceId: inv.id, invoiceNumber: inv.invoice_number, customerId, customerName: b.customerName, problems: [low] });
+    if (customerId === inv.customer_id) {
+      await queueBalanceEmail(client, customerId, { type: 'bill_changed', invoiceId: inv.id, previousTotal: inv.total });
+    } else {
+      // moved to another customer: gone for the one, a new bill for the other
+      await queueBalanceEmail(client, inv.customer_id, { type: 'bill_cancelled', invoiceId: inv.id, amount: inv.total });
+      await queueBalanceEmail(client, customerId, { type: 'bill', invoiceId: inv.id });
+    }
     return { invoice: saved, creditAdded, remembered };
   });
 
@@ -885,6 +950,7 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!rows.length) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
   if (rows[0].status === 'cancelled') return fail(res, 422, wasCancelled(rows[0], 'emailed'));
+  if (rows[0].status === HELD) return fail(res, 422, awaitsApproval(rows[0], 'emailed'));
   try {
     await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
   } catch (e) {
@@ -897,9 +963,10 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
 // The Print button calls this before opening the print dialog: a locked-out cashier's window closes.
 r.post('/:id/printed', viewOrCreate, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
-  const inv = (await query(`SELECT id, status FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
+  const inv = (await query(`SELECT id, status, invoice_number FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
   if (!inv) return fail(res, 404, 'Invoice not found');
   if (!(await canOpenInvoice(req, inv))) return fail(res, 403, openFailMessage(req, inv));
+  if (inv.status === HELD) return fail(res, 422, awaitsApproval(inv, 'printed'));
   await closeAfterPrint(req, req.params.id);
   ok(res, null, 'Printed');
 }));
@@ -937,6 +1004,7 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
     if (!inv) return { status: 404, message: 'Invoice not found' };
     if (inv.status === 'cancelled') return { status: 409, message: `Invoice ${inv.invoice_number} is already cancelled` };
     if (!canOnInvoice(req, inv.status, 'edit')) return { status: 403, message: noAccessMessage(inv.status, 'cancel') };
+    if (inv.status === HELD) return { status: 422, message: `${awaitsApproval(inv, 'cancelled')}: an approver rejects it` };
     if (!(await lockState(req, inv.id)).open) return { status: 403, message: LOCKED_MESSAGE };
     const elsewhere = await madeElsewhere(client, req, inv);
     if (elsewhere) return { status: 403, message: elsewhere };
@@ -944,7 +1012,7 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const returned = await returnsFor(client, inv.id);
     if (returned.length) return { status: 422, message: `Invoice ${inv.invoice_number} has returns (${returned.join(', ')}), so it can't be cancelled` };
     const pays = (await client.query(
-      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status = 'pending')::int AS pending,
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE status ${WAITING_SQL})::int AS pending,
               EXISTS (SELECT 1 FROM payment_allocations WHERE invoice_id = $1) AS allocated
          FROM customer_payments WHERE invoice_id = $1`,
       [inv.id],
@@ -981,6 +1049,7 @@ r.post('/:id/cancel', requirePerm('invoices', 'edit'), h(async (req, res) => {
       [inv.id, req.user.id, config.invoiceRetentionHours],
     );
     await client.query(`DELETE FROM customer_sales_records WHERE invoice_id = $1`, [inv.id]);
+    await queueBalanceEmail(client, inv.customer_id, { type: 'bill_cancelled', invoiceId: inv.id, amount: inv.total });
     return { number: inv.invoice_number };
   });
   if (result.status) return fail(res, result.status, result.message);
@@ -1002,6 +1071,7 @@ r.delete('/:id', requirePerm('invoices', 'delete'), h(async (req, res) => {
     const elsewhere = await madeElsewhere(client, req, locked);
     if (elsewhere) return { status: 403, message: elsewhere };
     if (locked.status === 'cancelled') return { status: 422, message: wasCancelled(locked, 'deleted') };
+    if (locked.status === HELD) return { status: 422, message: awaitsApproval(locked, 'deleted') };
     const pend = await pendingOnInvoice(client, locked.id);
     if (pend > 0) {
       return { status: 409, message: `${pend.toFixed(2)} is still pending clearance on ${locked.invoice_number}. Mark the payment cleared, bounced or cancelled first.` };

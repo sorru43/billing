@@ -21,6 +21,11 @@ export const config = {
   // deleted. Unpaid and part-paid invoices are never deleted.
   invoiceRetentionHours: Number(process.env.INVOICE_RETENTION_HOURS || 48),
   archiveEmail: (process.env.ARCHIVE_EMAIL || '').trim().toLowerCase(),
+  // Customer balance emails (balanceEmail.js). CUSTOMER_EMAIL_TO: every automatic customer email goes to
+  // this one address instead of the customer's. Set it on the demo and staging; leave it empty on the live site.
+  customerEmailTo: (process.env.CUSTOMER_EMAIL_TO || '').trim().toLowerCase(),
+  // How long a balance email waits after the change, so a quick fix sends one email, not two.
+  balanceEmailDelaySeconds: Math.max(1, Number(process.env.BALANCE_EMAIL_DELAY_SECONDS) || 120),
   smtpDefaults: {
     host: process.env.SMTP_HOST || '',
     port: Number(process.env.SMTP_PORT || 465),

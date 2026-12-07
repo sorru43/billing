@@ -10,9 +10,20 @@ import { LocationSelect, useLocationOptions } from '../components/Locations.jsx'
 import { VENDOR_METHODS } from '../components/PaymentMethods.jsx';
 import { ExpenseStatus, PayExpensesModal, methodName, today } from '../components/Expenses.jsx';
 
-// Staff (Module 2): payroll people with a weekly salary (not logins). Each active one gets a due salary
-// entry every week in Expenses; nothing about attendance.
-const EMPTY = { name: '', phone: '', email: '', jobTitle: '', locationId: '', weeklySalary: '', payMethod: 'cash', startDate: '', endDate: '', notes: '', status: true };
+// Staff (Module 2, REQ-12): payroll people (not logins) paid by the hour, the week or the month. A weekly
+// or monthly one gets a due salary entry each period in Expenses; an hourly one is paid out from the days
+// marked on Staff Hours.
+const EMPTY = {
+  name: '', phone: '', email: '', jobTitle: '', locationId: '', payType: 'weekly', hourlyRate: '', weeklySalary: '', monthlySalary: '', autoSalary: true,
+  shiftFrom: '', shiftTo: '', breakMinutes: '', payMethod: 'cash', startDate: '', endDate: '', notes: '', status: true,
+};
+// pay type -> its amount field, the field's label, and how a list says it
+const PAY = {
+  hourly: { field: 'hourlyRate', label: 'Hourly rate', per: 'hour' },
+  weekly: { field: 'weeklySalary', label: 'Weekly salary', per: 'week' },
+  monthly: { field: 'monthlySalary', label: 'Monthly salary', per: 'month' },
+};
+const amountText = (n) => (Number(n) ? String(n) : '');
 
 function StaffFormModal({ person, onClose, onSaved }) {
   const locations = useLocationOptions();
@@ -23,18 +34,28 @@ function StaffFormModal({ person, onClose, onSaved }) {
   useEffect(() => {
     if (!person) return;
     setErrors({});
-    setF(editing ? { ...EMPTY, ...person, weeklySalary: String(person.weeklySalary), endDate: person.endDate || '', locationId: person.locationId || '' } : { ...EMPTY, startDate: today() });
+    setF(editing
+      ? {
+        ...EMPTY, ...person, hourlyRate: amountText(person.hourlyRate), weeklySalary: amountText(person.weeklySalary), monthlySalary: amountText(person.monthlySalary),
+        [PAY[person.payType].field]: String(person[PAY[person.payType].field]), breakMinutes: person.breakMinutes ?? '', endDate: person.endDate || '',
+        locationId: person.locationId || '',
+      }
+      : { ...EMPTY, startDate: today() });
   }, [person, editing]);
   if (!person) return null;
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const setDay = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const pay = PAY[f.payType];
+  const hourly = f.payType === 'hourly';
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
     setErrors({});
     try {
       const body = {
-        name: f.name, phone: f.phone, email: f.email, jobTitle: f.jobTitle, weeklySalary: f.weeklySalary, payMethod: f.payMethod,
+        name: f.name, phone: f.phone, email: f.email, jobTitle: f.jobTitle, payType: f.payType, hourlyRate: f.hourlyRate, weeklySalary: f.weeklySalary,
+        monthlySalary: f.monthlySalary, autoSalary: f.autoSalary, shiftFrom: f.shiftFrom, shiftTo: f.shiftTo,
+        breakMinutes: f.breakMinutes, payMethod: f.payMethod,
         startDate: f.startDate, endDate: f.endDate || null, notes: f.notes, status: f.status, locationId: f.locationId || null,
       };
       const r = editing ? await api.put(`/staff/${person.id}`, body) : await api.post('/staff', body);
@@ -70,9 +91,29 @@ function StaffFormModal({ person, onClose, onSaved }) {
               />
             </Field>
           )}
-          <Field label="Weekly salary" required htmlFor="st-salary" error={errors.weeklySalary}>
-            <input id="st-salary" type="number" required min="0" step="0.01" value={f.weeklySalary} onChange={set('weeklySalary')} className={inputCls} />
+          <Field label="Pay type" htmlFor="st-pay-type" error={errors.payType}>
+            <select id="st-pay-type" value={f.payType} onChange={set('payType')} className={`${inputCls} bg-white`}>
+              <option value="hourly">Hourly</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
           </Field>
+          <Field label={pay.label} required htmlFor="st-salary" error={errors[pay.field]}>
+            <input id="st-salary" type="number" required min="0" step="0.01" value={f[pay.field]} onChange={set(pay.field)} className={inputCls} />
+          </Field>
+          {hourly && (
+            <>
+              <Field label="Usual hours: from" htmlFor="st-shift-from" error={errors.shiftFrom}>
+                <input id="st-shift-from" type="time" value={f.shiftFrom} onChange={set('shiftFrom')} className={inputCls} />
+              </Field>
+              <Field label="Usual hours: to" htmlFor="st-shift-to" error={errors.shiftTo}>
+                <input id="st-shift-to" type="time" value={f.shiftTo} onChange={set('shiftTo')} className={inputCls} />
+              </Field>
+              <Field label="Own break (minutes)" htmlFor="st-break" error={errors.breakMinutes}>
+                <input id="st-break" type="number" min="0" max="240" step="1" value={f.breakMinutes} onChange={set('breakMinutes')} className={inputCls} placeholder="As in Settings" />
+              </Field>
+            </>
+          )}
           <Field label="Usually paid by" htmlFor="st-method" error={errors.payMethod}>
             <select id="st-method" value={f.payMethod} onChange={set('payMethod')} className={`${inputCls} bg-white`}>
               {VENDOR_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
@@ -96,9 +137,19 @@ function StaffFormModal({ person, onClose, onSaved }) {
         </Field>
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={f.status} onChange={(e) => setF((x) => ({ ...x, status: e.target.checked }))} className="h-4 w-4 accent-purple-600" />
-          Active (gets a salary entry every week)
+          Active
         </label>
-        <p className="text-xs text-gray-500">A changed salary counts from the next week. A week already made can be edited in Expenses before it is paid.</p>
+        {!hourly && (
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={f.autoSalary} onChange={(e) => setF((x) => ({ ...x, autoSalary: e.target.checked }))} className="h-4 w-4 accent-purple-600" />
+            Automatic salary entries (a Due expense every {pay.per})
+          </label>
+        )}
+        <p className="text-xs text-gray-500">
+          {hourly
+            ? 'Paid from the hours marked on Staff Hours (or by adding a salary expense). Usual hours are filled in when a day is marked Present; To earlier than From ends the next day.'
+            : `A changed salary counts from the next ${pay.per}. An entry already made can be edited in Expenses before it is paid.`}
+        </p>
         <div className="flex justify-end gap-2">
           <CancelButton onClick={onClose} />
           <SubmitButton isLoading={saving} mode={editing ? 'edit' : 'create'} />
@@ -129,7 +180,7 @@ export default function Staff() {
     can('staff', 'edit') && { label: 'Edit', icon: <Pencil size={14} />, onClick: () => setEditing(s) },
     can('staff', 'delete') && { label: 'Delete', icon: <Trash2 size={14} className="text-red-500" />, onClick: () => remove(s) },
   ].filter(Boolean);
-  const headers = ['#', 'Name', 'Weekly salary', 'Paid by', 'Dates', 'Paid so far', 'Due', 'Status', 'Actions'];
+  const headers = ['#', 'Name', 'Pay', 'Paid by', 'Dates', 'Paid so far', 'Due', 'Status', 'Actions'];
   return (
     <div className="space-y-4">
       <PageHeader title="Staff & Salaries" actionLabel={can('staff', 'create') && 'Add Staff'} onAction={() => setEditing({})} />
@@ -152,7 +203,7 @@ export default function Staff() {
                   <span className="block text-purple-700 font-semibold">{s.name}</span>
                   {(s.jobTitle || s.locationName) && <span className="block text-xs text-gray-500">{[s.jobTitle, s.locationName].filter(Boolean).join(' · ')}</span>}
                 </Link>,
-                <span className="text-gray-950">{money(s.weeklySalary)}</span>,
+                <span className="text-gray-950 whitespace-nowrap">{money(s[PAY[s.payType].field])} <span className="text-xs text-gray-500">/ {PAY[s.payType].per}</span></span>,
                 methodName(s.payMethod),
                 <span className="text-xs whitespace-nowrap">{formatDate(s.startDate)}{s.endDate ? ` → ${formatDate(s.endDate)}` : ''}</span>,
                 money(s.paidTotal || 0),
@@ -215,8 +266,10 @@ export function StaffView() {
           </p>
         </div>
         <div>
-          <p className="text-xs text-gray-500">Weekly salary</p>
-          <p className="text-lg font-bold text-gray-950">{money(s.weeklySalary)}</p>
+          <p className="text-xs text-gray-500">{PAY[s.payType].label}</p>
+          <p className="text-lg font-bold text-gray-950">{money(s[PAY[s.payType].field])}</p>
+          {s.payType === 'hourly' && s.shiftFrom && <p className="text-xs text-gray-500">Usual hours {s.shiftFrom}–{s.shiftTo}</p>}
+          {s.payType !== 'hourly' && !s.autoSalary && <p className="text-xs text-gray-500">No automatic entries</p>}
         </div>
         <div>
           <p className="text-xs text-gray-500">Paid so far · Due</p>
@@ -227,7 +280,7 @@ export function StaffView() {
         <table className="w-full text-sm" data-testid="salary-entries">
           <thead>
             <tr className="bg-gray-50 text-left text-gray-600">
-              <th className="px-3 py-2">Week</th>
+              <th className="px-3 py-2">Period</th>
               <th className="px-3 py-2">Expense</th>
               <th className="px-3 py-2 text-right">Amount</th>
               <th className="px-3 py-2">Status</th>

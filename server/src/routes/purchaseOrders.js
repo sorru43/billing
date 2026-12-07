@@ -6,7 +6,7 @@ import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate 
 import { purchaseOrderPdf } from '../pdf.js';
 import { sendMail, escapeHtml } from '../mailer.js';
 import { getSetting } from '../settings.js';
-import { stockScope, ownLocation, ownQtySql, seesPrices, withoutPrices, withoutCosts, NO_LOCATION } from '../locationScope.js';
+import { stockScope, ownLocation, ownQtySql, seesCost, withoutPrices, withoutCosts, NO_LOCATION } from '../locationScope.js';
 
 // Purchase orders: what we plan to order from a vendor, priced at cost, so the total
 // is known before ordering. A PO never touches stock or vendor balances. Receiving it
@@ -123,7 +123,7 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   );
   // nor which receiving it was, when another location received a shared order
   if (own) for (const x of rows) if (x.receiving_location !== own) x.receiving_id = null;
-  const shown = seesPrices(req) ? listOut : (x) => withoutCosts(listOut(x));
+  const shown = seesCost(req) ? listOut : (x) => withoutCosts(listOut(x));
   ok(res, { purchaseOrders: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
@@ -154,8 +154,8 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
         scope ? [ids, scope.id] : [ids],
       )).rows
     : [];
-  // a Location Manager given Receiving view still sees no cost (locationScope.js seesPrices)
-  const prices = seesPrices(req);
+  // a Location Manager given Receiving view still sees no cost (locationScope.js seesCost)
+  const prices = seesCost(req);
   const byId = Object.fromEntries(products.map((p) => [p.id, prices ? p : withoutPrices(p)]));
   // a shared order (no deliver-to) received at another location: they learn that, not which receiving
   const elsewhere = Boolean(own && po.receiving_id && po.receiving_location !== own);
@@ -196,7 +196,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   if (otherLocation(req, b.locationId)) return fail(res, 422, OWN_ORDER, { locationId: OWN_ORDER });
   const to = deliverTo(req, b.locationId);
   if (to.error) return fail(res, 422, to.error, { locationId: to.error });
-  const prices = seesPrices(req);
+  const prices = seesCost(req);
   const result = await tx(async (client) => insertPo(client, { ...b, ...to }, req.user.id, 'items', !prices));
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   ok(res, prices ? listOut(result.po) : withoutCosts(listOut(result.po)), 'Purchase order created', 201);
@@ -228,7 +228,7 @@ r.post('/vendor-prices', requirePerm('receiving', 'view'), h(async (req, res) =>
     [ids.data],
   );
   // a Location Manager given these rights gets who sold each product and when, not at what cost
-  const prices = seesPrices(req);
+  const prices = seesCost(req);
   const out = {};
   for (const x of rows) {
     (out[x.product_id] ||= []).push({
@@ -248,7 +248,7 @@ r.post('/batch', requirePerm('receiving', 'create'), h(async (req, res) => {
   if (otherLocation(req, b.locationId)) return fail(res, 422, OWN_ORDER, { locationId: OWN_ORDER });
   const to = deliverTo(req, b.locationId);
   if (to.error) return fail(res, 422, to.error, { locationId: to.error });
-  const prices = seesPrices(req);
+  const prices = seesCost(req);
   let created;
   try {
     created = await tx(async (client) => {
@@ -286,8 +286,8 @@ r.post('/:id/email', requirePerm('receiving', 'view'), h(async (req, res) => {
   // where it delivers, with the address, for the vendor (none: wherever the order says, or as agreed)
   const deliverTo = po.location_id ? (await query(`SELECT * FROM locations WHERE id = $1`, [po.location_id])).rows[0] || null : null;
   try {
-    // a Location Manager given these rights sends quantities only (locationScope.js seesPrices)
-    const prices = seesPrices(req);
+    // a Location Manager given these rights sends quantities only (locationScope.js seesCost)
+    const prices = seesCost(req);
     const pdf = await purchaseOrderPdf(po, { company: po.v_company, email: po.v_email, phone: po.v_phone, address: po.v_address }, company, { prices, deliverTo });
     const from = company.companyName || 'us';
     const units = po.items.reduce((a, i) => a + i.quantity, 0);

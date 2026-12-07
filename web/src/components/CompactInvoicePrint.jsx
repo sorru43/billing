@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Logo, formatDate } from '../auth.jsx';
-import { useClearanceNoun } from './PaymentMethods.jsx';
+import { isWaiting, useClearanceNoun } from './PaymentMethods.jsx';
 
 // Settings → Invoice Print (server printSettings.js). Each invoice page fetches it again, so a change
 // made by another admin shows on the next invoice opened; the last value is used meanwhile.
@@ -95,7 +95,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
   const total = Number(inv.total) || 0;
   const paid = Number(inv.paidAmount) || 0;
   const due = inv.status === 'paid' || inv.status === 'cancelled' ? 0 : Math.max(0, Math.round((total - paid) * 100) / 100);
-  const pending = (inv.payments || []).filter((p) => p.status === 'pending');
+  const pending = (inv.payments || []).filter((p) => isWaiting(p.status));
   const totalQty = items.reduce((a, it) => a + (Number(it.quantity) || 0), 0);
   const money = (n) => `${sym}${num(n)}`;
   const extraOf = (it) => (settings.showUnderName === 'category' ? it.category : settings.showUnderName === 'brand' ? it.brand : '');

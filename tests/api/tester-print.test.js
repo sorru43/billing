@@ -10,13 +10,12 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { ROOT, Api, ADMIN, ADMIN_URL, expectStatus, today, daysAgo } from '../lib/harness.js';
+import { ROOT, Api, ADMIN, ADMIN_URL, expectStatus, today, daysAgo, slotted } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
 import { pdfPages, pageCount } from '../lib/pdf.js';
 
 const pg = createRequire(path.join(ROOT, 'server', 'package.json'))('pg');
-const DB = 'billing_autotest_qa_print';
-const PORT = 3786;
+const { name: DB, port: PORT } = slotted('billing_autotest_qa_print', 3786);
 const BASE = `http://127.0.0.1:${PORT}`;
 const ARCHIVE = 'qa-archive@test.local';
 const dbUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`);
@@ -131,7 +130,8 @@ before(async () => {
   brand = expectStatus(await admin.post('/brands', { name: 'QA Brand Co' }), 201, 'brand').data;
   const mk = async (key, name, barcode, { price = 5, withBrand = false } = {}) => {
     const r = await admin.post('/products', {
-      name, cost: 1, selling_price: price, top_customer_price: price, jobber_price: price, quantity: 10000000,
+      // no cost: these invoices are about print, and any price is then at or above the minimum price
+      name, cost: 0, selling_price: price, top_customer_price: price, jobber_price: price, quantity: 10000000,
       category_id: cat.id, brand_id: withBrand ? brand.id : null, barcode,
     });
     P[key] = expectStatus(r, 201, `product ${key}`).data;

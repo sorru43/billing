@@ -65,7 +65,7 @@ const btnCls =
 
 export default function Products() {
   const navigate = useNavigate();
-  const { can, seesPrices, ownLocation } = useAuth();
+  const { can, seesPrices, seesCost, ownLocation } = useAuth();
   const money = useMoney();
   const list = useList('/products', 'products');
   const [toDelete, setToDelete] = useState(null);
@@ -80,7 +80,7 @@ export default function Products() {
   ].filter(Boolean);
   // Someone who sees one location's stock gets its count, never the total, and no prices (server locationScope.js).
   const own = list.meta.stockLocation;
-  const priceHeaders = seesPrices ? ['Cost', 'Selling', 'Top Customer', 'Jobber'] : [];
+  const priceHeaders = seesPrices ? [...(seesCost ? ['Cost'] : []), 'Selling', 'Top Customer', 'Jobber'] : [];
   const headers = ['#', 'Product', 'Category', 'Brand', ...priceHeaders, own ? `Qty at ${own.name}` : 'Qty', 'Alert at', 'Status', 'Actions'];
 
   const toggleStatus = async (p, status) => {
@@ -157,7 +157,7 @@ export default function Products() {
                 </div>,
                 <p className="capitalize">{p.category?.name || 'N/A'}</p>,
                 <p>{p.brand?.name || '-'}</p>,
-                ...(seesPrices ? [money(p.cost), money(p.selling_price), money(p.top_customer_price), money(p.jobber_price)] : []),
+                ...(seesPrices ? [...(seesCost ? [money(p.cost)] : []), money(p.selling_price), money(p.top_customer_price), money(p.jobber_price)] : []),
                 <span className={p.quantity <= 0 ? 'text-red-600 font-semibold' : p.quantity <= p.alertLevel ? 'text-yellow-700 font-semibold' : ''}>{p.quantity}</span>,
                 <AlertCell product={p} canEdit={can('products', 'edit') && !ownLocation} onSaved={list.reload} />,
                 <Toggle name={`status-${p.id}`} checked={p.status} onChange={(v) => toggleStatus(p, v)} disabled={!can('products', 'edit')} />,

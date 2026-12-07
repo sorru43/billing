@@ -7,7 +7,7 @@ import { CancelButton, Modal, SubmitButton } from './ui.jsx';
 import { fileToCsv, downloadProductsTemplate } from '../spreadsheet.js';
 
 export default function ProductImportModal({ isOpen, onClose, onDone }) {
-  const { can } = useAuth();
+  const { can, seesCost } = useAuth();
   const money = useMoney();
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
@@ -155,7 +155,7 @@ export default function ProductImportModal({ isOpen, onClose, onDone }) {
                 <table className="w-full text-xs">
                   <thead className="bg-gray-50 text-gray-600">
                     <tr>
-                      {['Product Name', 'Category', 'Barcode', 'Cost', 'Selling', 'Qty', 'Status'].map((h) => (
+                      {['Product Name', 'Category', 'Barcode', ...(seesCost ? ['Cost'] : []), 'Selling', 'Qty', 'Status'].map((h) => (
                         <th key={h} className="text-left px-2 py-1 font-semibold">{h}</th>
                       ))}
                     </tr>
@@ -166,7 +166,7 @@ export default function ProductImportModal({ isOpen, onClose, onDone }) {
                         <td className="px-2 py-1 font-medium">{p.name}</td>
                         <td className="px-2 py-1">{p.category || 'General'}</td>
                         <td className="px-2 py-1 text-gray-500">{p.barcode || '—'}</td>
-                        <td className="px-2 py-1">{money(p.cost)}</td>
+                        {seesCost && <td className="px-2 py-1">{money(p.cost)}</td>}
                         <td className="px-2 py-1">{money(p.sellingPrice)}</td>
                         <td className="px-2 py-1">{p.quantity}</td>
                         <td className="px-2 py-1">

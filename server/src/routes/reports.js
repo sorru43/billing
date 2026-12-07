@@ -5,14 +5,16 @@ import { requirePerm, can } from '../auth.js';
 import { REPORT_SLUGS, MONEY_MODULES, NO_MONEY } from '../modules.js';
 import { h, ok, fail, validate, isoDate, isIsoDate, isUuid, likeEscape, BAD_DATE, blankUuid, conditions } from '../http.js';
 import { getSetting } from '../settings.js';
-import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS, REASON_NAMES } from '../stock.js';
+import { ALERT_SQL, LOCATION_ALERT_SQL, MOVE_REASONS, REASON_NAMES, lowAnywhereSql, stockPerLocation } from '../stock.js';
 import { reportPdf, toCsv, PRICE_LEVELS } from '../pdf.js';
 import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
-import { localDay } from '../balance.js';
+import { localDay, WAITING_SQL } from '../balance.js';
 import { dayStart, storeDate } from '../storeDay.js';
-import { stockScope, ownLocation, seesPrices, stockedAtSql, NO_LOCATION } from '../locationScope.js';
+import { stockScope, ownLocation, seesPrices, seesCost, stockedAtSql, NO_LOCATION } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
+import { RULE_NAMES } from '../rules.js';
+import { belowMinimumText } from '../minPrice.js';
 import { activeUserOptions } from './users.js';
 import { TRANSFER_STATUSES, TRANSFER_STATUS_NAMES } from './transfers.js';
 
@@ -96,7 +98,7 @@ async function salesRows(where, params, order) {
 }
 
 // Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
-const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status = 'pending' AND invoice_id IS NOT NULL GROUP BY invoice_id`;
+const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status ${WAITING_SQL} AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
 
 const MAX_ROWS = 5000;
@@ -155,7 +157,7 @@ async function stockMovementReport(b, req) {
       date: time(new Date(m.created_at)),
       product: m.product_name,
       location: m.location_name,
-      reason: REASON_NAMES[m.reason] || m.reason,
+      reason: (REASON_NAMES[m.reason] || m.reason) + (m.adjust_reason ? `: ${m.adjust_reason}` : ''),
       reference: m.ref_number || '',
       in: m.delta > 0 ? m.delta : '',
       out: m.delta < 0 ? -m.delta : '',
@@ -540,13 +542,16 @@ async function build(b, sym, req = null) {
         ${where} ORDER BY l.created_at DESC LIMIT 5000`,
       params,
     );
-    const names = { credit_limit: 'Credit limit', licence: 'Licence' };
+    const names = RULE_NAMES;
+    // a sale below the minimum is told with its price; the minimum only to those who see cost
+    const cost = !req || seesCost(req);
+    const detail = (p) => (p.rule === 'min_price' ? belowMinimumText(p, cost) : p.message);
     return {
-      subtitle: `Invoices saved past a sales rule (credit limit, licences)${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      subtitle: `Invoices and quotations saved past a sales rule (credit limit, licences, minimum price)${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
       summary: [
         { label: 'Invoices', value: rows.length },
         { label: 'Warnings accepted', value: rows.filter((x) => x.mode === 'warn').length },
-        { label: 'Admin approved', value: rows.filter((x) => x.mode === 'approval').length },
+        { label: 'Approved', value: rows.filter((x) => x.mode === 'approval').length },
       ],
       columns: [
         { key: 'date', label: 'Date', width: 10 },
@@ -564,8 +569,8 @@ async function build(b, sym, req = null) {
         invoice: l.invoice_number || '',
         customer: l.customer_name || '',
         rule: (l.rules || []).map((x) => names[x] || x).join(', '),
-        details: (Array.isArray(l.problems) ? l.problems : []).map((p) => p.message).join(' | '),
-        mode: l.mode === 'warn' ? 'Warning accepted' : 'Admin approved',
+        details: (Array.isArray(l.problems) ? l.problems : []).map(detail).join(' | '),
+        mode: l.mode === 'warn' ? 'Warning accepted' : (l.rules || []).includes('min_price') ? 'Approved' : 'Admin approved',
         approvedBy: l.approved_name || '',
         requestedBy: l.requested_name || '',
         reason: l.reason || '',
@@ -591,6 +596,7 @@ async function build(b, sym, req = null) {
       summary: [
         { label: 'Cheques', value: rows.length },
         { label: `Pending (${count('pending')})`, value: money(sum('pending')) },
+        { label: `Deposited (${count('deposited')})`, value: money(sum('deposited')) },
         { label: `Cleared (${count('cleared')})`, value: money(sum('cleared')) },
         { label: `Bounced (${count('bounced')})`, value: money(sum('bounced')) },
         { label: `Cancelled (${count('cancelled')})`, value: money(sum('cancelled')) },
@@ -661,8 +667,19 @@ async function build(b, sym, req = null) {
   if (b.type === 'stock-movement') return stockMovementReport(b, req);
   if (b.type === 'transfers') return transferReport(b, req);
 
-  const extra = { inventory: '', 'price-list': 'AND p.status = true', 'low-stock': `AND ${QTY} > 0 AND ${QTY} <= ${b.threshold == null ? ALERT : b.threshold}`, 'out-of-stock': `AND ${QTY} <= 0` }[b.type];
+  // Low with no location picked: low at any location (REQ-16.01), each location's count beside the total.
+  const anywhere = b.type === 'low-stock' && !atLocation;
+  const level = b.threshold == null ? ALERT : b.threshold;
+  const extra = {
+    inventory: '',
+    'price-list': 'AND p.status = true',
+    'low-stock': anywhere ? `AND ${lowAnywhereSql(b.threshold ?? undefined)}` : `AND ${QTY} > 0 AND ${QTY} <= ${level}`,
+    'out-of-stock': `AND ${QTY} <= 0`,
+  }[b.type];
   const rows = await productRows(extra);
+  const perLocation = anywhere ? await stockPerLocation({ query }, rows.map((p) => p.id)) : null;
+  // with one location its column would only repeat the total
+  const locationColumns = perLocation && perLocation.locations.length > 1 ? perLocation.locations : [];
   const place = !atLocation ? ''
     : b.locationId === NO_LOCATION.id ? NO_LOCATION.name
       : (await query(`SELECT name FROM locations WHERE id = $1`, [b.locationId])).rows[0]?.name || 'unknown location';
@@ -688,13 +705,16 @@ async function build(b, sym, req = null) {
 
   const stockValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.cost, 0);
   const retailValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.selling_price, 0);
-  // no cost, selling price or value for someone who doesn't see prices
+  // no cost, selling price or value for someone who doesn't see prices; cost and the value at cost
+  // also need "See cost prices"
   const prices = !req || seesPrices(req);
-  const money3 = new Set(['cost', 'selling', 'value']);
+  const cost = !req || seesCost(req);
+  const hidden = new Set(prices ? (cost ? [] : ['cost', 'value']) : ['cost', 'selling', 'value']);
   const report = {
     subtitle: {
       inventory: 'All products with stock on hand and valuation',
-      'low-stock': b.threshold == null ? 'Products at or below their own alert level' : `Products with 1–${b.threshold} units left`,
+      'low-stock': (b.threshold == null ? 'Products at or below their own alert level' : `Products with 1–${b.threshold} units left`)
+        + (locationColumns.length ? ' at any location' : ''),
       'out-of-stock': 'Products with no stock',
     }[b.type] + (place ? ` · at ${place}` : ''),
     summary: [
@@ -707,21 +727,27 @@ async function build(b, sym, req = null) {
       { key: 'name', label: 'Product', width: 24 },
       { key: 'barcode', label: 'Barcode', width: 13 },
       { key: 'category', label: 'Category', width: 13 },
-      { key: 'qty', label: 'Quantity', width: 9, align: 'right' },
+      // wide enough for the longest word of the location's name; the PDF heading wraps between words
+      ...locationColumns.map((l) => ({
+        key: `at_${l.id}`, label: l.name, align: 'right', width: Math.min(18, Math.max(9, ...l.name.split(/\s+/).map((w) => w.length + 4))),
+      })),
+      { key: 'qty', label: locationColumns.length ? 'Total' : 'Quantity', width: 9, align: 'right' },
       { key: 'cost', label: 'Cost', width: 11, align: 'right' },
       { key: 'selling', label: 'Selling', width: 11, align: 'right' },
       { key: 'value', label: 'Stock Value', width: 12, align: 'right' },
     ],
     rows: rows.map((p) => ({
       name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.stock_qty,
-      ...(prices ? { cost: money(p.cost), selling: money(p.selling_price), value: money(Math.max(p.stock_qty, 0) * p.cost) } : {}),
+      ...Object.fromEntries(locationColumns.map((l) => [`at_${l.id}`, perLocation.byProduct.get(p.id).stock[l.id]])),
+      ...(cost ? { cost: money(p.cost), value: money(Math.max(p.stock_qty, 0) * p.cost) } : {}),
+      ...(prices ? { selling: money(p.selling_price) } : {}),
     })),
   };
-  if (prices) return report;
+  if (!hidden.size) return report;
   return {
     ...report,
-    summary: report.summary.filter((x) => !x.label.startsWith('Stock Value')),
-    columns: report.columns.filter((c) => !money3.has(c.key)),
+    summary: report.summary.filter((x) => (prices ? x.label !== 'Stock Value (Cost)' : !x.label.startsWith('Stock Value'))),
+    columns: report.columns.filter((c) => !hidden.has(c.key)),
   };
 }
 
