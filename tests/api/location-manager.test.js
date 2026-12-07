@@ -64,16 +64,12 @@ after(async () => {
 });
 
 describe('the Location Manager role', () => {
-  test('is seeded once with Dashboard, Products view, Stock by location view and Transfers view / create, and no billing', async () => {
+  test('is seeded once with Dashboard, Products view, Stock by location view, Inventory view and Transfers view / create, and no billing', async () => {
     const role = await managerRole();
     assert.ok(role, 'seeded');
     const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
     const granted = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, Object.keys(p).filter((a) => p[a])]));
-    // the December permission rows follow what the role already sees: cost with Products view (dropped again
-    // for a manager when their rights load), the Inventory page with Stock by location view
-    assert.deepEqual(granted, {
-      dashboard: ['view'], products: ['view'], product_cost: ['view'], stock_locations: ['view'], inventory: ['view'], transfers: ['view', 'create'],
-    });
+    assert.deepEqual(granted, { dashboard: ['view'], products: ['view'], stock_locations: ['view'], inventory: ['view'], transfers: ['view', 'create'] });
     const modules = (await admin.get('/roles/modules')).data.flatMap((g) => g.children.map((c) => c.slug));
     assert.ok(modules.includes('stock_locations'), 'the slug is on the Role Permissions screen');
 

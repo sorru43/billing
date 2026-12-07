@@ -234,7 +234,7 @@ Source: client feedback point 2 (2a–2j).
 | REQ-12.04 | Settings → Staff pay: "Daily marking" on or off (off by default). Off: pay is recorded by hand as an expense. | M |
 | REQ-12.05 | With daily marking on, a person with permission `staff_attendance` edit (or the admin) marks each day: Present fills in the preset hours; From and To can be changed; Absent clears the day. | M |
 | REQ-12.06 | A shift whose To is earlier than its From ends the next day. | M |
-| REQ-12.07 | Pay out: pick From–To dates; the app adds up the marked hours × rate (with overtime, breaks and rounding) and shows the total, which can be changed before it is saved as one salary expense for that staff member. A day already paid out can't be paid again. | M |
+| REQ-12.07 | Pay out: pick From–To dates; the app adds up the marked hours × rate (with overtime, breaks and rounding) and shows the total, which can be changed before it is saved as one salary expense for that staff member. A day already paid out can't be paid again. Paying out needs `staff_attendance` edit and Staff view. | M |
 | REQ-12.08 | Weekly staff get a salary entry each week as today; Monthly staff get one each month. A switch per staff member ("Automatic salary entries", on by default) stops them. | M |
 | REQ-12.09 | Overtime (Settings): weekly hours before overtime starts and the multiplier. Hours over the threshold within a week are paid at rate × multiplier. | M |
 | REQ-12.10 | Breaks (Settings): on or off; deduct N minutes from a shift longer than H hours; a staff member can have their own break length. | M |
@@ -343,6 +343,9 @@ From the plan, still to confirm with the client:
 6. Cashiers tied to their shop's stock (planned) or free to pick a location.
 7. Selling directly from a warehouse (planned: yes, per location).
 8. Day-one licence types and their categories (REQ-4.16).
+9. Overtime for hourly staff: built to start at 40 hours a week × 1.5 (changeable in Settings). Should it start switched off (multiplier 1) instead?
+10. A monthly staff member who starts or leaves in the middle of a month: built as the full month's salary (as a week is for weekly staff). Should it be pro-rated by days?
+11. Paying hourly staff out needs "Staff hours & pay out" edit and Staff view. Should it also need Expenses create?
 
 ## Change log
 
@@ -354,4 +357,5 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
 | 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |
+| 2026-12-08 | REQ-12.07: who may pay out written down (`staff_attendance` edit and Staff view), since a pay-out shows the rate and saves a salary. Open questions 9–11 added. |
 | 2026-12-08 | REQ-14.03 reworded: the 5 characters are letters or digits, so brackets, dashes and spaces can't stand in for a search (DECISIONS, section 14). |
