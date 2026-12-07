@@ -220,7 +220,7 @@ Source: client feedback point 1 (answers of 7 December 2026, 1a–1i).
 | REQ-11.07 | Anyone with the permission, and the admin, may save below the minimum without asking, but must type a note. Every sale below the minimum is logged (who, when, line, price, minimum, note) and shows in the Sales rule overrides report. | M |
 | REQ-11.08 | Quotations follow the same rule: a quotation line below the minimum needs the permission and a note, an approval on the spot, or Pending approval. | M |
 | REQ-11.09 | The product form shows a yellow warning beside any price level below the minimum. It still saves. | M |
-| REQ-11.10 | Permission `product_cost` ("See cost prices"): cost, minimum and cost values are shown only with it, on products, purchase orders, receivings, vendor balances, stock values and the product export. Existing roles that can view products, receive stock, or see the stock reports, the locations list or Import / Export get it once, so nothing they see today disappears. | M |
+| REQ-11.10 | Permission `product_cost` ("See cost prices"): cost, minimum and cost values are shown only with it, on products, purchase orders, receivings, vendor balances, stock values and the product export. Off for every existing role: the owner ticks it for the roles that need it. Vendor money (Vendor Cheques, the vendor reminder, Owed to vendors) needs it too. | M |
 
 ## 12. Staff pay
 
@@ -346,6 +346,7 @@ From the plan, still to confirm with the client:
 9. Overtime for hourly staff: built to start at 40 hours a week × 1.5 (changeable in Settings). Should it start switched off (multiplier 1) instead?
 10. A monthly staff member who starts or leaves in the middle of a month: built as the full month's salary (as a week is for weekly staff). Should it be pro-rated by days?
 11. Paying hourly staff out needs "Staff hours & pay out" edit and Staff view. Should it also need Expenses create?
+12. Search-only staff need 5 letters or digits, so a customer whose name is shorter than 5 letters is reachable by them only through the phone, the address or an invoice number. Is that acceptable, or should a short name typed whole also match?
 
 ## Change log
 
@@ -358,6 +359,7 @@ From the plan, still to confirm with the client:
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
 | 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |
 | 2026-12-08 | REQ-11.10 reworded when section 11 was built: "See cost prices" also covers purchase orders, receivings, vendor balances, stock values and the product export, and the roles that saw those got it once. |
+| 2026-12-08 | Review of 8 December: REQ-11.10 reworded ("See cost prices" starts off for every role); open question 12 added; the behaviour changes are listed in DECISIONS, "After the review of 8 December". |
 | 2026-12-08 | REQ-12.07: who may pay out written down (`staff_attendance` edit and Staff view), since a pay-out shows the rate and saves a salary. Open questions 9–11 added. |
 | 2026-12-08 | REQ-14.03 reworded: the 5 characters are letters or digits, so brackets, dashes and spaces can't stand in for a search (DECISIONS, section 14). |
 | 2026-12-08 | REQ-1.03 reworded: Deposited is now a status of its own between Pending and Cleared (REQ-13.05), where it was a date noted on a pending cheque. REQ-1.19 and open question 1 marked answered by REQ-13.04. |

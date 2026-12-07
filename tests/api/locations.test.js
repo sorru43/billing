@@ -371,7 +371,7 @@ describe('product import', () => {
   };
   const idOf = async (name) => (await srv.db.query(`SELECT id FROM products WHERE name = $1`, [name])).rows[0]?.id;
 
-  test('stock in the file is a count at the default receive location; a preview moves nothing', async () => {
+  test('the file sets opening stock at the default receive location and never changes the stock of a product that exists; a preview moves nothing', async () => {
     const wh = await location();
     expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: wh.id }), 200);
     try {
