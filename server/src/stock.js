@@ -26,6 +26,21 @@ export const REASON_NAMES = {
   adjustment: 'Adjustment',
 };
 
+// Why a count changed stock by hand (REQ-15.02). The admin edits the list in Settings; until then it is
+// this one. A movement keeps the reason's name as it was when saved and its key, so a reason renamed or
+// removed later still reads right in the history.
+export const DEFAULT_ADJUST_REASONS = [
+  { key: 'count_correction', name: 'Count correction' },
+  { key: 'damaged', name: 'Damaged' },
+  { key: 'expired', name: 'Expired' },
+  { key: 'theft', name: 'Theft' },
+  { key: 'other', name: 'Other' },
+];
+export async function adjustReasons(db = null) {
+  const saved = (await getSetting('adjust_reasons', db)).reasons;
+  return Array.isArray(saved) && saved.length ? saved : DEFAULT_ADJUST_REASONS;
+}
+
 // Units of these products held at locations other than `own` (a count below zero counts too). Staff tied
 // to a location may not delete stock they can't see.
 export async function unitsElsewhere(db, productIds, own) {
@@ -47,8 +62,9 @@ export async function stockAt(client, productId, locationId) {
 // location: always in that order, so callers that lock several products sorted by id never deadlock.
 // Callers check availability first and say what is allowed with allowNegative (out-of-stock selling,
 // sales only); this refuses anything else rather than let a location go below zero.
+// adjustReason ({ key, name }): the reason picked for a count, kept beside its note.
 // Returns the location's new quantity, or null when the product no longer exists.
-export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false, note = '' }) {
+export async function moveStock(client, { productId, locationId, delta, reason, ref = {}, userId = null, allowNegative = false, note = '', adjustReason = null }) {
   if (!delta) return null;
   const product = (await client.query(`SELECT name FROM products WHERE id = $1 FOR UPDATE`, [productId])).rows[0];
   if (!product) return null;
@@ -59,9 +75,11 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
   await client.query(`UPDATE product_stock SET quantity = $1, updated_at = now() WHERE product_id = $2 AND location_id = $3`, [after, productId, locationId]);
   await client.query(`UPDATE products SET quantity = quantity + $1, updated_at = now() WHERE id = $2`, [delta, productId]);
   await client.query(
-    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId, note],
+    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id, note,
+                                  adjust_reason, adjust_reason_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [productId, product.name, locationId, delta, after, reason, ref.type || '', ref.id || null, ref.number || '', userId, note,
+      adjustReason?.name || '', adjustReason?.key || ''],
   );
   return after;
 }
@@ -81,8 +99,8 @@ export async function setTotalStock(client, { productId, locationId, quantity, r
   return moveStock(client, { productId, locationId, delta: quantity - product.quantity, reason, ref, userId, allowNegative: true });
 }
 
-// The product and matrix forms never change an existing product's stock: an adjustment is a signed
-// change with a reason (REQ-8.13).
+// The product and matrix forms never change an existing product's stock: that takes a count with a
+// reason and a note (REQ-8.13, REQ-15.02).
 export const FORM_CHANGE_REFUSED = "Change stock with Adjust stock on the product's stock page";
 
 // ---- which location ---------------------------------------------------------------------------------

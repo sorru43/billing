@@ -217,7 +217,7 @@ describe('reports for someone who does not see prices', () => {
     const here = await fx.staff(admin, srv.url, { stock_adjustments: { create: true } });
     await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [wh2.id, here.username]);
     expectStatus(await admin.post('/transfers', { fromLocationId: wh1.id, toLocationId: wh2.id, items: [{ productId: p.id, quantity: 4 }] }), 201);
-    expectStatus(await here.post('/stock/adjust', { productId: p.id, locationId: wh2.id, change: -1, reason: 'Broken' }), 201);
+    expectStatus(await here.post('/stock/count', { lines: [{ productId: p.id, locationId: wh2.id, count: 3, seen: 4, reasonKey: 'damaged', note: 'Broken' }] }), 201);
     const elsewhere = await fx.staff(admin, srv.url, { transfers: { view: true, create: true } });
     expectStatus(await elsewhere.post('/transfers', { fromLocationId: wh1.id, toLocationId: main.id, items: [{ productId: p.id, quantity: 1 }] }), 201);
     const idOf = async (api) => (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [api.username])).rows[0].id;

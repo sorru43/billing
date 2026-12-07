@@ -33,13 +33,13 @@ export async function locationManager(admin, base, loc, extra = {}) {
   return a;
 }
 
-// Counts `n` of a product at a location: one adjustment by the difference, the only way stock changes on
-// an existing product (needs Stock adjustments, which the admin holds).
-export async function countAt(api, productId, locationId, n, reason = 'Stock count') {
+// Counts `n` of a product at a location: the only way stock changes by hand on an existing product (needs
+// Stock adjustments, which the admin holds). Returns the count's answer, or undefined when nothing differs.
+export async function countAt(api, productId, locationId, n, note = 'Stock count', reasonKey = 'count_correction') {
   const stock = expectStatus(await api.get(`/products/${productId}/stock`), 200, 'product stock').data;
   const now = stock.locations.find((l) => l.locationId === locationId)?.quantity ?? 0;
-  if (n === now) return;
-  expectStatus(await api.post('/stock/adjust', { productId, locationId, change: n - now, reason }), 201, 'count by adjustment');
+  if (n === now) return undefined;
+  return expectStatus(await api.post('/stock/count', { lines: [{ productId, locationId, count: n, seen: now, reasonKey, note }] }), 201, 'count').data.lines[0];
 }
 
 export async function customer(api, { name = uniq('Customer'), email = '' } = {}) {

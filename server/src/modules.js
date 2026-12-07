@@ -38,10 +38,10 @@ export const MODULE_GROUPS = [
       { slug: 'stock_locations', moduleName: 'Stock by location', actions: ['view'], note: 'The products × locations grid and its Excel export.' },
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
-      // Correcting a location's count (damaged, lost, found), always with a reason. No existing role has it.
       // Client changes of 8 Dec (REQ-18.01): location cards with their goods and value.
       { slug: 'inventory', moduleName: 'Inventory', actions: ['view'], note: 'The Inventory page. Cost values also need See cost prices.' },
-      { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: "Add or take off stock at a location from the product page, with a reason. It can't go below zero." },
+      // Changing a location's count by hand (damaged, lost, found), always with a reason and a note. No existing role has it.
+      { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: 'Count stock at a location (Stock by Location, a stock take, the product page), with a reason and a note.' },
     ],
   },
   {

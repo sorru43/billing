@@ -154,7 +154,7 @@ async function stockMovementReport(b, req) {
       date: time(new Date(m.created_at)),
       product: m.product_name,
       location: m.location_name,
-      reason: REASON_NAMES[m.reason] || m.reason,
+      reason: (REASON_NAMES[m.reason] || m.reason) + (m.adjust_reason ? `: ${m.adjust_reason}` : ''),
       reference: m.ref_number || '',
       in: m.delta > 0 ? m.delta : '',
       out: m.delta < 0 ? -m.delta : '',

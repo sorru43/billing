@@ -1,6 +1,6 @@
-// Module 8 stock adjustments and the product page's stock: a signed change at one location with a
-// reason, never below zero (also two at once), the Stock adjustments right, a product's stock per
-// location with its low-stock alert, and the movement history with paging and filters.
+// Module 8 the product page's stock: a product's stock per location with its low-stock alert, the
+// quantity the forms never change, and the movement history with paging and filters. Changing a count
+// by hand is in stock-count.test.js.
 // Own database billing_autotest_stock_adjust, port 3746.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,13 +34,11 @@ const product = async (n, loc, extra = {}) => {
 const at = async (p, loc) =>
   (await srv.db.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [p.id, loc.id])).rows[0]?.quantity ?? 0;
 const total = async (p) => (await srv.db.query(`SELECT quantity FROM products WHERE id = $1`, [p.id])).rows[0].quantity;
-const adjust = (api, p, loc, change, reason = 'Stock count') => api.post('/stock/adjust', { productId: p.id, locationId: loc.id, change, reason });
-// the adjustments a test made, not the count that set the product up
-const adjustments = async (p) => (await srv.db.query(
-  `SELECT location_id, delta, balance_after, note, user_id FROM stock_movements
-    WHERE product_id = $1 AND reason = 'adjustment' AND ref_type = 'adjustment' AND note <> '${SETUP}' ORDER BY balance_after`,
-  [p.id],
-)).rows;
+// a count that differs from the stock by `change`
+const adjust = async (api, p, loc, change, note = 'Stock count') => {
+  const now = await at(p, loc);
+  return api.post('/stock/count', { lines: [{ productId: p.id, locationId: loc.id, count: now + change, seen: now, reasonKey: 'count_correction', note }] });
+};
 
 before(async () => {
   srv = await startServer({ name: 'billing_autotest_stock_adjust', port: 3746 });
@@ -54,105 +52,7 @@ after(async () => {
   await srv?.stop();
 });
 
-describe('adjusting stock', () => {
-  test('a change at one location moves that location and the total, and records the reason and who', async () => {
-    const p = await product(10, wh);
-    const r = expectStatus(await adjust(admin, p, wh, -3, '  Damaged in the van  '), 201, 'take off');
-    assert.equal(r.message, `${p.name} at Adj Warehouse: 10 → 7`);
-    assert.deepEqual(r.data, { productId: p.id, locationId: wh.id, locationName: 'Adj Warehouse', before: 10, quantity: 7, total: 7 });
-    expectStatus(await adjust(admin, p, shop, 4, 'Found in the back room'), 201, 'add at a location it never had');
-    assert.equal(await at(p, wh), 7);
-    assert.equal(await at(p, shop), 4);
-    assert.equal(await total(p), 11);
-    const adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
-    assert.deepEqual((await adjustments(p)).map((m) => [m.location_id, m.delta, m.balance_after, m.note, m.user_id]), [
-      [shop.id, 4, 4, 'Found in the back room', adminId],
-      [wh.id, -3, 7, 'Damaged in the van', adminId],
-    ]);
-  });
-
-  test('an adjustment that would go below zero is refused and nothing changes', async () => {
-    const p = await product(2, wh);
-    const r = await adjust(admin, p, wh, -3, 'Lost');
-    assert.equal(r.status, 422);
-    assert.equal(r.body.errors.change, `Only 2 of "${p.name}" at Adj Warehouse: the stock can't go below zero`);
-    assert.equal((await adjust(admin, p, shop, -1, 'Lost')).status, 422, 'none at the shop');
-    expectStatus(await adjust(admin, p, wh, -2, 'Lost'), 201, 'down to exactly zero');
-    assert.equal(await at(p, wh), 0);
-    assert.equal(await total(p), 0);
-    assert.equal((await adjustments(p)).length, 1);
-  });
-
-  test('a missing reason, a zero or fractional change, an unknown product or a turned-off location are refused', async () => {
-    const p = await product(5, wh);
-    const noReason = await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change: 1 });
-    assert.equal(noReason.status, 422);
-    assert.equal(noReason.body.errors.reason, 'Say why the stock changes');
-    assert.equal((await adjust(admin, p, wh, 1, '   ')).body.errors.reason, 'Say why the stock changes');
-    assert.equal((await adjust(admin, p, wh, 0)).body.errors.change, 'Type how many to add (+) or take off (−)');
-    assert.equal((await adjust(admin, p, wh, 1.5)).body.errors.change, 'Whole numbers only');
-    assert.equal((await admin.post('/stock/adjust', { locationId: wh.id, change: 1, reason: 'x' })).body.errors.productId, 'Select a product');
-    assert.equal((await adjust(admin, { id: '00000000-0000-4000-8000-000000000000' }, wh, 1)).status, 404);
-    const closed = await location({ name: 'Adj Closed' });
-    expectStatus(await admin.put(`/locations/${closed.id}`, { code: closed.code, name: closed.name, type: 'warehouse', status: false }), 200, 'turn off');
-    assert.equal((await adjust(admin, p, closed, 1)).body.errors.locationId, 'Choose a location that is turned on');
-    assert.equal(await at(p, wh), 5);
-    assert.deepEqual(await adjustments(p), []);
-  });
-
-  test('a change that is not a number or a whole number as text (true, "", "3 boxes") is refused; "-2" as text counts', async () => {
-    const p = await product(5, wh);
-    for (const change of [true, false, '', '3 boxes', '1.5', null, [2], { n: 1 }]) {
-      const r = await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change, reason: 'Count' });
-      assert.equal(r.status, 422, `${JSON.stringify(change)} is refused`);
-      assert.ok(r.body.errors.change, JSON.stringify(change));
-    }
-    assert.equal(await at(p, wh), 5, 'true was not taken as +1');
-    expectStatus(await admin.post('/stock/adjust', { productId: p.id, locationId: wh.id, change: '-2', reason: 'Count' }), 201);
-    assert.equal(await at(p, wh), 3);
-  });
-
-  test('two adjustments taking the last units at the same time: one goes through, the other is refused', async () => {
-    const p = await product(5, wh);
-    const results = await Promise.all([adjust(admin, p, wh, -4, 'Broken'), adjust(admin, p, wh, -4, 'Broken')]);
-    assert.deepEqual(results.map((x) => x.status).sort(), [201, 422]);
-    assert.equal(await at(p, wh), 1);
-    assert.equal(await total(p), 1);
-    assert.equal((await adjustments(p)).length, 1);
-  });
-
-  test('two additions at the same time both count, each with its own balance', async () => {
-    const p = await product(5, wh);
-    const results = await Promise.all([adjust(admin, p, wh, 2, 'Found'), adjust(admin, p, wh, 3, 'Found')]);
-    assert.deepEqual(results.map((x) => x.status), [201, 201]);
-    assert.equal(await at(p, wh), 10);
-    const balances = (await adjustments(p)).map((m) => [m.delta, m.balance_after]);
-    const either = [[[2, 7], [3, 10]], [[3, 8], [2, 10]]];
-    assert.ok(either.some((b) => JSON.stringify(b) === JSON.stringify(balances)), `one after the other: ${JSON.stringify(balances)}`);
-  });
-});
-
 describe('who may adjust', () => {
-  test('needs Stock adjustments; no existing role has it; staff tied to a location adjust only there', async () => {
-    const p = await product(10, wh);
-    const editor = await fx.staff(admin, srv.url, { products: { view: true, create: true, edit: true, delete: true }, locations: { view: true, create: true, edit: true, delete: true } });
-    const r = await adjust(editor, p, wh, -1);
-    assert.equal(r.status, 403);
-    assert.equal(r.message, 'You do not have permission to do this');
-    const held = (await srv.db.query(`SELECT count(*)::int n FROM role_permissions WHERE module_slug = 'stock_adjustments'`)).rows[0].n;
-    assert.equal(held, 0, 'no role was given the new right');
-
-    const adjuster = await fx.staff(admin, srv.url, { stock_adjustments: { create: true } });
-    expectStatus(await adjust(adjuster, p, wh, -1, 'Count'), 201, 'with the right');
-    await srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [shop.id, adjuster.username]);
-    const elsewhere = await adjust(adjuster, p, wh, -1, 'Count');
-    assert.equal(elsewhere.status, 403);
-    assert.equal(elsewhere.message, 'You can only adjust stock at your own location');
-    expectStatus(await adjust(adjuster, p, shop, 2, 'Count'), 201, 'own location');
-    assert.equal(await at(p, wh), 9);
-    assert.equal(await at(p, shop), 2);
-  });
-
   test('the Role Permissions screen lists Stock adjustments with Create only', async () => {
     const groups = (await admin.get('/roles/modules')).data;
     const row = groups.flatMap((g) => g.children).find((c) => c.slug === 'stock_adjustments');
