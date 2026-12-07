@@ -21,6 +21,7 @@ const levelLabel = (v) => PRICE_LEVELS.find((l) => l.value === v)?.label || v;
 const EMPTY = {
   name: '', company: '', email: '', phone: '', address: '', taxNumber: '', priceLevel: 'selling', notes: '', status: true,
   creditLimitType: 'none', creditLimitValue: null,
+  balanceEmails: true,
   licences: [],
 };
 const LIMIT_TYPES = [
@@ -665,6 +666,13 @@ export default function Customers() {
             <div className="flex items-center gap-3">
               <span className="text-sm font-medium text-gray-600">Status</span>
               <Toggle name="c-status" checked={editing.status} onChange={(v) => setEditing((c) => ({ ...c, status: v }))} />
+            </div>
+            <div className="flex items-center gap-3" data-testid="balance-emails">
+              <span className="text-sm font-medium text-gray-600">Balance emails</span>
+              <Toggle name="c-balance-emails" checked={editing.balanceEmails !== false} onChange={(v) => setEditing((c) => ({ ...c, balanceEmails: v }))} />
+              <span className="text-xs text-gray-500">
+                {editing.balanceEmails === false ? 'This customer gets no balance emails.' : 'Sent to the email above when the shop has them turned on in Settings.'}
+              </span>
             </div>
             <div className="flex justify-end gap-2">
               <CancelButton onClick={() => setEditing(null)} />
