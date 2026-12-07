@@ -539,8 +539,10 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   // Deleting turns the customer's invoices into walk-in invoices, so a customer who still owes money
   // (or has money on account) would lose that balance. Those are refused; turning them off keeps it.
+  // An invoice waiting for a price approval becomes their bill when it is approved, so it holds them too.
   const open = (await query(
     `SELECT c.credit_balance,
+            (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status = 'pending_approval') AS held,
             (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS n,
             (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS owed,
             (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj,
@@ -548,6 +550,9 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
        FROM customers c WHERE c.id = $1`,
     [req.params.id],
   )).rows[0];
+  if (open?.held > 0) {
+    return fail(res, 409, `This customer has ${open.held === 1 ? 'an invoice' : `${open.held} invoices`} waiting for approval. Approve or reject ${open.held === 1 ? 'it' : 'them'} first, or turn the customer off instead of deleting.`);
+  }
   if (open && (open.n > 0 || Number(open.credit_balance) > 0 || Number(open.adj) > 0 || open.pending > 0)) {
     // someone who doesn't see prices is told why, without the amounts (as on a vendor delete)
     if (!seesPrices(req)) return fail(res, 409, 'This customer still has unpaid invoices or money on account. Ask office staff, or turn the customer off instead of deleting.');

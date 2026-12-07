@@ -120,6 +120,10 @@ async function decideInvoice(client, req, id, invoiceId, b, rules) {
   const a = (await client.query(`SELECT * FROM price_approvals WHERE id = $1 FOR UPDATE`, [id])).rows[0];
   if (!inv || !a) return { status: 404, message: 'Request not found' };
   if (a.status !== 'requested' || inv.status !== 'pending_approval') return ALREADY(a);
+  // asked for a saved customer who is gone since: approving would make a bill on nobody's account
+  if (b.approve && a.customer_id && !inv.customer_id) {
+    return { status: 409, message: `${a.customer_name || 'The customer'} was deleted since this was asked for, so the invoice can't be approved: reject it` };
+  }
   const own = ownLocation(req);
   if (own && (inv.location_id || (await defaultLocationId(client))) !== own) {
     return { status: 403, message: 'This invoice was made at another location: an approver there or an admin decides it' };

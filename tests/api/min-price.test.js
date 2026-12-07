@@ -494,6 +494,33 @@ describe('Pending approval: invoices', () => {
     assert.deepEqual([view.approval.status, view.approval.decisionNote], ['rejected', 'Too low']);
   });
 
+  test('a customer with an invoice waiting for approval is not deleted; once it is decided they can be', async () => {
+    const c = await fx.customer(admin);
+    const inv = expectStatus(await seller.post('/invoices', { ...draft([line(widget, 9, 2)], { belowMinimum: { pending: true, note: 'Deal' } }), customerId: c.id, customerName: c.name }), 201, 'held').data;
+    const clerk = await fx.staff(admin, srv.url, { customers: { view: true, delete: true } });
+    for (const api of [admin, clerk]) {
+      const r = await api.del(`/customers/${c.id}`);
+      assert.equal(r.status, 409);
+      assert.match(r.message, /has an invoice waiting for approval\. Approve or reject it first/);
+    }
+    const mine = await requestFor(inv.id);
+    expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: false, note: 'No' }), 200, 'reject');
+    expectStatus(await admin.del(`/customers/${c.id}`), 200, 'delete after the rejection');
+  });
+
+  test('an invoice whose customer is gone since it was held is rejected, not approved', async () => {
+    const c = await fx.customer(admin);
+    const inv = expectStatus(await seller.post('/invoices', { ...draft([line(widget, 9, 2)], { belowMinimum: { pending: true, note: 'Deal' } }), customerId: c.id, customerName: c.name }), 201, 'held').data;
+    // as a delete from before the guard left it
+    await srv.db.query(`UPDATE invoices SET customer_id = NULL WHERE id = $1`, [inv.id]);
+    const mine = await requestFor(inv.id);
+    const r = await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine' });
+    assert.equal(r.status, 409);
+    assert.match(r.message, /was deleted since this was asked for/);
+    assert.equal((await invoiceRow(inv.id)).status, 'pending_approval');
+    expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: false, note: 'Customer gone' }), 200, 'reject');
+  });
+
   test('approve and reject sent together: one wins, the other is told it was decided, and the stock moves once', async () => {
     for (let i = 0; i < 3; i++) {
       const before = await stockOf(widget);
