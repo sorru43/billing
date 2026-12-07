@@ -25,6 +25,64 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **One branch per point**, each with its own tests, stacked in the order the sections are numbered so each pull request shows only its own change.
 
+## 2026-12-08 · Staff pay (REQ-12)
+
+**Asked for** in client feedback point 2 (answers 2a–2j): hourly staff beside the weekly ones, a new monthly salary, daily marking as a switch, pay-out from the marked hours, overtime, a break deduction and rounding.
+
+**Pay type and amounts.** `staff` gets `pay_type` (hourly, weekly, monthly; everyone so far stays weekly through the column default), `hourly_rate`, `monthly_salary` beside `weekly_salary`, `auto_salary`, `shift_from`, `shift_to` and `break_minutes`. The form asks for the amount of the chosen type only; the amounts of the other types are kept, so switching back needs no retyping. Staff edit sets them, as it set the weekly salary. Rejected: one amount column read by pay type, which loses the old amount on every switch.
+
+**Settings key `staff_pay`**, with these defaults: daily marking off, overtime after 40 hours a week at 1.5, break deduction off (30 minutes off shifts longer than 6 hours once on), rounding off. Overtime has no switch of its own: a multiplier of 1 pays overtime at the normal rate. The 40 × 1.5 default is a common rule, not one the client gave, and is an open question for the owner. Anyone signed in reads the settings; Settings edit changes them, and staff tied to a location never do, like every setting.
+
+**A marked day is one row** (`staff_days`: staff member, day, present, From, To, the expense that paid it). The times are kept as typed, on the store's clock; the hours are worked out from them whenever they are shown or paid, with the Settings of that moment. So a change of rounding or break rule changes what unpaid days come to and never what was already paid, which is the amount of the expense. Rejected: storing the minutes at marking time, which would leave days marked before a settings change on the old rule with nothing on screen to say so.
+
+**Hours are clock hours.** A shift is the time from From to To on the clock; To earlier than From ends the next day, and the shift belongs to the day it starts (REQ-12.06). The night the clocks change counts like any other: 22:00 to 06:00 is 8 hours. Rejected: real elapsed time, which pays 7 or 9 hours for the same marked shift twice a year and would surprise whoever marked it. From and To the same is refused rather than read as a 24-hour shift: it is far more likely a slip than a shift.
+
+**Order of the rules, per shift:** round first (to the nearest 15 or 30 minutes, a half up), then take the break off, and only when the rounded shift is strictly longer than the hours set (6 h keeps all, 6 h 01 loses the break). A staff member's own break length replaces the Settings' one (0: none); blank uses the Settings'. Rejected: break first then rounding, which could round a deducted break back in.
+
+**Overtime is counted per salary week** (the week of Settings → Expenses), through the whole week in day order, whichever dates are picked for the pay-out and whether a day is already paid or not. So paying Monday to Wednesday and then Thursday to Friday pays the same overtime hours as paying the week in one go, and paying only the Friday of a 45-hour week pays its 5 overtime hours. Pay is cents(regular minutes × rate / 60) + cents(overtime minutes × rate × multiplier / 60), each rounded half up; the rate is the staff member's rate when the pay-out is made. Rejected: counting only the days inside the dates picked, which lets a week split in two escape overtime.
+
+**A pay-out is one paid expense** in the Salaries category with the staff member, their location, the method, date and reference given, and no period (`period_start` NULL). That keeps it clear of the one-entry-per-period index of the automatic salaries, so any number of pay-outs can follow each other, and it means deleting it in Expenses really deletes it (an automatic entry is only cancelled). Deleting frees its days (`ON DELETE SET NULL`), which can then be changed and paid again. Its note says what the hours came to ("40.00 h at 20.00 + 5.00 h overtime ×1.5 = 950.00"), so a changed amount can be read against it. The screen sends the total it showed; when the hours no longer come to it the pay-out is refused (409) and the screen shows the new total. The staff row is locked for the pay-out, so two at once pay the days once. A paid day can't be marked again (409). Rejected: saving the pay-out as Due to be paid later from Expenses; the answer says the person "just pays the amount".
+
+**Who.** Seeing the day needs `staff_attendance` view, marking needs edit. The rate, the expense number of a paid day and the pay-out itself also need Staff view: salary amounts are only for roles with it (REQ-2.11), and a pay-out shows the rate and saves a salary. So a shift supervisor can be given marking alone. Expenses create is not asked for (open question). Someone tied to a location sees, marks and pays only staff who work there; staff with no location ("Whole business") are for office staff. A Location Manager never gets any of it: the routes are refused whole (`noMoney`) and the row is a money row.
+
+**With daily marking off** the Staff Hours page says so and nothing is marked or paid out there; hourly staff are paid by adding a salary expense by hand, as the answer says (2c). Days marked before it was switched off are kept and can be paid once it is on again.
+
+**Monthly salaries** come from the same job as the weekly ones: one Due entry per monthly staff member and calendar month, dated the month's last day, made as soon as the month starts so it shows in what is coming. Someone who works any day of the month gets the whole month, as a weekly staff member gets the whole week they start or leave in; pro-rating is an open question. "Automatic salary entries" off stops the job for that person; entries already made stay.
+
+**Changing pay type never pays a day twice.** The job makes no entry for a period that any salary entry of that person already reaches into. After Weekly to Monthly the first monthly entry is therefore for the first month no weekly entry touches, and the days in between are paid by hand; the same holds the other way round, and a pay-out or a salary recorded by hand in the month holds that month's entry back as it does for a week. Rejected: a part-month entry for the gap, which needs a pro-rating rule the client has not given.
+
+## 2026-12-08 · Search-only invoices and customers for staff (REQ-14.01 to 14.06)
+
+**Asked for** in the client's points 4 and 5: staff get a search bar on Invoices and Customers and no list; matches show from 5 characters; the search takes phone, name, address and invoice number, and a phone however it is typed; locked invoices are found only this way; the Customers list loses Invoices Total and Paid. The admin and roles with "See full invoice and customer lists" (`full_lists`) keep both lists as they are.
+
+**The server holds to it, the screen only follows.** `GET /invoices` and `GET /customers` answer with no rows and a total of 0 for someone without the right until the search is long enough, whatever page, tab or filter is asked for (`listSearch.js`). The pages show "Search to find an invoice / a customer" in place of the table until then, and the same table and paging as before once there are matches.
+
+**Five letters or digits, not five characters.** Spaces and punctuation are not counted. Counting every character lets "(1) -" or "+1 ()" pass as a search and match nearly every phone, which is the list by another road. The prompt says "at least 5 letters or digits". REQ-14.03 is reworded to match. This leaves a customer whose whole name is under five letters ("Li Wu") to be found by phone, address or invoice number; see the open questions.
+
+**What the search matches.** Customers: name, company, email, address, and phone. Invoices: the number and the Bill To block kept on the invoice (name, address, phone), so walk-in invoices are found too; the email as well for those who can open past invoices. A cashier locked out of past invoices is not matched on the email, since a locked row does not show it and a match would confirm it. Everyone gets the wider search, with or without the right: an admin searching a phone number should find it too.
+
+**Phone numbers.** The phone is kept a second time as digits only, without the leading 1 of an 11-digit number: generated columns `customers.phone_digits` and `invoices.customer_phone_digits`, so they can never drift from the phone and need no backfill. A search made only of digits and phone punctuation is reduced to its digits and looked for anywhere in that column; when it starts with 1, the rest is also tried as the start of the number, so "15551234567" and "1 (555) 123" both find "+1 (555) 123-4567". A trigram index on each column makes "these digits anywhere" an index lookup; if the database user may not add `pg_trgm` the migration skips the index and the search still works, only by reading the column. Rejected: an expression index alone, which serves a match from the first digit but not the last seven digits a customer usually gives; and stripping the phone on every query with no index.
+
+**Locked invoices.** Nothing in the lock changes (`invoiceAccess.js`). A cashier without "See past invoices" and without the right now gets no rows before searching; a search returns the invoices they hold an open window for in full and the rest as number and customer with Request access, exactly as the list did. With the right and without "See past invoices" the locked rows are listed as before. An invoice the cashier just made is found by search like any other; it is also still on screen after saving.
+
+**Invoices Total and Paid.** Without the right the list's `totals` carry no `total`, `paid` or `invoiceCount`, and the two columns are gone. Owed, Credit Used, Update Balance and the rest stay. The balance lookup behind the Update Balance box (`GET /customers/:id/balance`) leaves the same three out, and the box shows Total Owed alone: it opens from the list row and would otherwise show the two figures one click away. The right decides it together with the Location Manager rule, which still takes all money off the list.
+
+**Other places that list invoices or customers**, each looked at for whether it hands search-only staff the list:
+
+| Where | Decision |
+|---|---|
+| Customer export (`GET /customers/export`, the Export button, Import / Export) | Refused (403) without the right: it is the whole list in a file. The button and the export card are hidden. Import still works. |
+| New Invoice's customer picker (`GET /customers/options`) | No customers before a search, where it used to offer the first 20 by name. Any search works, however short: billing a customer called Raj can't wait for five letters. It answers 20 names at most and never carried totals. It matches phone digits and address now too. |
+| Dashboard, Recent Invoices | Left out without the right: the five latest invoices are a list. The invoice count and totals stay, being figures. |
+| Dashboard, licences expiring | Kept: the customers whose licence is running out, which staff need in order to act on it. |
+| A customer's own page (`/statement`) | Kept. It is one customer, reached from a search result, and lists that customer's invoices by the Unpaid / Paid rights as before. |
+| Reports (Sales, Unpaid, Paid, Cheque register), Payment History, Pending Payments | Kept. Each has its own right, given on purpose by the admin, and is a record of money, not the invoice or customer list. |
+| Returns: find an invoice | Kept: it takes the exact invoice number. |
+
+**Location.** Staff tied to a location are search-only like anyone else and find what untied staff find; the invoice and customer lists were never narrowed by location. A Location Manager is still refused invoices whole, and given Customers still gets no money on it, searching or listing.
+
+**Existing roles** start without the right (REQ-14.01), so after the deploy every staff role is search-only until the admin ticks it.
+
 ## 2026-12-08 · Customer balance email (REQ-19.01 to 19.06)
 
 **Asked for** in the client's point 11: an automatic email to the customer when they are billed, when their balance changes (a cancel, a credit note or return, a refund) and for payments ("Payment received $X. Balance owed $Y.", "Payment of $X returned. Balance owed $Y."), amounts only, after a short delay, with a switch for the shop and an opt-out per customer.

@@ -18,6 +18,7 @@ import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
+import { mustSearchMore, phoneMatchSql } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
@@ -305,6 +306,9 @@ async function nextNumber(client, peek) {
 
 r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
+  // Search-only staff get no invoices until they have typed enough (listSearch.js); a locked invoice
+  // reaches them only as a search result, where they ask for access.
+  if (mustSearchMore(req, search)) return ok(res, { invoices: [], pagination: pagination(0, page, limit) });
   // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
   // cancelled, or pending = any invoice with a cheque / wire waiting to clear. A cancelled invoice was
   // unpaid, so it is listed for those who see unpaid ones.
@@ -317,10 +321,18 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   const pendingOnly = tab === 'pending'
     ? ` AND EXISTS (SELECT 1 FROM customer_payments pp WHERE pp.invoice_id = i.id AND pp.status = 'pending')`
     : '';
-  if (seesAllInvoices(req)) {
-    const where = `WHERE i.status = ANY($1::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_email ILIKE $2)' : ''}`;
-    const params = search ? [statuses, likeEscape(search)] : [statuses];
-    const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  const seesAll = seesAllInvoices(req);
+  const params = [statuses];
+  let where = `WHERE i.status = ANY($1::text[])${pendingOnly}`;
+  if (search) {
+    // the invoice's number and its Bill To block: name, address, and the phone as typed or as digits
+    // (listSearch.js); the email only for those who are shown it
+    params.push(likeEscape(search));
+    where += ` AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_address ILIKE $2 OR i.customer_phone ILIKE $2
+      ${seesAll ? 'OR i.customer_email ILIKE $2' : ''} OR ${phoneMatchSql('i.customer_phone_digits', search, params)})`;
+  }
+  const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  if (seesAll) {
     const { rows } = await query(
       `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL} FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
@@ -328,16 +340,10 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(await cancelFor(req)), pagination: pagination(total, page, limit) });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
-  const like = search ? likeEscape(search) : null;
-  const total = (await query(
-    `SELECT count(*)::int n FROM invoices i WHERE i.status = ANY($1::text[])${pendingOnly} ${search ? 'AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2)' : ''}`,
-    search ? [statuses, like] : [statuses],
-  )).rows[0].n;
-  const where = `WHERE i.status = ANY($2::text[])${pendingOnly}${search ? ' AND (i.invoice_number ILIKE $3 OR i.customer_name ILIKE $3)' : ''}`;
-  const params = search ? [req.user.id, statuses, like] : [req.user.id, statuses];
+  params.push(req.user.id);
   const { rows } = await query(
     `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL}, a.status AS access_status, (a.status = 'approved' AND a.view_until > now()) AS access_open
-       FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $1
+       FROM invoices i LEFT JOIN invoice_access a ON a.invoice_id = i.id AND a.user_id = $${params.length}
        ${PAYMENT_BADGE_JOIN}
        ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,

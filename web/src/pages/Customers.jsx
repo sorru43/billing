@@ -9,6 +9,7 @@ import {
   Avatar, CancelButton, ConfirmModal, DateInput, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls,
 } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { SearchFirst, searchTooShort } from '../components/SearchFirst.jsx';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, CUSTOMER_METHODS, ClearanceFields, MethodButtons, needsClearing, paymentSummary, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import { fileToCsv, downloadCustomersTemplate } from '../spreadsheet.js';
 
@@ -35,6 +36,8 @@ const btnCls =
 
 export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice }) {
   const money = useMoney();
+  // what the customer was invoiced and has paid in all is not sent without "See full invoice and customer lists"
+  const seesInvoiceTotals = useAuth().can('full_lists');
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [reference, setReference] = useState('');
@@ -107,15 +110,19 @@ export function UpdateBalanceModal({ isOpen, onClose, customer, onDone, invoice 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Receive Payment · ${customer.name}`}>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-3 gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200 text-center">
-          <div>
-            <p className="text-[11px] font-semibold uppercase text-gray-500">Invoices Total</p>
-            <p className="text-sm font-bold text-gray-900 mt-0.5">{money(totals.total || 0)}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase text-emerald-600">Total Paid</p>
-            <p className="text-sm font-bold text-emerald-600 mt-0.5">{money(totals.paid || 0)}</p>
-          </div>
+        <div className={`grid ${seesInvoiceTotals ? 'grid-cols-3' : 'grid-cols-1'} gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200 text-center`}>
+          {seesInvoiceTotals && (
+            <>
+              <div>
+                <p className="text-[11px] font-semibold uppercase text-gray-500">Invoices Total</p>
+                <p className="text-sm font-bold text-gray-900 mt-0.5">{money(totals.total || 0)}</p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase text-emerald-600">Total Paid</p>
+                <p className="text-sm font-bold text-emerald-600 mt-0.5">{money(totals.paid || 0)}</p>
+              </div>
+            </>
+          )}
           <div>
             <p className="text-[11px] font-semibold uppercase text-rose-600">Total Owed</p>
             <p className="text-lg font-bold text-rose-600 leading-tight">{fresh ? money(balance) : '…'}</p>
@@ -395,6 +402,10 @@ export default function Customers() {
   const navigate = useNavigate();
   const money = useMoney();
   const list = useList('/customers', 'customers', ['credit']);
+  // without "See full invoice and customer lists": nothing listed until enough is typed, and no
+  // Invoices Total / Paid columns (the server leaves them out)
+  const fullLists = can('full_lists');
+  const searchFirst = !fullLists && searchTooShort(list.search);
   const [editing, setEditing] = useState(null);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -411,7 +422,7 @@ export default function Customers() {
     can('customers', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing({ ...EMPTY, ...c, licences: undefined })) },
     can('customers', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
-  const headers = ['#', 'Customer', 'Contact', 'Price Level', ...(seesPrices ? ['Invoices Total', 'Paid', 'Owed', 'Credit Used', 'Update Balance'] : []), 'Status'];
+  const headers = ['#', 'Customer', 'Contact', 'Price Level', ...(seesPrices ? [...(fullLists ? ['Invoices Total', 'Paid'] : []), 'Owed', 'Credit Used', 'Update Balance'] : []), 'Status'];
   if (actions.length) headers.push('Actions');
   const set = (k) => (e) => setEditing((c) => ({ ...c, [k]: e.target.value }));
 
@@ -505,7 +516,7 @@ export default function Customers() {
   return (
     <div className="space-y-4">
       <PageHeader title="Customers" actionLabel={can('customers', 'create') && 'New Customer'} onAction={() => (setErrors({}), setEditing({ ...EMPTY }))}>
-        {can('import_export') && (
+        {can('import_export') && fullLists && (
           <a href="/api/customers/export" className={btnCls}>
           <FileSpreadsheet size={14} /> Export
         </a>
@@ -525,63 +536,70 @@ export default function Customers() {
           </select>
         )}
       </ListToolbar>
-      <Table headers={headers}>
-        {!list.loading &&
-          list.rows.map((c, i) => (
-            <Row
-              key={c.id}
-              index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
-              row={c}
-              columns={[
-                seesPrices ? (
-                  <Link to={`/admin/customers/${c.id}`} className="hover:underline">
-                    <Avatar name={c.name} sub={c.company} />
-                  </Link>
-                ) : <Avatar name={c.name} sub={c.company} />,
-                <span className="block">
-                  {c.email && <span className="block">{c.email}</span>}
-                  {c.phone && <span className="block text-xs">{c.phone}</span>}
-                  {!c.email && !c.phone && '-'}
-                </span>,
-                levelLabel(c.priceLevel),
-                ...(seesPrices ? [
-                  <span className="text-gray-950">
-                    {money(c.totals?.total || 0)}
-                    <span className="block text-xs text-gray-500">{c.totals?.invoiceCount || 0} invoices</span>
-                  </span>,
-                  <span className="text-emerald-700">{money(c.totals?.paid || 0)}</span>,
-                  <span className={c.totals?.balance > 0 ? 'text-red-600 font-semibold' : 'text-gray-500'}>{money(c.totals?.balance || 0)}</span>,
-                  <CreditUsed percent={c.creditUsedPercent} />,
-                  <div>
-                    {!canTakePayment ? (
-                      <span className={`text-xs font-medium ${c.totals?.balance > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{c.totals?.balance > 0 ? 'Owes' : 'Settled'}</span>
-                    ) : c.totals?.balance > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => setPayingCustomer(c)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-purple-600 hover:bg-gray-950 text-white shadow-sm cursor-pointer transition-colors whitespace-nowrap"
-                      >
-                        <CreditCard size={13} /> Update Balance
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setPayingCustomer(c)}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-gray-100 hover:bg-gray-200 text-gray-600 border border-gray-200 cursor-pointer transition-colors whitespace-nowrap"
-                      >
-                        <Check size={12} className="text-emerald-600" /> Settled
-                      </button>
-                    )}
-                  </div>,
-                ] : []),
-                <Toggle name={`cust-${c.id}`} checked={c.status} onChange={(v) => toggle(c, v)} disabled={!can('customers', 'edit')} />,
-              ]}
-              actions={actions}
-            />
-          ))}
-        <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No customers found." />
-      </Table>
-      <Pagination pagination={list.pagination} onPage={list.setPage} />
+      {searchFirst && <SearchFirst what="a customer" by="the name, phone, email or address" />}
+      {!searchFirst && (
+        <>
+          <Table headers={headers}>
+            {!list.loading &&
+              list.rows.map((c, i) => (
+                <Row
+                  key={c.id}
+                  index={(list.pagination.page - 1) * list.pagination.limit + i + 1}
+                  row={c}
+                  columns={[
+                    seesPrices ? (
+                      <Link to={`/admin/customers/${c.id}`} className="hover:underline">
+                        <Avatar name={c.name} sub={c.company} />
+                      </Link>
+                    ) : <Avatar name={c.name} sub={c.company} />,
+                    <span className="block">
+                      {c.email && <span className="block">{c.email}</span>}
+                      {c.phone && <span className="block text-xs">{c.phone}</span>}
+                      {!c.email && !c.phone && '-'}
+                    </span>,
+                    levelLabel(c.priceLevel),
+                    ...(seesPrices ? [
+                      ...(fullLists ? [
+                        <span className="text-gray-950">
+                          {money(c.totals?.total || 0)}
+                          <span className="block text-xs text-gray-500">{c.totals?.invoiceCount || 0} invoices</span>
+                        </span>,
+                        <span className="text-emerald-700">{money(c.totals?.paid || 0)}</span>,
+                      ] : []),
+                      <span className={c.totals?.balance > 0 ? 'text-red-600 font-semibold' : 'text-gray-500'}>{money(c.totals?.balance || 0)}</span>,
+                      <CreditUsed percent={c.creditUsedPercent} />,
+                      <div>
+                        {!canTakePayment ? (
+                          <span className={`text-xs font-medium ${c.totals?.balance > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{c.totals?.balance > 0 ? 'Owes' : 'Settled'}</span>
+                        ) : c.totals?.balance > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setPayingCustomer(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-purple-600 hover:bg-gray-950 text-white shadow-sm cursor-pointer transition-colors whitespace-nowrap"
+                          >
+                            <CreditCard size={13} /> Update Balance
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPayingCustomer(c)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded bg-gray-100 hover:bg-gray-200 text-gray-600 border border-gray-200 cursor-pointer transition-colors whitespace-nowrap"
+                          >
+                            <Check size={12} className="text-emerald-600" /> Settled
+                          </button>
+                        )}
+                      </div>,
+                    ] : []),
+                    <Toggle name={`cust-${c.id}`} checked={c.status} onChange={(v) => toggle(c, v)} disabled={!can('customers', 'edit')} />,
+                  ]}
+                  actions={actions}
+                />
+              ))}
+            <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No customers found." />
+          </Table>
+          <Pagination pagination={list.pagination} onPage={list.setPage} />
+        </>
+      )}
 
       <Modal isOpen={Boolean(editing)} onClose={() => setEditing(null)} title={editing?.id ? 'Edit Customer' : 'Add Customer'}>
         {editing && (

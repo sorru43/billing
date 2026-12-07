@@ -11,15 +11,14 @@ import zlib from 'node:zlib';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { getDocument, VerbosityLevel, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { ROOT, Api, ADMIN, ADMIN_URL, expectStatus, today, daysAgo } from '../lib/harness.js';
+import { ROOT, Api, ADMIN, ADMIN_URL, expectStatus, today, daysAgo, slotted } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
 import { pdfPages } from '../lib/pdf.js';
 import { solidPng } from '../lib/png.js';
 import { launch } from '../lib/browser.js';
 
 const pg = createRequire(path.join(ROOT, 'server', 'package.json'))('pg');
-const DB = 'billing_autotest_qa_wm';
-const PORT = 3781;
+const { name: DB, port: PORT } = slotted('billing_autotest_qa_wm', 3781);
 const BASE = `http://127.0.0.1:${PORT}`;
 const ARCHIVE = 'qa-wm-archive@test.local';
 const dbUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`);

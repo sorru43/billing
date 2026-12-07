@@ -9,6 +9,7 @@ import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { seesPrices } from '../locationScope.js';
+import { seesFullLists, mustSearchMore, phoneMatchSql, SEARCH_ONLY } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 
 const r = Router();
@@ -105,17 +106,28 @@ const canSeeBalance = (req) =>
 const canUpdateBalance = (req) => can(req, 'customers', 'edit') || can(req, 'invoices', 'edit') || can(req, 'invoices', 'create');
 
 const withoutCredit = ({ creditLimitType, creditLimitValue, ...rest }) => rest;
+// What a customer has been invoiced and has paid in all is for those who see the full lists (REQ-14.06):
+// left out of the list and of the balance its Update Balance box reads. What they owe stays.
+const withoutInvoiceTotals = ({ invoiceCount, total, paid, ...rest }) => rest;
+const totalsFor = (req) => (seesFullLists(req) ? totalsOut : (c) => withoutInvoiceTotals(totalsOut(c)));
+// A search on a saved customer (alias or table `t`): name, company, email, address, and the phone as
+// typed or as digits. $1 is the escaped search; the phone digits take the next places in `params`.
+const matchSql = (t, search, params) =>
+  `(${t}.name ILIKE $1 OR ${t}.company ILIKE $1 OR ${t}.email ILIKE $1 OR ${t}.phone ILIKE $1 OR ${t}.address ILIKE $1
+    OR ${phoneMatchSql(`${t}.phone_digits`, search, params)})`;
 
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
 // credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
 r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
+  // search-only staff get no customers until they have typed enough (listSearch.js)
+  if (mustSearchMore(req, search)) return ok(res, { customers: [], pagination: pagination(0, page, limit) });
   const conds = [];
   const params = [];
   if (search) {
     params.push(likeEscape(search));
-    conds.push('(c.name ILIKE $1 OR c.company ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1)');
+    conds.push(matchSql('c', search, params));
   }
   // how near a customer is to their credit limit is money: no filter or order by it without prices
   const near = req.query.credit === 'near' && seesPrices(req);
@@ -128,8 +140,9 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
     params,
   );
   // a Location Manager given Customers gets who they are, not what they owe or may owe
+  const totals = totalsFor(req);
   const shown = seesPrices(req)
-    ? (c) => ({ ...out(c), totals: totalsOut(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })
+    ? (c) => ({ ...out(c), totals: totals(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })
     : (c) => withoutCredit(out(c));
   ok(res, {
     customers: rows.map(shown),
@@ -138,12 +151,15 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
 }));
 
 // Picker on the invoice screen: invoice creators may search customers without the Customers module.
+// Search-only staff get no customers before they type: the first 20 by name would be a list. What they
+// type may be short, since billing a customer called Raj can't wait for five letters.
 r.get('/options', h(async (req, res) => {
   if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   const search = String(req.query.search || '').trim().slice(0, 100);
+  if (!search && !seesFullLists(req)) return ok(res, []);
   const params = search ? [likeEscape(search)] : [];
   const { rows } = await query(
-    `SELECT * FROM customers WHERE status = true ${search ? 'AND (name ILIKE $1 OR company ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1)' : ''}
+    `SELECT * FROM customers WHERE status = true ${search ? `AND ${matchSql('customers', search, params)}` : ''}
       ORDER BY name LIMIT 20`,
     params,
   );
@@ -184,6 +200,7 @@ function parseLicenceCell(cell, typeByName) {
 }
 
 r.get('/export', requirePerm('import_export', 'view'), requirePerm('customers', 'view'), h(async (req, res) => {
+  if (!seesFullLists(req)) return fail(res, 403, SEARCH_ONLY);
   const { rows } = await query(`SELECT * FROM customers ORDER BY name`);
   const held = new Map();
   for (const l of (await query(
@@ -429,7 +446,7 @@ r.get('/:id/balance', noMoney, h(async (req, res) => {
   if (!canSeeBalance(req)) return fail(res, 403, 'You do not have permission to view this balance');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Customer not found');
-  ok(res, { customer: out(rows[0]), totals: totalsOut(rows[0]) });
+  ok(res, { customer: out(rows[0]), totals: totalsFor(req)(rows[0]) });
 }));
 
 // Receive a payment: applied to the chosen invoice first (if any), then oldest unpaid

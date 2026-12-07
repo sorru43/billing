@@ -32,6 +32,7 @@ import { expireQuotations } from './quotes.js';
 import expenseRoutes from './routes/expenses.js';
 import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes } from './routes/expenseSetup.js';
 import { generateDueExpenses } from './expenses.js';
+import staffAttendanceRoutes from './routes/staffAttendance.js';
 import locationRoutes from './routes/locations.js';
 import transferRoutes from './routes/transfers.js';
 import productStockRoutes from './routes/productStock.js';
@@ -75,7 +76,7 @@ api.use('/auth', authRoutes);
 api.use('/branding', brandingRoutes); // public: logos
 api.use(requireAuth); // everything below needs a session
 // REQ-8.10: billing, payments and expenses are never a Location Manager's (modules.js MONEY_MODULES)
-api.use(['/invoices', '/rule-approvals', '/quotations', '/returns', '/payments', '/expenses', '/expense-categories', '/staff', '/recurring-expenses'], noMoney);
+api.use(['/invoices', '/rule-approvals', '/quotations', '/returns', '/payments', '/expenses', '/expense-categories', '/staff', '/staff-attendance', '/recurring-expenses'], noMoney);
 api.use('/dashboard', dashboardRoutes);
 api.use('/products', productRoutes);
 api.use('/barcode-list', barcodeListRoutes);
@@ -90,6 +91,7 @@ api.use('/quotations', quotationRoutes);
 api.use('/expenses', expenseRoutes);
 api.use('/expense-categories', expenseCategoryRoutes);
 api.use('/staff', staffRoutes);
+api.use('/staff-attendance', staffAttendanceRoutes);
 api.use('/recurring-expenses', recurringRoutes);
 api.use('/payments', paymentRoutes);
 api.use('/vendors', vendorRoutes);

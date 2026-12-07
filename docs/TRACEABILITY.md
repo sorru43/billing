@@ -221,17 +221,17 @@ Added on the owner's instruction of 2026-12-05. Tests are in `api/invoice-cancel
 
 | ID | Status | Where | Tests / gap |
 |---|---|---|---|
-| REQ-12.01 | Missing | | |
-| REQ-12.02 | Missing | | |
-| REQ-12.03 | Missing | | |
-| REQ-12.04 | Missing | | |
-| REQ-12.05 | Missing | | |
-| REQ-12.06 | Missing | | |
-| REQ-12.07 | Missing | | |
-| REQ-12.08 | Missing | | |
-| REQ-12.09 | Missing | | |
-| REQ-12.10 | Missing | | |
-| REQ-12.11 | Missing | | |
+| REQ-12.01 | Done | `migrate.js` (staff pay columns), `routes/expenseSetup.js` staff, `pages/Staff.jsx` | api/staff-pay "a staff member saved the old way is Weekly…"; "each pay type asks for its own amount"; "a changed pay type keeps the amounts of the other types"; "staff from before the change are Weekly with the salary they had"; ui/staff-pay "Staff form: an hourly staff member with a rate…" |
+| REQ-12.02 | Done | `routes/expenseSetup.js` staff | api/staff-pay "pay type and amount are set with Staff edit, not with Staff view alone" |
+| REQ-12.03 | Done | `routes/expenseSetup.js` staff, `pages/Staff.jsx` | api/staff-pay "preset hours need both times, a real clock time, and two different times…"; ui/staff-pay "Staff form: an hourly staff member with a rate, usual hours and their own break" |
+| REQ-12.04 | Done | `staffPay.js` staffPaySettings, `routes/settings.js` /staff-pay, `components/StaffPay.jsx` | api/staff-pay "starts with daily marking off…"; "with daily marking off the day view is empty and nothing can be marked or paid out; pay is recorded by hand"; "saves only the fields sent…"; ui/staff-pay "Staff Hours says daily marking is off until Settings → Staff pay turns it on" |
+| REQ-12.05 | Done | `routes/staffAttendance.js`, `pages/StaffAttendance.jsx` | api/staff-pay "Present fills in the preset hours; From and To can be changed; Absent clears them"; "without preset hours Present needs From and To"; "refuses a day that has not come…"; "the day view lists the hourly staff working that day…"; the "who may mark and pay out" tests (no right, view only, edit without Staff view, location-tied, Location Manager); ui/staff-pay "Staff Hours: Present fills in the usual hours…"; "a role that marks hours without Staff view…" |
+| REQ-12.06 | Done | `staffPay.js` shiftMinutes | api/staff-pay "a shift whose To is earlier than its From ends the next day and belongs to the day it starts"; "the nights the clocks change count by the clock…" |
+| REQ-12.07 | Done | `routes/staffAttendance.js` payout, `staffPay.js` payFor, `pages/StaffAttendance.jsx` | api/staff-pay "saves one paid salary expense for the staff member; the amount can be changed before saving"; "is refused when the hours no longer come to the total that was shown"; "a day paid out is not paid again and can no longer be changed"; "two pay-outs sent together pay the days once"; "deleting the pay-out expense frees its days…"; "edit with Staff view pays out, without any Expenses right"; ui/staff-pay "Pay out: the hours and total of the dates picked, a changed amount, then the day shows Paid" |
+| REQ-12.08 | Done | `expenses.js` bookSalaries, salaryMonth | api/staff-pay "a monthly staff member gets one due entry for the month…"; "a cancelled month is not made again"; "someone starting or leaving within the month gets the whole month…"; "hourly staff get no automatic entry…"; '"Automatic salary entries" off stops the weekly and the monthly entry…'; "after a switch from Weekly to Monthly…"; api/expenses "a $700/week staff member…"; ui/staff-pay "Staff form: a monthly salary is due this month; the automatic entries can be switched off" |
+| REQ-12.09 | Done | `staffPay.js` payFor | api/staff-pay "45 hours in a week at $20: 40 regular and 5 at 1.5 = $950.00"; "each week is counted on its own…"; "a week paid in two parts comes to the same as the week paid in one"; "days of the week outside the dates picked count towards the 40 hours"; "the threshold and the multiplier come from Settings…" |
+| REQ-12.10 | Done | `staffPay.js` shiftMinutes | api/staff-pay "the break comes off only a shift longer than the hours set: 6 h keeps all, 6 h 01 loses 30 minutes"; "a staff member's own break length replaces the Settings' one; 0 takes nothing off" |
+| REQ-12.11 | Done | `staffPay.js` shiftMinutes | api/staff-pay "rounding to 15 minutes…"; "rounding to 30 minutes…"; "a shift is rounded first, then the break is taken off" |
 
 ## 13. Pending payments and post-dated cheques
 
@@ -251,12 +251,12 @@ Added on the owner's instruction of 2026-12-05. Tests are in `api/invoice-cancel
 
 | ID | Status | Where | Tests / gap |
 |---|---|---|---|
-| REQ-14.01 | Missing | | |
-| REQ-14.02 | Missing | | |
-| REQ-14.03 | Missing | | |
-| REQ-14.04 | Missing | | |
-| REQ-14.05 | Missing | | |
-| REQ-14.06 | Missing | | |
+| REQ-14.01 | Done | `modules.js` `full_lists`; `listSearch.js` seesFullLists; `routes/invoices.js`, `routes/customers.js` GET /, /options, /export; `routes/dashboard.js`; `pages/Invoices.jsx`, `pages/Customers.jsx`, `pages/ImportExport.jsx` | api/staff-search "\"See full invoice and customer lists\" is a view-only row…"; "every invoice is listed without a search, and a short search works"; "every customer is listed with Invoices Total, the count and Paid"; "with the right and without \"See past invoices\", locked invoices are listed as before"; "giving a role the right turns its lists on…"; "the customer export is refused without the right…"; "the dashboard's recent invoices are left out without the right…"; "staff tied to a location with the right see the full lists". ui/staff-search "Invoices as admin: the full list straight away…"; "Customers as admin: the full list with Invoices Total and Paid, and Export"; "a role given \"See full invoice and customer lists\" gets both lists like the admin" |
+| REQ-14.02 | Done | `listSearch.js` mustSearchMore; `components/SearchFirst.jsx`; `pages/Invoices.jsx`, `pages/Customers.jsx`; `pages/InvoiceCreate.jsx` CustomerPicker | api/staff-search "the invoice list is empty with no search and with a short one…"; "the customer list is empty with no search and with a short one…"; "a page or a status tab asked for by hand gives nothing either"; "New Invoice's customer picker offers nobody before a search…"; "staff tied to a location are search-only like anyone else…"; "a Location Manager given Customers searches too…". ui/staff-search "Invoices as staff: a search bar and no list until five letters or digits are typed"; "Customers as staff: nothing listed before a search…"; "New Invoice as staff: the customer picker offers nobody before typing…" |
+| REQ-14.03 | Done | `listSearch.js` MIN_SEARCH; `routes/invoices.js` GET /; `routes/customers.js` matchSql; `components/SearchFirst.jsx` | api/staff-search "an invoice by its number, the customer name, the address and the phone"; "a customer by name, company, address and phone"; "the number of one invoice finds that invoice only…"; "spaces and punctuation are not counted…"; "the search finds by phone and address for them as well". ui/staff-search "Invoices as staff: a search bar and no list until five letters or digits are typed"; "Customers as staff: nothing listed before a search…" (by address) |
+| REQ-14.04 | Done | `migrate.js` `customers.phone_digits`, `invoices.customer_phone_digits` and their trigram indexes; `listSearch.js` phoneMatchSql | api/staff-search "\"+1 (555) 123-4567\", \"5551234567\" and \"15551234567\" find the same customer"; "and the same invoice"; "a phone saved with the country code and no formatting is found the same three ways"; "part of a number matches, with or without the country code in front…"; "the phone is kept as digits without the leading 1 of an 11-digit number"; "the digits are indexed…, and running the migration again changes nothing". ui/staff-search "Invoices as staff: a locked invoice is found by phone however it is typed…" |
+| REQ-14.05 | Done | `routes/invoices.js` GET / (with `invoiceAccess.js`, unchanged); `pages/Invoices.jsx` | api/staff-search "a cashier without \"See past invoices\" gets no invoices before searching"; "a search shows the locked invoice as number and customer only, and they ask for access from there"; "the invoice they just made is found by search, open, and not listed without one"; "a locked invoice is matched by name, address and phone, never by an email the row does not show". ui/staff-search "Invoices as staff: a locked invoice is found by phone however it is typed, and access is asked for from the result" |
+| REQ-14.06 | Done | `routes/customers.js` totalsFor (GET /, GET /:id/balance); `pages/Customers.jsx` list and UpdateBalanceModal | api/staff-search "leaves out Invoices Total, the invoice count and Paid, and keeps what the customer owes"; "the balance the Update Balance box reads leaves them out too"; "every customer is listed with Invoices Total, the count and Paid". ui/staff-search "Customers as staff: nothing listed before a search, then the match without Invoices Total and Paid" |
 
 ## 15. Stock count by location
 
