@@ -202,6 +202,114 @@ Added on the owner's instruction of 2026-12-05. Tests are in `api/invoice-cancel
 | REQ-10.07 | Done | `rules.js`, `routes/customers.js` TOTALS_SQL, `routes/reports.js`, `balance.js` settle, `invoiceAccess.js` visibleStatuses, `migrate.js` sales record backfill | api/invoice-cancel "counts in no sales report, dashboard figure, unpaid list, statement or credit limit, and takes no payment on account"; "puts every line back where it was sold…" (balance and credit used) |
 | REQ-10.08 | Done | `components/CancelInvoice.jsx`, `pages/Invoices.jsx`, `pages/InvoiceView.jsx`, `components/ui.jsx` ConfirmModal | ui/invoice-cancel "Invoices: Cancel invoice on a new unpaid invoice…"; "the invoice page: Cancel invoice while the 5 minutes last, gone by itself when they end…"; "no Cancel on an old or a paid invoice; Delete only on a paid one"; "a cancel the server refuses says why on screen, and the button goes". The new texts are English only, like the other actions on these two screens. |
 
+## 11. Minimum selling price
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-11.01 | Missing | | |
+| REQ-11.02 | Missing | | |
+| REQ-11.03 | Missing | | |
+| REQ-11.04 | Missing | | |
+| REQ-11.05 | Missing | | |
+| REQ-11.06 | Missing | | |
+| REQ-11.07 | Missing | | |
+| REQ-11.08 | Missing | | |
+| REQ-11.09 | Missing | | |
+| REQ-11.10 | Missing | | |
+
+## 12. Staff pay
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-12.01 | Missing | | |
+| REQ-12.02 | Missing | | |
+| REQ-12.03 | Missing | | |
+| REQ-12.04 | Missing | | |
+| REQ-12.05 | Missing | | |
+| REQ-12.06 | Missing | | |
+| REQ-12.07 | Missing | | |
+| REQ-12.08 | Missing | | |
+| REQ-12.09 | Missing | | |
+| REQ-12.10 | Missing | | |
+| REQ-12.11 | Missing | | |
+
+## 13. Pending payments and post-dated cheques
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-13.01 | Missing | | |
+| REQ-13.02 | Missing | | |
+| REQ-13.03 | Missing | | |
+| REQ-13.04 | Missing | | |
+| REQ-13.05 | Missing | | |
+| REQ-13.06 | Missing | | |
+| REQ-13.07 | Missing | | |
+| REQ-13.08 | Missing | | |
+| REQ-13.09 | Missing | | |
+
+## 14. Search-only invoices and customers for staff
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-14.01 | Missing | | |
+| REQ-14.02 | Missing | | |
+| REQ-14.03 | Missing | | |
+| REQ-14.04 | Missing | | |
+| REQ-14.05 | Missing | | |
+| REQ-14.06 | Missing | | |
+
+## 15. Stock count by location
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-15.01 | Missing | | |
+| REQ-15.02 | Missing | | |
+| REQ-15.03 | Missing | | |
+| REQ-15.04 | Missing | | |
+
+## 16. Low stock per location
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-16.01 | Missing | | |
+| REQ-16.02 | Missing | | |
+| REQ-16.03 | Missing | | |
+
+## 17. Matrix prices on an invoice
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-17.01 | Missing | | |
+| REQ-17.02 | Missing | | |
+
+## 18. Inventory page and two-step transfers
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-18.01 | Missing | | |
+| REQ-18.02 | Missing | | |
+| REQ-18.03 | Missing | | |
+| REQ-18.04 | Missing | | |
+| REQ-18.05 | Missing | | |
+| REQ-18.06 | Missing | | |
+| REQ-18.07 | Missing | | |
+| REQ-18.08 | Missing | | |
+| REQ-18.09 | Missing | | |
+| REQ-18.10 | Missing | | |
+| REQ-18.11 | Missing | | |
+| REQ-18.12 | Missing | | |
+
+## 19. Customer balance email
+
+| ID | Status | Where | Tests / gap |
+|---|---|---|---|
+| REQ-19.01 | Missing | | |
+| REQ-19.02 | Missing | | |
+| REQ-19.03 | Missing | | |
+| REQ-19.04 | Missing | | |
+| REQ-19.05 | Missing | | |
+| REQ-19.06 | Missing | | |
+
 ## Differences from the plan's wording
 
 - Credit, licence and approval settings are one `sales_rules` settings key rather than three.

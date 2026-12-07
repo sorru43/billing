@@ -2,6 +2,29 @@
 
 Choices made where the plan left room. Newest first.
 
+## 2026-12-08 · Client changes of 7–8 December: shared choices (sections 11–19)
+
+**Asked for** in the client's feedback points 1–11, answered one by one by the owner on 7–8 December. Point 9 was already built (REQ-6.13). Each section below has its own entry once built; this one fixes what the sections share.
+
+**New permission rows**, all off for existing roles unless said otherwise (NFR-06):
+
+| Slug | Row | Actions | Existing roles |
+|---|---|---|---|
+| `sell_below_minimum` | Sell below minimum price (also approves requests) | view | off |
+| `product_cost` | See cost prices | view | on for roles that can view products, so nobody loses what they see today |
+| `staff_attendance` | Mark staff hours and pay hourly staff | view, edit | off |
+| `dashboard_money` | Money totals on the dashboard | view | off |
+| `full_lists` | See full invoice and customer lists | view | off: staff become search-only, as the client asked |
+| `inventory` | Inventory page | view | on for roles with Stock by location view |
+
+Changing stock by hand stays on Stock adjustments create, and cheque statuses for customers and vendors both stay on Payment clearance (view: the lists and the reminders; edit: change a status). Rejected: a separate vendor cheque permission, since the client named one "admin or authorised role" for both. A Location Manager still holds no money rows (REQ-8.10): `sell_below_minimum`, `product_cost` and `dashboard_money` join `MONEY_MODULES`.
+
+**Pending approval is an invoice status.** An invoice saved for approval (REQ-11.05) gets status `pending_approval`. Every balance, credit, unpaid list and sales figure already reads only `unpaid` and `partial` invoices, so it counts nowhere until approved, as a cancelled one. Its stock is taken when it is saved, so the goods are held for the customer; a rejection puts the stock back as a cancel does. Approving makes it `unpaid` and writes its sales record. Rejected: holding the stock back until approval, which lets the same goods be sold twice while the manager is away.
+
+**Customer emails on the demo and staging.** `CUSTOMER_EMAIL_TO` in the server's environment sends every automatic customer email to that one address instead of the customer's. The demo and staging set it to a test address; the live site leaves the automatic emails switched off until the owner's go.
+
+**One branch per point**, each with its own tests, stacked in the order the sections are numbered so each pull request shows only its own change.
+
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 
 **Asked for** by the owner: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". This replaces "Deleting an invoice puts its stock back", decided earlier at Module 8 close-out and never released.
