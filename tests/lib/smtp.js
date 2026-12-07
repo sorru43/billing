@@ -3,11 +3,13 @@
 // For a send that fails: set `reject` on what fakeSmtp() returns and every message is refused (451) until
 // it is cleared. `gate`: a promise the server waits for before it answers a message, to hold a send open.
 // `dropAfterData`: the server takes the whole message, keeps it, and hangs up without answering.
+// `dropOn`: a command ('MAIL', 'RCPT', 'DATA') the server hangs up on a moment after getting it, without
+// answering: the connection is lost before any of the message was sent.
 import net from 'node:net';
 
 export function fakeSmtp() {
   const mails = [];
-  const box = { mails, reject: false, gate: null, dropAfterData: false };
+  const box = { mails, reject: false, gate: null, dropAfterData: false, dropOn: null };
   const server = net.createServer((sock) => {
     sock.setEncoding('utf8');
     let buf = '';
@@ -31,6 +33,10 @@ export function fakeSmtp() {
           continue;
         }
         const cmd = line.slice(0, 4).toUpperCase();
+        if (box.dropOn === cmd) {
+          setTimeout(() => sock.destroy(), 150);
+          return;
+        }
         if (cmd === 'EHLO') sock.write('250-qa\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n');
         else if (cmd === 'HELO') sock.write('250 qa\r\n');
         else if (cmd === 'AUTH') sock.write('235 2.7.0 OK\r\n');

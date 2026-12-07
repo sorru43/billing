@@ -572,6 +572,26 @@ describe('sending (REQ-19.02)', () => {
     assert.match(srv.log(), new RegExp(`balance email ${row.id}: not confirmed by the mail server, not sent again`));
   });
 
+  test('a connection lost before the mail server asked for the message is an ordinary failure: the email is tried again and arrives once', async () => {
+    for (const command of ['MAIL', 'RCPT', 'DATA']) {
+      const { c } = await owing(120);
+      smtp.dropOn = command;
+      let row;
+      try {
+        await payOnAccount(c, 50);
+        row = await attempt(c, 1);
+      } finally {
+        smtp.dropOn = null;
+      }
+      assert.equal(row.status, 'pending', `lost on ${command}: waits for another try`);
+      assert.doesNotMatch(row.last_error, /may have gone out/);
+      assert.equal(mailsTo(smtp, c.email).length, 1, 'only the first bill reached the mail server');
+      const second = await attempt(c, 2);
+      assert.deepEqual([second.id, second.status, second.last_error], [row.id, 'sent', '']);
+      assert.deepEqual(mailsTo(smtp, c.email).map((m) => m.says).slice(1), ['Payment received $50.00. Balance owed $70.00.']);
+    }
+  });
+
   test('a change while a send is failing: its lines join the next email', async () => {
     const { c } = await owing(120);
     let open;
