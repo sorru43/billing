@@ -10,11 +10,14 @@ import { pdfPages } from '../lib/pdf.js';
 let srv;
 let admin;
 let prod;
+// what the receivings buy: its cost follows them, which would put prod's invoices below the minimum price
+let bought;
 
 before(async () => {
   srv = await startServer({ name: 'billing_autotest_qa_types', port: 3789 });
   admin = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   prod = await fx.product(admin, { price: 10, quantity: 100000 });
+  bought = await fx.product(admin, { price: 10, quantity: 0 });
 });
 after(async () => {
   await srv?.stop();
@@ -30,7 +33,7 @@ const vendor = async (name = `QA Vendor ${Date.now()}${Math.random().toString(36
   expectStatus(await admin.post('/vendors', { name }), 201, 'vendor').data;
 const receiving = async (v, cost = 100, { walkIn = false } = {}) => expectStatus(await admin.post('/receivings', {
   vendorId: walkIn ? null : v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none',
-  items: [{ productId: prod.id, quantity: 1, cost }],
+  items: [{ productId: bought.id, quantity: 1, cost }],
 }), 201, 'receiving').data;
 
 // The invoice PDF's text (pdfjs, tests/lib/pdf.js). A homemade reader used to be here: it now and then

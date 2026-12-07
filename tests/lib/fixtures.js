@@ -8,7 +8,8 @@ export async function category(api, name = uniq('Cat')) {
   return expectStatus(await api.post('/categories', { name }), 201, 'create category').data;
 }
 
-export async function product(api, { name = uniq('Product'), price = 10, cost = 5, quantity = 1000, categoryId } = {}) {
+// No cost unless asked for, so any price is at or above its minimum price (server minPrice.js).
+export async function product(api, { name = uniq('Product'), price = 10, cost = 0, quantity = 1000, categoryId } = {}) {
   const catId = categoryId || (await category(api)).id;
   const r = await api.post('/products', {
     name, cost, selling_price: price, top_customer_price: price, jobber_price: price, quantity, category_id: catId,
@@ -70,9 +71,11 @@ export async function balance(api, customerId) {
 }
 
 // A staff role with exactly these rights ({ slug: { view, create, edit, delete } }), a user in it, logged in.
+// "See cost prices" comes with it, as the roles made before that right existed got it; pass
+// product_cost: {} for a role without it.
 export async function staff(admin, base, perms) {
   const role = expectStatus(await admin.post('/roles', { roleName: uniq('Role'), status: true }), 201, 'create role').data;
-  const full = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
+  const full = Object.fromEntries(Object.entries({ product_cost: { view: true }, ...perms }).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
   expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: full }), 200, 'set permissions');
   const username = uniq('user').replace(/\s+/g, '').toLowerCase().slice(0, 30);
   const password = 'Staff-Test-12345';

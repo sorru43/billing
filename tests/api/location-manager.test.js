@@ -31,7 +31,7 @@ const location = async (extra = {}) => expectStatus(await admin.post('/locations
 // a product counted at each location given: [[loc, n], ...]
 const product = async (counts, extra = {}) => {
   const name = extra.name || `Mgr product ${seq++}`;
-  const id = (await fx.product(admin, { name, quantity: 0, categoryId: cat.id })).id;
+  const id = (await fx.product(admin, { name, quantity: 0, cost: 5, categoryId: cat.id })).id;
   for (const [loc, n] of counts) await fx.countAt(admin, id, loc.id, n);
   return { id, name };
 };
@@ -1509,7 +1509,7 @@ describe('staff tied to a location', () => {
         assert.doesNotMatch(JSON.stringify(expectStatus(await mgr.get(`/vendors/${v.id}`), 200).data), MONEY);
         const statement = await mgr.get(`/vendors/${v.id}/statement`);
         assert.equal(statement.status, 403);
-        assert.equal(statement.message, 'Only staff who see prices can read a vendor statement');
+        assert.equal(statement.message, 'Only staff who see cost prices can read a vendor statement');
         assert.ok((await admin.get(`/vendors/${v.id}`)).data.totals, 'the admin keeps them');
       } finally {
         await mgr.restore();
@@ -1551,7 +1551,7 @@ describe('staff tied to a location', () => {
         vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', status: 'paid', locationId: shop.id, items: [{ productId: p.id, quantity: 1, cost: 5 }],
       }), 201).data;
       const mgr = await fx.locationManager(admin, srv.url, shop, { receiving: { view: true, create: true, edit: true, delete: true } });
-      const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+      const NO_VENDOR_MONEY = 'Only staff who see cost prices can pay or unpay a vendor invoice';
       try {
         for (const [what, call] of [
           ['pay', () => mgr.patch(`/receivings/${rcv.id}/status`, { status: 'paid' })],
