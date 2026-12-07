@@ -8,6 +8,7 @@ import { getSetting } from '../settings.js';
 import { moveStock, recordInHistory } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import { schema, loadTransfer, fullOut, notFound, isAdmin } from './transfers.js';
+import { transferNotices } from '../reminders.js';
 
 // Two-step transfers (REQ-18.07 to 18.12), for Settings → Inventory "Transfers need Dispatched /
 // Received". A transfer is built like a cart and saved as a draft or dispatched. Dispatched takes the
@@ -118,32 +119,10 @@ async function lockedDraft(client, req, id) {
 }
 
 // ---- what waits for this user ------------------------------------------------------------------------
-// Generic items { type, count, text, link } for a badge or a bell: transfers on their way to the user's
-// location (every one in transit for staff not tied to a location) and, for the admin, short receipts
-// to resolve.
+// The count on the Transfers menu entry and the notices on the Transfers page; the bell shows the same
+// items among its reminders (reminders.js).
 r.get('/notifications', requirePerm('transfers', 'view'), h(async (req, res) => {
-  const own = ownLocation(req);
-  const coming = (await query(
-    `SELECT count(*)::int AS n, max(l.name) AS to_name FROM stock_transfers t JOIN locations l ON l.id = t.to_location_id
-      WHERE t.status = 'dispatched' AND ($1::uuid IS NULL OR t.to_location_id = $1)`,
-    [own],
-  )).rows[0];
-  const items = [];
-  if (coming.n) {
-    items.push({
-      type: 'transfer_incoming',
-      count: coming.n,
-      text: own ? `${coming.n} transfer${coming.n === 1 ? '' : 's'} on the way to ${coming.to_name}` : `${coming.n} transfer${coming.n === 1 ? '' : 's'} in transit`,
-      link: `/admin/transfers?status=dispatched${own ? `&to=${own}` : ''}`,
-    });
-  }
-  if (isAdmin(req)) {
-    const open = (await query(`SELECT count(*)::int AS n FROM stock_transfers WHERE discrepancy = 'open'`)).rows[0].n;
-    if (open) {
-      items.push({ type: 'transfer_discrepancy', count: open, text: `${open} short receipt${open === 1 ? '' : 's'} to resolve`, link: '/admin/transfers?status=discrepancy' });
-    }
-  }
-  ok(res, { items });
+  ok(res, { items: await transferNotices(req) });
 }));
 
 // ---- draft or dispatch -------------------------------------------------------------------------------

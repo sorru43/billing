@@ -123,7 +123,13 @@ test('the receiving location is told in the menu and on Transfers; all of it arr
     await notice.waitFor();
     assert.match(await notice.innerText(), /transfers? on the way to Step Shop/);
     assert.match(await pg.getByTestId('nav-transfers-waiting').innerText(), /^\d+$/);
+    // and on the bell, among the reminders
+    assert.match(await pg.getByTestId('reminder-count').innerText(), /^\d+$/);
+    await pg.getByTestId('reminder-bell').click();
+    assert.match(await pg.getByTestId('reminder-transfer_incoming').innerText(), /transfers? on the way to Step Shop/);
     await shot(pg, 'step-04-receiver-told');
+    await pg.getByTestId('reminder-bell').click();
+    await pg.getByTestId('reminder-list').waitFor({ state: 'detached' });
     await go(`/admin/transfers/view/${t.id}`, pg);
     await pg.getByRole('button', { name: 'Receive' }).click();
     const form = pg.getByTestId('receive-form');

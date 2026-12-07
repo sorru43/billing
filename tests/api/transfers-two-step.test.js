@@ -432,6 +432,9 @@ describe('with "Transfers need Dispatched / Received" on', () => {
         type: 'transfer_incoming', count: 2, text: `2 transfers on the way to ${fresh.name}`, link: `/admin/transfers?status=dispatched&to=${fresh.id}`,
       }]);
       assert.deepEqual((await elsewhere.get('/transfers/notifications')).data.items, [], 'not for another location');
+      // the bell's reminders carry the same notices
+      assert.deepEqual((await there.get('/reminders')).data.items, (await there.get('/transfers/notifications')).data.items);
+      assert.deepEqual((await elsewhere.get('/reminders')).data.items, []);
       const forOffice = (await office.get('/transfers/notifications')).data.items;
       assert.deepEqual(forOffice.map((x) => [x.type, x.count - before, x.link]), [['transfer_incoming', 2, '/admin/transfers?status=dispatched']]);
       assert.ok(!forOffice.some((x) => x.type === 'transfer_discrepancy'), 'short receipts are the admin\'s');
@@ -446,6 +449,7 @@ describe('with "Transfers need Dispatched / Received" on', () => {
       assert.equal(((await admin.get('/transfers/notifications')).data.items.find((x) => x.type === 'transfer_discrepancy')?.count || 0) - wasOpen, 0);
       const nobody = await fx.staff(admin, srv.url, { products: { view: true } });
       assert.equal((await nobody.get('/transfers/notifications')).status, 403);
+      assert.deepEqual((await nobody.get('/reminders')).data.items, [], 'no transfers on the bell without the Transfers module');
     });
   });
 

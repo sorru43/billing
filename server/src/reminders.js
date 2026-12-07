@@ -1,5 +1,6 @@
-// Reminders for the bell in the top bar and the dashboard (REQ-13.06, 13.07). One list of plain items,
-// { type, count, amount, text, link }, so each kind of reminder is added here and nowhere else. A user
+// Reminders for the bell in the top bar and the dashboard (REQ-13.06, 13.07, REQ-18.08). One list of plain
+// items, { type, count, text, link } and for money an amount, so each kind of reminder is added here and
+// nowhere else. A user
 // gets only the kinds their rights cover.
 import { query } from './db.js';
 import { can } from './auth.js';
@@ -9,6 +10,33 @@ import { ownLocation, seesCost } from './locationScope.js';
 import { chequesDue } from './vendorCheques.js';
 
 const cheques = (n) => `${n} cheque${n === 1 ? '' : 's'}`;
+
+// Two-step transfers (REQ-18.08): transfers on their way to the user's location (every one in transit
+// for staff not tied to a location) and, for the admin, short receipts to resolve. No amounts.
+export async function transferNotices(req) {
+  const own = ownLocation(req);
+  const coming = (await query(
+    `SELECT count(*)::int AS n, max(l.name) AS to_name FROM stock_transfers t JOIN locations l ON l.id = t.to_location_id
+      WHERE t.status = 'dispatched' AND ($1::uuid IS NULL OR t.to_location_id = $1)`,
+    [own],
+  )).rows[0];
+  const items = [];
+  if (coming.n) {
+    items.push({
+      type: 'transfer_incoming',
+      count: coming.n,
+      text: own ? `${coming.n} transfer${coming.n === 1 ? '' : 's'} on the way to ${coming.to_name}` : `${coming.n} transfer${coming.n === 1 ? '' : 's'} in transit`,
+      link: `/admin/transfers?status=dispatched${own ? `&to=${own}` : ''}`,
+    });
+  }
+  if (req.user.user_type === 1) {
+    const open = (await query(`SELECT count(*)::int AS n FROM stock_transfers WHERE discrepancy = 'open'`)).rows[0].n;
+    if (open) {
+      items.push({ type: 'transfer_discrepancy', count: open, text: `${open} short receipt${open === 1 ? '' : 's'} to resolve`, link: '/admin/transfers?status=discrepancy' });
+    }
+  }
+  return items;
+}
 
 export async function remindersFor(req) {
   const items = [];
@@ -37,5 +65,6 @@ export async function remindersFor(req) {
       });
     }
   }
+  if (can(req, 'transfers', 'view')) items.push(...await transferNotices(req));
   return items;
 }

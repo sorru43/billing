@@ -8,6 +8,7 @@ import { CancelButton, ConfirmModal, DateInput, Field, ListToolbar, Loader, Moda
 import { useList } from '../components/useList.js';
 import { useLocationOptions } from '../components/Locations.jsx';
 import { ReceiveModal, ResolveModal, TransferStatus } from '../components/TransferSteps.jsx';
+import { refreshReminders } from '../components/Reminders.jsx';
 
 // Stock transfer history and one transfer (server routes/transfers.js). Cancelling is admin only.
 // A two-step transfer (routes/transferSteps.js) is a draft, then in transit, then received: its page
@@ -110,6 +111,7 @@ function CancelTransferModal({ transfer, onClose, onDone }) {
     try {
       const r = await api.post(`/transfers/${transfer.id}/cancel`, { reason });
       toast.success(r.message);
+      refreshReminders();
       onDone();
       onClose();
     } catch (err) {
@@ -164,6 +166,7 @@ export function TransferView() {
     try {
       const r = await api.post(`/transfers/${t.id}/dispatch`);
       toast.success(r.message, { autoClose: 6000 });
+      refreshReminders();
       setT(r.data);
     } catch (e) {
       toast.error(e.message, { autoClose: 8000 });

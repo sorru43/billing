@@ -8,6 +8,7 @@ import { CancelButton, DateInput, Loader, SubmitButton } from '../components/ui.
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
+import { refreshReminders } from '../components/Reminders.jsx';
 
 // Move stock from one location to another (server routes/transfers.js). Each line shows what From
 // holds; a whole category or brand can be added at once with everything From has of it, and a matrix
@@ -180,6 +181,7 @@ export default function TransferCreate() {
       const body = { ...form, items: filled.map((x) => ({ productId: x.product.id, quantity: Number(x.quantity) })), ...(status ? { status } : {}) };
       const r = draftId ? await api.put(`/transfers/${draftId}`, body) : await api.post('/transfers', body);
       toast.success(r.message, { autoClose: 6000 });
+      refreshReminders();
       navigate(`/admin/transfers/view/${r.data.id}`);
     } catch (err) {
       const mapped = {};

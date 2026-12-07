@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { toast } from 'react-toastify';
 import { PackageCheck } from 'lucide-react';
 import { api } from '../api.js';
+import { refreshReminders } from './Reminders.jsx';
 import { CancelButton, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
 
 // The steps of a two-step transfer after it is dispatched (server routes/transferSteps.js): the receiver
@@ -57,6 +58,7 @@ export function ReceiveModal({ transfer, onClose, onDone }) {
     try {
       const r = await api.post(`/transfers/${transfer.id}/receive`, { lines: transfer.items.map((it) => ({ productId: it.productId, received: count(it) })), note: note.trim() });
       toast.success(r.message, { autoClose: 6000 });
+      refreshReminders();
       onDone();
       onClose();
     } catch (err) {
@@ -124,6 +126,7 @@ export function ResolveModal({ transfer, onClose, onDone }) {
     try {
       const r = await api.post(`/transfers/${transfer.id}/resolve`, { action, note: note.trim() });
       toast.success(r.message);
+      refreshReminders();
       onDone();
       onClose();
     } catch (err) {
