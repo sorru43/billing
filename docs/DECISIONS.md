@@ -25,6 +25,46 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **One branch per point**, each with its own tests, stacked in the order the sections are numbered so each pull request shows only its own change.
 
+## 2026-12-08 · Inventory page and two-step transfers (REQ-18.01 to 18.12)
+
+**Asked for** in the client's feedback point 10, with the owner's answers 10a to 10k: an Inventory page with a card per location and the goods behind each card, quick qty, price and transfer actions on a row, a price per location, and transfers that are dispatched by one location and received by the other. Both new behaviours are switches in Settings → Inventory and start off, so nothing changes until the admin turns one on.
+
+**What a card counts.** Stock on the shelf: a product counts when the location holds more than zero of it, and a count below zero (sold before it was received) adds no units and no value. Products that are turned off still count while some is on the shelf. Only turned-on locations get a card. The cards come from one grouped query. Rejected: netting negative counts against the total, which would hide stock that is there.
+
+**Who sees which card.** Staff tied to a location get their own card only, even when Settings → Inventory lets billing staff see every location's stock: that setting is for finding stock to sell, and the client asked that tied staff see "only their location's card". Staff tied to no location get every card and "All locations".
+
+**Money on the page** follows the rules already in force. A Location Manager sees products and units only: no retail or cost value, no price or cost column, no sort by value, no price edit, checked on the server by `locationScope.js` `seesPrices` (REQ-8.10). Cost value and the cost column need "See cost prices".
+
+**Low and out of stock.** Low is above zero and at or below the alert level of that location (its own, else the product's); for "All locations" a product is low when it is low at any location. Out is nothing on the shelf, which includes a product the location never held.
+
+**Changing a qty from the list** uses the stock adjustment that exists (Stock adjustments create, staff tied to a location only at their own). The popup is one small component, `QuantityEdit.jsx`: the new count, a reason from a fixed list (Count correction, Damaged, Expired, Theft, Other) and a required note, saved on the movement as "Reason: note". It is to be joined with the stock count endpoint of section 15 when the two branches merge, so the reason list and the check that the count has not changed meanwhile live in one place. Rejected: a second endpoint here, which section 15 would then have to remove.
+
+**Changing a price from the list** needs Products edit as well as the Inventory page, and changes the price that applies where the user is looking: the location's own price at a selling location while prices per location is on, otherwise the product's price everywhere. The popup says which. The screen sends which of the two it means and the server refuses with a reload message if that is no longer what applies, so a price is never changed everywhere by someone who believed they were changing one shop.
+
+**Prices per location.** A new table holds a location's own price for a product, one column per price level; an empty level falls back to the product's price at that level, and a row with every level empty is removed. Only locations that sell have their own prices: a warehouse that does not sell shows and edits the product's price. One function, `locationPrices.js` `atLocationPrices`, prices the products of an invoice or quotation before the lines are built, so invoice create, invoice edit, quotation create and duplicate cannot differ. An invoice edit prices from the invoice's location, not the editor's. A quotation has no location, so it is priced where its maker would sell from (their own location, else the default sale location). The customer's own price still comes first, then the location's, then the product's. Turning the setting off leaves the stored prices in place and unread, so turning it on again brings them back.
+
+**The product form and the Price List** keep showing and editing the product's price, which is the fallback for every location. A location's own prices are seen and changed on the Inventory page only. Rejected for now: a grid of every location's prices on the product form, which the client did not ask for.
+
+**Two-step transfers: what each status means.** Draft: a list with no effect on stock; it may ask for more than the sender holds, and is checked when it is dispatched. Dispatched (shown as "In transit"): the stock has left the sender and is at neither location. Received: what arrived is in the receiver's stock. Completed stays the status of a one-step transfer. A draft is dated the day it is dispatched, since that is when the stock moved. A draft can be changed, dispatched or discarded; nothing dispatched is ever deleted.
+
+**Short receipts.** The receiver types what arrived per line, never more than was sent. Anything missing needs a note and leaves the transfer with an open discrepancy for the whole missing quantity. The admin resolves it once, with a note: sent back puts the units into the sender's stock; written off moves no stock (it already left the sender) and adds a line to the sender's history saying how many were lost and why. Rejected: resolving line by line, which the client did not ask for and which doubles the screen.
+
+**Cancelling.** A draft is discarded, not cancelled. After dispatch only the admin cancels, with a reason, and the stock goes back to the sender. A received transfer is not cancelled: the goods are moved back with a new transfer. A one-step transfer keeps its own cancel rule.
+
+**Staff tied to a location** dispatch only from their own location and receive only at their own. They may save a draft into their location, which is how a shop asks the warehouse for stock; the warehouse dispatches it. Staff tied to no location dispatch and receive anywhere.
+
+**Telling the receiving location.** `GET /transfers/notifications` answers a list of `{ type, count, text, link }`. Staff tied to a location are told of transfers on the way to it, staff tied to none of every transfer in transit, and the admin also of short receipts to resolve. The left menu shows the count on Transfers and the Transfers page shows the lines as links. It is kept apart from the cheque reminders so either can move to a shared bell later without the other. No email is sent.
+
+**In transit counts nowhere.** Units between dispatch and receipt are in no location's stock, no card's units or value, and no product total. A card shows them on a separate line ("n units in transit to here"), and the product's history shows each step with its transfer.
+
+**Switching the setting off** with transfers already drafted or in transit: they finish their steps (dispatch, receive, resolve, admin cancel) as before, and only new transfers move at once. A draft cannot be saved while the setting is off. Rejected: completing in-transit transfers automatically, which would put stock at a location nobody had counted in.
+
+**How it sits beside the one-step code.** The steps are their own router (`routes/transferSteps.js`), mounted before the transfers router; with the setting off, or for a completed transfer's cancel, it passes the request on, so the one-step path is the code that was already tested. Stock still changes only through `moveStock`, with the same lock order (transfer, products by id, stock rows).
+
+**Transfer report.** It lists the new statuses. "Units moved" counts what arrived (completed transfers, and the received quantity of received ones), with units still in transit on their own line.
+
+**Location names.** A location is shown as "Selling (store)" or "Warehouse"; the stored values and "This warehouse sells" are unchanged.
+
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 
 **Asked for** by the owner: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". This replaces "Deleting an invoice puts its stock back", decided earlier at Module 8 close-out and never released.
