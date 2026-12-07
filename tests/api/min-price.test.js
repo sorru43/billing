@@ -1,6 +1,6 @@
 // Minimum selling price (REQ-11): the category margin, who may sell below the minimum, approval on the
 // spot by login or PIN, Pending approval for invoices and quotations, and who gets to see a cost.
-// Own database billing_autotest_minprice, port 3743.
+// Own database billing_autotest_minprice, port 3733.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
@@ -41,7 +41,7 @@ const product = async (cost, price, { name = `Min Price Product ${seq++}`, ...ex
   ({ ...(await fx.product(admin, { cost, price, categoryId: cat.id, quantity: 1000, name, ...extra })), name });
 
 before(async () => {
-  srv = await startServer({ name: 'billing_autotest_minprice', port: 3743 });
+  srv = await startServer({ name: 'billing_autotest_minprice', port: 3733 });
   admin = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   cat = await fx.category(admin, 'Min Price Cat');
   expectStatus(await admin.put(`/categories/${cat.id}`, { name: cat.name, status: true, minMarginPercent: 20 }), 200, 'margin');

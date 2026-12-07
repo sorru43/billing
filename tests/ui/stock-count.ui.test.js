@@ -1,7 +1,7 @@
 // Stock count by location (REQ-15) in a headless browser: the count box opened from a cell of Stock by
 // Location (the difference, a count against stock that changed meanwhile), the stock take page (scan or
 // pick into a list, one Save, a line whose stock changed), who gets them, and the reason list in Settings.
-// Own database and port: billing_autotest_stock_count_ui on 3752.
+// Own database and port: billing_autotest_stock_count_ui on 3738.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
@@ -38,7 +38,7 @@ const counts = async (productId) => (await srv.db.query(
 )).rows.map((m) => [m.delta, m.balance_after, m.adjust_reason, m.note]);
 
 before(async () => {
-  srv = await startServer({ name: 'billing_autotest_stock_count_ui', port: 3752 });
+  srv = await startServer({ name: 'billing_autotest_stock_count_ui', port: 3738 });
   api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   cat = await fx.category(api);
   main = (await api.get('/locations/options')).data.find((l) => l.isDefault);

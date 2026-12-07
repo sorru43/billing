@@ -1,7 +1,7 @@
 // Minimum selling price in a headless browser (REQ-11): the category margin, the product form warning, the
 // below-minimum popup on New Invoice (the right holder's note, an approver's login or PIN, Pending
 // approval), the Pending Approvals page with its menu count, and a held quotation.
-// Own database and port: billing_autotest_minprice_ui on 3744.
+// Own database and port: billing_autotest_minprice_ui on 3734.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus } from '../lib/harness.js';
@@ -25,7 +25,7 @@ let cat;
 let lighter; // cost 10, priced 9.00 at every level: below its 12.00 minimum once the margin is 20 %
 
 before(async () => {
-  srv = await startServer({ name: 'billing_autotest_minprice_ui', port: 3744 });
+  srv = await startServer({ name: 'billing_autotest_minprice_ui', port: 3734 });
   api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   cat = await fx.category(api, 'Min UI Lighters');
   lighter = await fx.product(api, { name: 'Min UI Lighter Case', cost: 10, price: 9, quantity: 1000, categoryId: cat.id });
