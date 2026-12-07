@@ -1191,6 +1191,13 @@ ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_minutes integer;
 ALTER TABLE approval_attempts ADD COLUMN IF NOT EXISTS target_key text;
 UPDATE approval_attempts SET target_key = approver_id::text WHERE target_key IS NULL AND approver_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS approval_attempts_target_idx ON approval_attempts(target_key, created_at);
+
+-- 2026-12-08: a paid day keeps what it was paid as: its minutes at the plain rate (after rounding and the
+-- break) beside overtime_minutes, and the overtime line of that pay-out in minutes. Settings → Staff pay
+-- changed later then never count a paid day again. NULL on days paid before the columns: they count as the
+-- Settings count them now, as they did.
+ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS regular_minutes integer;
+ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_after_minutes integer;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

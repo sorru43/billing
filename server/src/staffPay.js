@@ -38,33 +38,38 @@ export function shiftMinutes(from, to, settings, ownBreak = null) {
 }
 
 // What the unpaid days between `from` and `to` come to. `days`: every present day ({ day, from, to, paid,
-// paidOvertime }) of the salary weeks the range touches. Overtime is counted through each whole week in day
-// order, days already paid and days outside the range included, so a week paid in two parts has the same
-// overtime minutes as the week paid in one.
-// A day marked after later days of its week were paid pushes those paid days over the line: they were paid
-// at the plain rate (`paidOvertime` is what each was paid as overtime), so the difference is owed as the
-// overtime premium alone (`owed`), whichever part of the week is paid first.
+// paidMinutes, paidOvertime, paidAfter }) of the salary weeks the range touches. Overtime is counted through
+// each whole week in day order, days already paid and days outside the range included, so a week paid in
+// two parts has the same overtime minutes as the week paid in one.
+// A paid day counts as it was paid: its minutes (`paidMinutes`) and the overtime line of that pay-out
+// (`paidAfter`, in minutes), so Settings changed since move nothing on it. Only days of its week marked or
+// changed since can: a day marked after later days were paid pushes those paid days over the line, and
+// the difference from what each was paid as overtime (`paidOvertime`) is owed as the premium alone (`owed`).
+// The other way round, an unpaid day changed to fewer hours or Absent leaves later paid days with less
+// overtime than they were paid: that premium was paid too much (`overpaid`) and comes off this pay-out.
 export function payFor(days, { from, to, rate, ownBreak = null }, settings, week) {
   const limit = Math.round(settings.overtimeAfterHours * 60);
   const worked = new Map(); // week start -> minutes so far
   const lines = [];
-  const owedDays = [];
+  const correctedDays = [];
   let regular = 0;
   let overtime = 0;
   let owed = 0;
+  let overpaid = 0;
   for (const d of [...days].sort((a, b) => (a.day < b.day ? -1 : 1))) {
-    const minutes = shiftMinutes(d.from, d.to, settings, ownBreak);
+    // a day paid before its minutes were kept counts as the Settings count it now
+    const minutes = d.paid && d.paidMinutes != null ? d.paidMinutes : shiftMinutes(d.from, d.to, settings, ownBreak);
+    const line = d.paid && d.paidAfter != null ? d.paidAfter : limit;
     const start = salaryWeek(d.day, week).start;
     const before = worked.get(start) || 0;
     worked.set(start, before + minutes);
-    const over = Math.max(0, before + minutes - limit) - Math.max(0, before - limit);
+    const over = Math.max(0, before + minutes - line) - Math.max(0, before - line);
     if (d.paid) {
       // a day paid before overtime was kept per day was paid as it counts now
       const short = over - (d.paidOvertime ?? over);
-      if (short > 0) {
-        owed += short;
-        owedDays.push({ day: d.day, overtimeMinutes: over });
-      }
+      if (short > 0) owed += short;
+      else overpaid -= short;
+      if (short) correctedDays.push({ day: d.day, minutes, overtimeMinutes: over });
       continue;
     }
     if (d.day < from || d.day > to) continue;
@@ -78,6 +83,7 @@ export function payFor(days, { from, to, rate, ownBreak = null }, settings, week
   const regularPay = Math.round((regular * rateCents) / 60) / 100;
   const overtimePay = Math.round((overtime * rateCents * multiplier) / 6000) / 100;
   const owedPay = Math.round((owed * rateCents * (multiplier - 100)) / 6000) / 100;
+  const overpaidPay = Math.round((overpaid * rateCents * (multiplier - 100)) / 6000) / 100;
   return {
     days: lines,
     regularMinutes: regular,
@@ -87,8 +93,11 @@ export function payFor(days, { from, to, rate, ownBreak = null }, settings, week
     // overtime on days already paid at the plain rate: the premium that is still owed on them
     owedOvertimeMinutes: owed,
     owedOvertimePay: owedPay,
-    owedDays,
-    total: Math.round((regularPay + overtimePay + owedPay) * 100) / 100,
+    // overtime paid on days that are no longer overtime: the premium that comes off
+    overpaidOvertimeMinutes: overpaid,
+    overpaidOvertimePay: overpaidPay,
+    correctedDays,
+    total: Math.round((regularPay + overtimePay + owedPay - overpaidPay) * 100) / 100,
   };
 }
 

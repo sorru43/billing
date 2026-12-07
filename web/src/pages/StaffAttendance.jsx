@@ -118,7 +118,7 @@ function PayOutModal({ person, day, onClose, onPaid }) {
       .then((r) => {
         setPay(r.data);
         setProblem('');
-        setAmount(r.data.total ? r.data.total.toFixed(2) : '');
+        setAmount(r.data.total > 0 ? r.data.total.toFixed(2) : '');
       })
       .catch((e) => {
         setPay(null);
@@ -129,6 +129,8 @@ function PayOutModal({ person, day, onClose, onPaid }) {
   const refOf = VENDOR_METHODS.find((m) => m.id === method) || { ref: 'Reference #', ph: '' };
   // unpaid days, or a premium owed on paid ones
   const payable = Boolean(pay && (pay.days.length || pay.owedOvertimeMinutes));
+  // overtime paid too much comes off a pay-out: it needs days that come to more
+  const tooLittle = Boolean(pay && pay.overpaidOvertimeMinutes > 0 && pay.total <= 0);
   const save = async (e) => {
     e.preventDefault();
     if (method === BANK_ACCOUNT) return toast.error(BANK_TYPE_ERROR);
@@ -163,6 +165,11 @@ function PayOutModal({ person, day, onClose, onPaid }) {
         {pay && !payable && (
           <p className="text-sm text-gray-600" data-testid="pay-out-empty">
             {pay.salaried.length ? 'The marked days between these dates are inside a salary that is already booked.' : 'No unpaid hours between these dates.'}
+          </p>
+        )}
+        {pay && !payable && pay.overpaidOvertimeMinutes > 0 && (
+          <p className="text-sm text-gray-600" data-testid="pay-out-overpaid-later">
+            {money(pay.overpaidOvertimePay)} of overtime premium was paid too much on days already paid. It comes off the next pay-out of that week.
           </p>
         )}
         {payable && (
@@ -206,11 +213,22 @@ function PayOutModal({ person, day, onClose, onPaid }) {
                   <dd>{money(pay.owedOvertimePay)}</dd>
                 </div>
               )}
+              {pay.overpaidOvertimeMinutes > 0 && (
+                <div className="flex justify-between" data-testid="pay-out-overpaid-overtime">
+                  <dt>Overtime premium paid too much on {hoursText(pay.overpaidOvertimeMinutes)} of days already paid</dt>
+                  <dd>{money(-pay.overpaidOvertimePay)}</dd>
+                </div>
+              )}
               <div className="flex justify-between font-bold text-gray-950 border-t border-gray-200 pt-1">
                 <dt>Total</dt>
                 <dd>{money(pay.total)}</dd>
               </div>
             </dl>
+            {tooLittle && (
+              <p className="text-sm text-red-600" data-testid="pay-out-too-little">
+                These dates come to no more than the overtime paid too much. Pick more days: it comes off them.
+              </p>
+            )}
             <Field label="Amount to pay" required htmlFor="po-amount" error={errors.amount}>
               <input id="po-amount" type="number" required min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputCls} />
             </Field>
@@ -232,7 +250,7 @@ function PayOutModal({ person, day, onClose, onPaid }) {
         )}
         <div className="flex justify-end gap-2">
           <CancelButton onClick={onClose} />
-          <SubmitButton isLoading={busy} isDisabled={!payable} mode="edit">{busy ? 'Paying...' : `Pay ${money(amount || 0)}`}</SubmitButton>
+          <SubmitButton isLoading={busy} isDisabled={!payable || tooLittle} mode="edit">{busy ? 'Paying...' : `Pay ${money(amount || 0)}`}</SubmitButton>
         </div>
       </form>
     </Modal>
