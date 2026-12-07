@@ -197,6 +197,7 @@ export async function receiveCustomerPayment(client, {
     const own = (await client.query(`SELECT customer_id, status, invoice_number FROM invoices WHERE id = $1`, [invoiceId])).rows[0];
     if (!own || own.customer_id !== customer.id) return { error: "That invoice isn't one of this customer's invoices", status: 422 };
     if (own.status === 'cancelled') return { error: `Invoice ${own.invoice_number} was cancelled, so it can't be paid`, status: 422 };
+    if (own.status === 'pending_approval') return { error: `Invoice ${own.invoice_number} is waiting for approval, so it can't be paid`, status: 422 };
   }
   const m = normalizeMethod(method);
   const st = status || (await statusForMethod(m, client));

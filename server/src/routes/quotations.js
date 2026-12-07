@@ -1,7 +1,9 @@
 // Quotations (Module 6). Made like an invoice (same lines, prices and price rules), sent to the customer,
 // then approved or rejected by hand, and converted into one invoice (POST /invoices with quotationId).
 // A quotation never touches stock, balances, payments or the credit limit: stock is shown for information
-// and the credit limit / licences give warnings only. Draft and sent ones can be edited; past their
+// and the credit limit / licences give warnings only. The minimum price is held to as on an invoice
+// (minPrice.js): a line below it needs the right, an approver on the spot, or the quotation waits as
+// Pending approval and is not sent or converted meanwhile. Draft and sent ones can be edited; past their
 // valid-until date they expire (quotes.js), and an admin can extend them.
 import { Router } from 'express';
 import { z } from 'zod';
@@ -10,14 +12,15 @@ import { requirePerm, requireSuperAdmin, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
 import { buildLines, applyPriceRules, resolveCustomer, editProducts, round2 } from '../invoiceLines.js';
 import { autoRates } from '../customerPrices.js';
-import { checkInvoiceRules, salesRules } from '../rules.js';
+import { checkInvoiceRules, salesRules, recordPass } from '../rules.js';
+import { belowMinimumField, checkMinimumPrice, resolveBelowMinimum, approverOf, holdForApproval, approvalOf } from '../minPrice.js';
 import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { renderQuotationPdf, invoicePrintExtras } from '../invoicePrint.js';
 import { sendMail, escapeHtml } from '../mailer.js';
 import {
   QUOTE_STATUSES, OPEN_STATUSES, quotationSettings, nextQuoteNumber, expireQuotations, quoteOut, addDays, isPastValidity, convertProblem,
-  quoteAsPrintable,
+  quoteAsPrintable, heldProblem,
 } from '../quotes.js';
 import { stockScope, ownQtySql } from '../locationScope.js';
 
@@ -50,6 +53,7 @@ const schema = z.object({
   priceLevel: z.enum(['selling', 'top_customer', 'jobber']),
   notes: z.string().max(5000).default(''),
   terms: z.string().max(5000).optional(),
+  belowMinimum: belowMinimumField,
   items: z.array(itemSchema).min(1, 'Add at least one product').max(200),
 }).refine((b) => !b.validUntil || b.validUntil >= b.quoteDate, { message: "Valid until can't be before the quote date", path: ['validUntil'] });
 
@@ -66,7 +70,9 @@ async function loadQuote(id, db = { query }) {
 // credit-limit / licence warnings (only warnings here: the invoice checks them for real). Stock is
 // for information: lines asking for more than is in stock are listed, nothing is refused.
 // `saved`: the quotation being edited (its lines may keep products turned off since, and their prices).
-async function prepare(client, req, b, saved, rules) {
+// `approver`: who signed on the spot for a line below the minimum price (minPrice.js verifyApprover).
+// Returns `price`: { pass } to log, or { pending } to hold the quotation for an approver.
+async function prepare(client, req, b, saved, rules, approver) {
   const customerId = await resolveCustomer(client, b);
   const ids = [...new Set(b.items.map((i) => i.productId))];
   // Someone who sees one location's stock is told against its count, not the business total.
@@ -87,6 +93,10 @@ async function prepare(client, req, b, saved, rules) {
   Object.assign(errors, (await applyPriceRules(client, req, b, byId, saved)) || {});
   if (Object.keys(errors).length) return { errors };
   const lines = buildLines(b, byId);
+  // a price the saved quotation already has stands, unless that quotation is itself held for it
+  const low = await checkMinimumPrice(client, b.items, saved && !saved.price_approval ? saved.items : []);
+  const price = resolveBelowMinimum(req, b, low, { approver });
+  if (price.refuse) return { refuse: price.refuse };
   const problems = await checkInvoiceRules(client, {
     customerId, newOwed: lines.total, rules, items: b.items, invoiceDate: b.quoteDate, customerName: b.customerName,
   });
@@ -97,10 +107,24 @@ async function prepare(client, req, b, saved, rules) {
     .filter(([id, qty]) => qty > inStock(id))
     .map(([id, qty]) => ({ productId: id, product: byId.get(id).name, quantity: qty, inStock: inStock(id) }));
   return {
-    customerId, lines, stockShort,
+    customerId, lines, stockShort, low, price,
     warnings: problems.map((p) => ({ rule: p.rule, title: p.title, message: p.message, details: p.details })),
   };
 }
+
+// After a quotation is saved: hold it for an approver, or log the price let through. An older request on
+// it no longer describes it, so it is withdrawn.
+async function settlePrice(client, req, id, number, b, prep) {
+  await client.query(`UPDATE price_approvals SET status = 'withdrawn' WHERE quotation_id = $1 AND status = 'requested'`, [id]);
+  await client.query(`UPDATE quotations SET price_approval = $1 WHERE id = $2`, [prep.price.pending ? 'pending' : null, id]);
+  if (prep.price.pending) {
+    await holdForApproval(client, req, { quotationId: id }, {
+      number, customerId: prep.customerId, customerName: b.customerName, total: prep.lines.total, problem: prep.low, note: prep.price.pending.note,
+    });
+  }
+  await recordPass(client, prep.price.pass, { invoiceId: null, invoiceNumber: number, customerId: prep.customerId, customerName: b.customerName, problems: [prep.low] });
+}
+const heldNote = (prep) => (prep.price.pending ? '. It waits for approval of a price below the minimum' : '');
 
 const savedNote = (prep) => {
   const parts = [];
@@ -150,6 +174,7 @@ r.get('/:id', requirePerm('quotations', 'view'), h(async (req, res) => {
   ok(res, {
     ...out, customerCompany: extras.customerCompany, customerTaxNumber: extras.customerTaxNumber,
     convertProblem: convertProblem(q, settings), allowConvertWhenSent: settings.allowConvertWhenSent,
+    approval: await approvalOf({ query }, { quotationId: q.id }),
   });
 }));
 
@@ -176,9 +201,11 @@ r.post('/', requirePerm('quotations', 'create'), h(async (req, res) => {
   if (valid.error) return fail(res, 422, valid.error, { validUntil: valid.error });
   const validUntil = valid.date;
   const terms = b.terms ?? settings.defaultTerms;
+  const signed = await approverOf(req, b);
+  if (signed.refuse) return res.status(signed.refuse.status).json(signed.refuse.body);
   const result = await tx(async (client) => {
-    const prep = await prepare(client, req, b, null, rules);
-    if (prep.errors) return prep;
+    const prep = await prepare(client, req, b, null, rules, signed.approver);
+    if (prep.errors || prep.refuse) return prep;
     const { items, subtotal, discountTotal, taxTotal, total } = prep.lines;
     const number = await nextQuoteNumber(client, false);
     const { rows } = await client.query(
@@ -188,12 +215,14 @@ r.post('/', requirePerm('quotations', 'create'), h(async (req, res) => {
       [number, b.quoteDate, validUntil, prep.customerId, b.customerName, b.customerEmail, b.customerPhone, b.customerAddress, b.priceLevel,
         JSON.stringify(items), subtotal, discountTotal, taxTotal, total, b.notes, terms, req.user.id],
     );
+    await settlePrice(client, req, rows[0].id, number, b, prep);
     return { id: rows[0].id, prep };
   });
+  if (result.refuse) return res.status(result.refuse.status).json(result.refuse.body);
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   const q = await loadQuote(result.id);
   ok(res, { ...quoteOut(q), warnings: result.prep.warnings, stockShort: result.prep.stockShort },
-    `Quotation ${q.quote_number} created${savedNote(result.prep)}`, 201);
+    `Quotation ${q.quote_number} created${heldNote(result.prep)}${savedNote(result.prep)}`, 201);
 }));
 
 r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
@@ -201,6 +230,8 @@ r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   const [rules, settings] = await Promise.all([salesRules(), quotationSettings()]);
+  const signed = await approverOf(req, b);
+  if (signed.refuse) return res.status(signed.refuse.status).json(signed.refuse.body);
   const result = await tx(async (client) => {
     const q = (await client.query(`SELECT * FROM quotations WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!q) return { status: 404, message: 'Quotation not found' };
@@ -209,8 +240,8 @@ r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
       return { status: 422, message: `Quotation ${q.quote_number} has expired. An admin can extend it.` };
     }
     if (!OPEN_STATUSES.includes(q.status)) return { status: 422, message: `Quotation ${q.quote_number} is ${q.status}, so it can't be edited. Duplicate it instead.` };
-    const prep = await prepare(client, req, b, q, rules);
-    if (prep.errors) return prep;
+    const prep = await prepare(client, req, b, q, rules, signed.approver);
+    if (prep.errors || prep.refuse) return prep;
     const { items, subtotal, discountTotal, taxTotal, total } = prep.lines;
     // left out: the date it had
     const valid = pickValidUntil(b.validUntil, q.valid_until ? String(q.valid_until).slice(0, 10) : null, settings);
@@ -224,12 +255,15 @@ r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
       [b.quoteDate, validUntil, prep.customerId, b.customerName, b.customerEmail, b.customerPhone, b.customerAddress, b.priceLevel,
         JSON.stringify(items), subtotal, discountTotal, taxTotal, total, b.notes, b.terms ?? q.terms, q.id],
     );
+    await settlePrice(client, req, q.id, q.quote_number, b, prep);
     return { id: q.id, prep };
   });
+  if (result.refuse) return res.status(result.refuse.status).json(result.refuse.body);
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   if (!result.id) return fail(res, result.status, result.message);
   const q = await loadQuote(result.id);
-  ok(res, { ...quoteOut(q), warnings: result.prep.warnings, stockShort: result.prep.stockShort }, `Quotation ${q.quote_number} updated${savedNote(result.prep)}`);
+  ok(res, { ...quoteOut(q), warnings: result.prep.warnings, stockShort: result.prep.stockShort },
+    `Quotation ${q.quote_number} updated${heldNote(result.prep)}${savedNote(result.prep)}`);
 }));
 
 // ---- status, extend, duplicate, delete ---------------------------------------------------------------
@@ -256,6 +290,7 @@ r.post('/:id/status', requirePerm('quotations', 'edit'), h(async (req, res) => {
       await client.query(`UPDATE quotations SET status = 'expired', updated_at = now() WHERE id = $1`, [q.id]);
       return { status: 422, message: `Quotation ${q.quote_number} has expired. An admin can extend it.` };
     }
+    if (q.price_approval) return { status: 422, message: heldProblem(q) };
     const from = b.status === 'sent' ? ['draft'] : OPEN_STATUSES;
     if (!from.includes(q.status)) {
       return { status: 422, message: q.status === b.status ? `Quotation ${q.quote_number} is already ${q.status}` : `Quotation ${q.quote_number} is ${q.status}, so it can't be marked ${b.status}` };
@@ -331,20 +366,30 @@ r.post('/:id/duplicate', requirePerm('quotations', 'create'), h(async (req, res)
       for (const it of b.items) { it.rate = round2(rateOf(it.productId)); it.discount = 0; }
     }
     const { items, subtotal, discountTotal, taxTotal, total } = buildLines(b, byId);
+    // The copy is a new quotation, and there is no popup here to take a note or an approver: with a line
+    // below the minimum (today's cost) it waits for approval, whoever made it.
+    const low = await checkMinimumPrice(client, b.items);
     const number = await nextQuoteNumber(client, false);
     const { rows } = await client.query(
       `INSERT INTO quotations (quote_number, quote_date, valid_until, customer_id, customer_name, customer_email, customer_phone, customer_address,
-                               price_level, items, subtotal, discount_total, tax_total, total, notes, terms, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+                               price_level, items, subtotal, discount_total, tax_total, total, notes, terms, created_by, price_approval)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
       [number, today, settings.validityEnabled ? addDays(today, settings.validityDays) : null, q.customer_id, q.customer_name, q.customer_email,
-        q.customer_phone, q.customer_address, b.priceLevel, JSON.stringify(items), subtotal, discountTotal, taxTotal, total, q.notes, q.terms, req.user.id],
+        q.customer_phone, q.customer_address, b.priceLevel, JSON.stringify(items), subtotal, discountTotal, taxTotal, total, q.notes, q.terms, req.user.id,
+        low ? 'pending' : null],
     );
-    return { id: rows[0].id, from: q.quote_number, dropped: (q.items || []).length - kept.length };
+    if (low) {
+      await holdForApproval(client, req, { quotationId: rows[0].id }, {
+        number, customerId: q.customer_id, customerName: q.customer_name, total, problem: low, note: `Copy of ${q.quote_number}`,
+      });
+    }
+    return { id: rows[0].id, from: q.quote_number, dropped: (q.items || []).length - kept.length, held: Boolean(low) };
   });
   if (!result.id) return fail(res, result.status, result.message);
   const q = await loadQuote(result.id);
   const dropped = result.dropped ? ` (${result.dropped} line${result.dropped === 1 ? '' : 's'} left out: product gone or turned off)` : '';
-  ok(res, quoteOut(q), `Quotation ${q.quote_number} made from ${result.from}${dropped}`, 201);
+  const held = result.held ? '. It waits for approval of a price below the minimum' : '';
+  ok(res, quoteOut(q), `Quotation ${q.quote_number} made from ${result.from}${dropped}${held}`, 201);
 }));
 
 r.delete('/:id', requirePerm('quotations', 'delete'), h(async (req, res) => {
@@ -361,6 +406,7 @@ r.delete('/:id', requirePerm('quotations', 'delete'), h(async (req, res) => {
 r.get('/:id/pdf', requirePerm('quotations', 'view'), h(async (req, res) => {
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
+  if (q.price_approval) return fail(res, 422, heldProblem(q));
   const pdf = await renderQuotationPdf(q);
   res.set({
     'Content-Type': 'application/pdf',
@@ -377,6 +423,7 @@ r.post('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
   await expireQuotations();
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
+  if (q.price_approval) return fail(res, 422, heldProblem(q));
   const company = await getSetting('company');
   const sym = company.currencySymbol || '$';
   const total = `${sym}${Number(q.total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

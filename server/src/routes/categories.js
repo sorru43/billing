@@ -3,17 +3,34 @@ import { z } from 'zod';
 import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
+import { seesCost } from '../locationScope.js';
 
 const r = Router();
 
 const slugify = (s) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'category';
 
+// Minimum selling price (minPrice.js): the margin % over cost its products must keep. Blank = none, so
+// the cost itself is the minimum. Left out = unchanged. Only the admin sets it: it decides what staff
+// may sell at, so a role that edits categories doesn't.
+const margin = z.preprocess(
+  (v) => (v === '' ? null : v),
+  z.coerce.number({ error: 'Margin must be a number' }).min(0, "Margin can't be below 0").max(1000, "Margin can't be over 1000%")
+    .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6, 'Use at most 2 decimals').nullable(),
+).optional();
 const schema = z.object({
   name: z.string().trim().min(1, 'Category name is required').max(100),
   status: z.boolean().default(true),
+  minMarginPercent: margin,
 });
 
-const out = (c) => ({ id: c.id, name: c.name, slug: c.slug, status: c.status, productCount: c.product_count ?? 0, createdAt: c.created_at });
+const out = (c) => ({
+  id: c.id, name: c.name, slug: c.slug, status: c.status, productCount: c.product_count ?? 0, createdAt: c.created_at,
+  minMarginPercent: c.min_margin_percent ?? null,
+});
+// The margin gives the minimum away to anyone who knows a cost, so it goes with "See cost prices".
+const withoutMargin = ({ minMarginPercent, ...rest }) => rest;
+const outFor = (req) => (seesCost(req) ? out : (c) => withoutMargin(out(c)));
+const isAdmin = (req) => req.user.user_type === 1;
 
 r.get('/', requirePerm('categories', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -25,7 +42,7 @@ r.get('/', requirePerm('categories', 'view'), h(async (req, res) => {
        FROM categories c ${where} ORDER BY c.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { categories: rows.map(out), pagination: pagination(total, page, limit) });
+  ok(res, { categories: rows.map(outFor(req)), pagination: pagination(total, page, limit) });
 }));
 
 // Minimal list for dropdowns: anyone who can work with products may read it, and settings editors
@@ -35,8 +52,10 @@ r.get('/options', h(async (req, res) => {
     && !can(req, 'settings', 'edit') && !can(req, 'transfers', 'create') && !can(req, 'stock_locations', 'view')) {
     return fail(res, 403, 'You do not have permission to do this');
   }
-  const { rows } = await query(`SELECT id, name FROM categories WHERE status = true ORDER BY name`);
-  ok(res, rows);
+  const { rows } = await query(`SELECT id, name, min_margin_percent FROM categories WHERE status = true ORDER BY name`);
+  // the product form warns about a price level below cost + margin, for those who see cost
+  const cost = seesCost(req);
+  ok(res, rows.map((c) => ({ id: c.id, name: c.name, ...(cost ? { minMarginPercent: c.min_margin_percent ?? null } : {}) })));
 }));
 
 async function uniqueSlug(name, excludeId) {
@@ -61,10 +80,10 @@ r.post('/', requirePerm('categories', 'create'), h(async (req, res) => {
   if (await nameTaken(body.name)) return taken(res);
   try {
     const { rows } = await query(
-      `INSERT INTO categories (name, slug, status) VALUES ($1,$2,$3) RETURNING *`,
-      [body.name, await uniqueSlug(body.name), body.status],
+      `INSERT INTO categories (name, slug, status, min_margin_percent) VALUES ($1,$2,$3,$4) RETURNING *`,
+      [body.name, await uniqueSlug(body.name), body.status, isAdmin(req) ? body.minMarginPercent ?? null : null],
     );
-    ok(res, out(rows[0]), 'Category created', 201);
+    ok(res, outFor(req)(rows[0]), 'Category created', 201);
   } catch (e) {
     if (e.code === '23505') return fail(res, 422, 'Category already exists', { name: 'A category with this name already exists' });
     throw e;
@@ -77,12 +96,14 @@ r.put('/:id', requirePerm('categories', 'edit'), h(async (req, res) => {
   if (!body) return;
   if (await nameTaken(body.name, req.params.id)) return taken(res);
   try {
+    const setMargin = isAdmin(req) && body.minMarginPercent !== undefined;
     const { rows } = await query(
-      `UPDATE categories SET name=$1, slug=$2, status=$3 WHERE id=$4 RETURNING *`,
-      [body.name, await uniqueSlug(body.name, req.params.id), body.status, req.params.id],
+      `UPDATE categories SET name=$1, slug=$2, status=$3, min_margin_percent = CASE WHEN $5 THEN $6::numeric ELSE min_margin_percent END
+        WHERE id=$4 RETURNING *`,
+      [body.name, await uniqueSlug(body.name, req.params.id), body.status, req.params.id, setMargin, setMargin ? body.minMarginPercent : null],
     );
     if (!rows.length) return fail(res, 404, 'Category not found');
-    ok(res, out(rows[0]), 'Category updated');
+    ok(res, outFor(req)(rows[0]), 'Category updated');
   } catch (e) {
     if (e.code === '23505') return fail(res, 422, 'Category already exists', { name: 'A category with this name already exists' });
     throw e;

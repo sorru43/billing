@@ -229,7 +229,7 @@ ALTER TABLE customer_sales_records ADD COLUMN IF NOT EXISTS notes text DEFAULT '
 INSERT INTO customer_sales_records (invoice_id, invoice_number, customer_id, customer_name, invoice_date, total, paid_amount, status, items, created_at)
 SELECT i.id, i.invoice_number, i.customer_id, i.customer_name, i.invoice_date, i.total, i.paid_amount, i.status, i.items, i.created_at
 FROM invoices i
-WHERE i.status <> 'cancelled' AND NOT EXISTS (
+WHERE i.status NOT IN ('cancelled', 'pending_approval') AND NOT EXISTS (
   SELECT 1 FROM customer_sales_records csr WHERE csr.invoice_number = i.invoice_number
 );
 
@@ -960,6 +960,75 @@ DO $$ BEGIN
     SELECT role_id, 'inventory', true FROM role_permissions WHERE module_slug = 'stock_locations' AND can_view
     ON CONFLICT DO NOTHING;
     INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
+  END IF;
+END $$;
+
+-- 2026-12-08: minimum selling price (REQ-11). A category's margin % over cost; blank = the cost itself is
+-- the minimum.
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS min_margin_percent numeric(6,2);
+DO $$ BEGIN
+  ALTER TABLE categories ADD CONSTRAINT categories_min_margin_ck CHECK (min_margin_percent IS NULL OR (min_margin_percent >= 0 AND min_margin_percent <= 1000));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- An approver's PIN for approving a sale below the minimum on a staff member's screen (bcrypt, optional).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_pin_hash text;
+-- Every try at approving on the spot, to stop guessing a PIN or a password. A good one clears the
+-- approver's rows; the rest age out of the 15 minute window (minPrice.js).
+CREATE TABLE IF NOT EXISTS approval_attempts (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  approver_id   uuid REFERENCES users(id) ON DELETE CASCADE,   -- null: no such login
+  attempted_by  uuid REFERENCES users(id) ON DELETE CASCADE,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS approval_attempts_approver_idx ON approval_attempts(approver_id, created_at);
+CREATE INDEX IF NOT EXISTS approval_attempts_by_idx ON approval_attempts(attempted_by, created_at);
+
+-- An invoice or quotation saved with a line below the minimum by someone who may not sell at that price:
+-- it waits here for an approver. The invoice has status 'pending_approval' meanwhile (invoices.status is
+-- free text); the quotation is held by quotations.price_approval.
+CREATE TABLE IF NOT EXISTS price_approvals (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  invoice_id     uuid REFERENCES invoices(id) ON DELETE CASCADE,
+  quotation_id   uuid REFERENCES quotations(id) ON DELETE CASCADE,
+  doc_number     text NOT NULL,
+  customer_id    uuid,
+  customer_name  text NOT NULL DEFAULT '',
+  total          numeric(14,2) NOT NULL,
+  location_id    uuid,
+  problem        jsonb NOT NULL,              -- the lines below the minimum when it was asked (minPrice.js)
+  status         text NOT NULL DEFAULT 'requested' CHECK (status IN ('requested', 'approved', 'rejected', 'withdrawn')),
+  note           text NOT NULL DEFAULT '',
+  requested_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  requested_at   timestamptz NOT NULL DEFAULT now(),
+  decided_by     uuid REFERENCES users(id) ON DELETE SET NULL,
+  decided_at     timestamptz,
+  decision_note  text NOT NULL DEFAULT '',
+  CHECK ((invoice_id IS NULL) <> (quotation_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS price_approvals_open_invoice_uq ON price_approvals(invoice_id) WHERE status = 'requested';
+CREATE UNIQUE INDEX IF NOT EXISTS price_approvals_open_quotation_uq ON price_approvals(quotation_id) WHERE status = 'requested';
+CREATE INDEX IF NOT EXISTS price_approvals_status_idx ON price_approvals(status, requested_at);
+CREATE INDEX IF NOT EXISTS price_approvals_invoice_idx ON price_approvals(invoice_id);
+CREATE INDEX IF NOT EXISTS price_approvals_quotation_idx ON price_approvals(quotation_id);
+-- null: nothing waits. 'pending': waiting for an approver. 'rejected': the approver said no; it has to be
+-- edited (or deleted) before it can be sent or become an invoice.
+ALTER TABLE quotations ADD COLUMN IF NOT EXISTS price_approval text;
+DO $$ BEGIN
+  ALTER TABLE quotations ADD CONSTRAINT quotations_price_approval_ck CHECK (price_approval IN ('pending', 'rejected'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Once: cost now also needs "See cost prices" on purchase orders, receivings, vendor balances, the stock
+-- value of the inventory reports and the locations list, and in the product export. Roles that see those
+-- today keep it (the product viewers got it above). A Location Manager's row changes nothing: the role
+-- never holds a money right (modules.js MONEY_MODULES).
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_product_cost_2026_12_08') THEN
+    INSERT INTO role_permissions (role_id, module_slug, can_view)
+    SELECT DISTINCT role_id, 'product_cost', true FROM role_permissions
+     WHERE (module_slug = 'receiving' AND (can_view OR can_create))
+        OR (module_slug IN ('report_inventory', 'report_low_stock', 'report_out_of_stock', 'locations', 'import_export') AND can_view)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO settings (key, value) VALUES ('perm_product_cost_2026_12_08', 'true');
   END IF;
 END $$;
 `;

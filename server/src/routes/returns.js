@@ -44,6 +44,8 @@ const schema = z.object({
 
 // a cancelled invoice already put its stock back and owes nothing
 const wasCancelled = (inv) => `Invoice ${inv.invoice_number} was cancelled, so it can't be returned`;
+// one waiting for approval is not a sale yet: rejecting it puts its stock back
+const awaitsApproval = (inv) => `Invoice ${inv.invoice_number} is waiting for approval, so it can't be returned`;
 
 const out = (x) => ({
   id: x.id, returnNumber: x.return_number, invoiceId: x.invoice_id, invoiceNumber: x.invoice_number,
@@ -97,6 +99,7 @@ r.get('/lookup', requirePerm('returns', 'create'), h(async (req, res) => {
   if (!rows.length) return fail(res, 404, `Invoice ${number} not found`);
   const inv = rows[0];
   if (inv.status === 'cancelled') return fail(res, 422, wasCancelled(inv));
+  if (inv.status === 'pending_approval') return fail(res, 422, awaitsApproval(inv));
   const done = await returnedSoFar({ query }, inv);
   ok(res, {
     id: inv.id, invoiceNumber: inv.invoice_number, invoiceDate: inv.invoice_date, customerName: inv.customer_name,
@@ -128,6 +131,7 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
     const inv = await lockInvoice(client, b.invoiceId);
     if (!inv) return { notFound: true };
     if (inv.status === 'cancelled') return { message: wasCancelled(inv), errors: {} };
+    if (inv.status === 'pending_approval') return { message: awaitsApproval(inv), errors: {} };
     const lines = new Map(invoiceLines(inv).map((l) => [l.productId, l]));
     const done = await returnedSoFar(client, inv);
     const errors = {};

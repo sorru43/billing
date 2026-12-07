@@ -5,7 +5,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
 import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, unitsElsewhere, elsewhereMessage } from '../stock.js';
-import { stockScope, ownLocation, OWN_ALERT, ownQtySql, seesPrices, withoutPrices, storedPrices, OMIT_PRICES } from '../locationScope.js';
+import { stockScope, ownLocation, OWN_ALERT, ownQtySql, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
 // variant is stored as an ordinary product row (matrix_id, option1, option2), so
@@ -38,9 +38,6 @@ const variantSchema = z.object({
   status: z.boolean().default(true),
   low_stock_alert: alertLevel,
 });
-
-// Someone who doesn't see prices (locationScope.js seesPrices) sends none: see pricesFor below.
-const variantWithoutPrices = variantSchema.omit(OMIT_PRICES);
 
 const matrixFields = {
   name: z.string().trim().min(1, 'Name is required').max(150),
@@ -89,10 +86,11 @@ const checkMatrix = (b, ctx) => {
   });
 };
 
-const schema = z.object(matrixFields).superRefine(checkMatrix);
-const schemaWithoutPrices = z
-  .object({ ...matrixFields, variants: z.array(variantWithoutPrices).min(1, 'Add at least one variant').max(MAX_VARIANTS) })
-  .omit(OMIT_PRICES)
+// The price fields someone doesn't see (locationScope.js hiddenPrices: the cost, or all of them) are not
+// taken from them: see pricesFor below.
+const schemaWithout = (hidden) => z
+  .object({ ...matrixFields, variants: z.array(variantSchema.omit(omitPrices(hidden))).min(1, 'Add at least one variant').max(MAX_VARIANTS) })
+  .omit(omitPrices(hidden))
   .superRefine(checkMatrix);
 
 const outMatrix = (m) => ({
@@ -133,8 +131,11 @@ const outVariant = (p) => ({
   low_stock_alert: p.low_stock_alert,
 });
 
-// The matrix and its variants without cost and the price levels.
-const matrixWithoutPrices = (m) => ({ ...withoutPrices(m), variants: m.variants.map(withoutPrices) });
+// The matrix and its variants without the price fields this user doesn't see.
+const matrixFor = (req, m) => {
+  const hidden = hiddenPrices(req);
+  return hidden.length ? { ...withoutPrices(m, hidden), variants: m.variants.map((v) => withoutPrices(v, hidden)) } : m;
+};
 
 // locationId: variant quantities are what that location holds instead of the totals.
 export async function loadMatrix(id, { locationId = null } = {}) {
@@ -166,9 +167,9 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
        ${where} ORDER BY m.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     scope ? [...params, scope.id] : params,
   );
-  const prices = seesPrices(req);
+  const hidden = hiddenPrices(req);
   ok(res, {
-    matrices: rows.map((m) => ({ ...(prices ? outMatrix(m) : withoutPrices(outMatrix(m))), variantCount: m.variant_count, totalQty: m.total_qty })),
+    matrices: rows.map((m) => ({ ...withoutPrices(outMatrix(m), hidden), variantCount: m.variant_count, totalQty: m.total_qty })),
     pagination: pagination(total, page, limit),
   });
 }));
@@ -180,7 +181,7 @@ r.get('/:id/grid', h(async (req, res) => {
   const scope = await stockScope(req);
   const m = await loadMatrix(req.params.id, { locationId: scope?.id });
   if (!m || !m.status) return fail(res, 404, 'Matrix item not found or inactive');
-  ok(res, seesPrices(req) ? m : matrixWithoutPrices(m));
+  ok(res, matrixFor(req, m));
 }));
 
 r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
@@ -188,7 +189,7 @@ r.get('/:id', requirePerm('products', 'view'), h(async (req, res) => {
   const scope = await stockScope(req);
   const m = await loadMatrix(req.params.id, { locationId: scope?.id });
   if (!m) return fail(res, 404, 'Matrix item not found');
-  ok(res, seesPrices(req) ? m : matrixWithoutPrices(m));
+  ok(res, matrixFor(req, m));
 }));
 
 function pgError(e, res) {
@@ -202,19 +203,19 @@ function pgError(e, res) {
   return true;
 }
 
-// Prices for someone who doesn't see them: an edit keeps what is stored (a new variant takes the matrix
-// item's own prices), a new matrix item starts at 0. Locks the matrix row first.
-async function pricesFor(client, b, id) {
+// The price fields someone doesn't see (`hidden`): an edit keeps what is stored (a new variant takes the
+// matrix item's own), a new matrix item starts at 0. Locks the matrix row first.
+async function pricesFor(client, b, id, hidden) {
   const stored = id ? (await client.query(`SELECT * FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0] : null;
   if (id && !stored) return false;
-  const base = storedPrices(stored);
+  const base = storedPrices(stored, hidden);
   const variants = id
     ? new Map((await client.query(`SELECT * FROM products WHERE matrix_id = $1 ORDER BY id`, [id])).rows.map((v) => [v.id, v]))
     : new Map();
   Object.assign(b, base);
   for (const v of b.variants) {
     const was = v.id && variants.get(v.id);
-    Object.assign(v, was ? storedPrices(was) : base);
+    Object.assign(v, was ? storedPrices(was, hidden) : base);
   }
   return true;
 }
@@ -313,8 +314,8 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
 
 async function handleSave(req, res, id) {
   const scope = await stockScope(req);
-  const prices = seesPrices(req);
-  const b = validate(prices ? schema : schemaWithoutPrices, req.body, res);
+  const hidden = hiddenPrices(req);
+  const b = validate(schemaWithout(hidden), req.body, res);
   if (!b) return;
   if (!(await query(`SELECT 1 FROM categories WHERE id=$1`, [b.category_id])).rowCount)
     return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
@@ -323,7 +324,7 @@ async function handleSave(req, res, id) {
   let result;
   try {
     result = await tx(async (client) => {
-      if (!prices && !(await pricesFor(client, b, id))) throw Object.assign(new Error('abort'), { result: { notFound: true } });
+      if (hidden.length && !(await pricesFor(client, b, id, hidden))) throw Object.assign(new Error('abort'), { result: { notFound: true } });
       const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, { shownAt: scope?.id, own: ownLocation(req) });
       if (!out.id) throw Object.assign(new Error('abort'), { result: out });
       return out;

@@ -6,7 +6,7 @@ import { h, ok } from '../http.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay } from '../balance.js';
-import { stockScope, seesPrices, ownLocation, stockedAtSql } from '../locationScope.js';
+import { stockScope, seesCost, ownLocation, stockedAtSql } from '../locationScope.js';
 
 const r = Router();
 
@@ -28,9 +28,9 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
         count(*) FILTER (WHERE ${qty} <= 0)::int out_of_stock,
         count(*) FILTER (WHERE ${qty} > 0 AND ${qty} <= ${alert})::int low_stock
       FROM ${from} WHERE p.status${stocked}`, scopeParams)).rows[0];
-    // stock value is at cost, so not for those who don't see prices; like the Inventory report it takes
+    // stock value is at cost, so only with "See cost prices"; like the Inventory report it takes
     // turned-off products too, since their stock is still on the shelf
-    if (seesPrices(req)) {
+    if (seesCost(req)) {
       counts.stock_value = (await query(`SELECT COALESCE(sum(GREATEST(${qty},0) * p.cost),0) v FROM ${from}`, scopeParams)).rows[0].v;
     }
     data.products = counts;

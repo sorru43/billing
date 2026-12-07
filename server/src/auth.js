@@ -40,6 +40,8 @@ export function publicUser(u) {
     roleName: u.role_name ?? null,
     locationId: u.location_id || null,
     locationName: u.location_name ?? null,
+    // has an approval PIN (minPrice.js); the PIN itself is never sent
+    hasApprovalPin: Boolean(u.approval_pin_hash),
     status: u.status,
     createdAt: u.created_at,
   };
