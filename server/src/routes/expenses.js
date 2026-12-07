@@ -1,4 +1,5 @@
-// Expenses (Module 2): money going out, paid or due, with how it was paid and an optional bill / receipt.
+// Expenses (Module 2): money going out, paid or not paid yet (due, with the day it should be paid by),
+// with how it was paid and an optional bill / receipt.
 // Due entries for salaries and recurring expenses are made by generateDueExpenses (expenses.js), which
 // also runs when the list is opened. Salary entries are hidden from roles without Staff view.
 import { Router } from 'express';
@@ -26,7 +27,9 @@ const schema = z.object({
   payee: z.string().trim().max(200).default(''),
   amount: money,
   expenseDate: isoDate,
-  status: z.enum(['paid', 'due'], { message: 'Choose Paid or Due' }).default('paid'),
+  status: z.enum(['paid', 'due'], { message: 'Choose Paid or Not paid' }).default('paid'),
+  // the day a not-paid expense should be paid by (blank: its own date)
+  dueDate: isoDate.optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   paidDate: isoDate.optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
   payMethod: methodField.optional().or(z.literal('')).transform((v) => v || ''),
   reference: z.string().trim().max(100).default(''),
@@ -72,6 +75,8 @@ r.get('/', requirePerm('expenses', 'view'), h(async (req, res) => {
   const status = ['due', 'paid', 'cancelled'].includes(req.query.status) ? req.query.status : null;
   if (status) add('e.status = $?', status);
   else conds.push(`e.status <> 'cancelled'`);
+  const today = localDay();
+  if (req.query.overdue === '1') add(`e.status = 'due' AND e.due_date < $?::date`, today);
   if (isIsoDate(req.query.from)) add('e.expense_date >= $?::date', req.query.from);
   if (isIsoDate(req.query.to)) add('e.expense_date <= $?::date', req.query.to);
   if (isUuid(req.query.category)) add('e.category_id = $?', req.query.category);
@@ -91,19 +96,20 @@ r.get('/', requirePerm('expenses', 'view'), h(async (req, res) => {
     params,
   )).rows[0];
   const { rows } = await query(
-    `${EXPENSE_SELECT} ${where} ORDER BY e.expense_date DESC, e.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+    `${EXPENSE_SELECT} ${where} ORDER BY ${status === 'due' ? 'e.due_date, e.created_at' : 'e.expense_date DESC, e.created_at DESC'} LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  // the cards: this week, this month, what is due now (whatever the filters)
+  // the cards: this week, this month, what is due now and what is overdue (whatever the filters)
   const settings = await expenseSettings();
-  const today = localDay();
   const w = salaryWeek(today, settings);
   const vis = seesSalaries(req) ? '' : ` AND ${NOT_SALARY_SQL}`;
   const cards = (await query(
     `SELECT coalesce(sum(e.amount) FILTER (WHERE e.expense_date BETWEEN $1::date AND $2::date), 0) AS week,
             coalesce(sum(e.amount) FILTER (WHERE date_trunc('month', e.expense_date) = date_trunc('month', $3::date)), 0) AS month,
             coalesce(sum(e.amount) FILTER (WHERE e.status = 'due' AND e.expense_date <= $3::date), 0) AS due_now,
-            count(*) FILTER (WHERE e.status = 'due' AND e.expense_date <= $3::date)::int AS due_count
+            count(*) FILTER (WHERE e.status = 'due' AND e.expense_date <= $3::date)::int AS due_count,
+            coalesce(sum(e.amount) FILTER (WHERE e.status = 'due' AND e.due_date < $3::date), 0) AS overdue,
+            count(*) FILTER (WHERE e.status = 'due' AND e.due_date < $3::date)::int AS overdue_count
        FROM expenses e WHERE e.status <> 'cancelled'${vis}`,
     [w.start, w.end, today],
   )).rows[0];
@@ -111,7 +117,8 @@ r.get('/', requirePerm('expenses', 'view'), h(async (req, res) => {
     expenses: rows.map(expenseOut),
     pagination: pagination(totals.n, page, limit),
     totals: { total: Number(totals.total), fixed: Number(totals.fixed), variable: Number(totals.variable) },
-    cards: { thisWeek: Number(cards.week), thisMonth: Number(cards.month), dueNow: Number(cards.due_now), dueCount: cards.due_count, week: w },
+    cards: { thisWeek: Number(cards.week), thisMonth: Number(cards.month), dueNow: Number(cards.due_now), dueCount: cards.due_count,
+      overdue: Number(cards.overdue), overdueCount: cards.overdue_count, week: w },
   });
 }));
 
@@ -132,10 +139,10 @@ r.post('/', requirePerm('expenses', 'create'), h(async (req, res) => {
     const paid = b.status === 'paid';
     const { rows } = await client.query(
       `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, status, paid_date, pay_method, reference, staff_id, notes, created_by,
-                             location_id)
-       VALUES ('EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+                             location_id, due_date)
+       VALUES ('EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
       [b.categoryId, link.cat.kind, b.title, b.payee, b.amount, b.expenseDate, b.status, paid ? b.paidDate || b.expenseDate : null, b.payMethod,
-        b.reference, b.staffId, b.notes, req.user.id, b.locationId],
+        b.reference, b.staffId, b.notes, req.user.id, b.locationId, paid ? null : b.dueDate || b.expenseDate],
     );
     return { id: rows[0].id };
   });
@@ -160,10 +167,11 @@ r.put('/:id', requirePerm('expenses', 'edit'), h(async (req, res) => {
     const paid = b.status === 'paid';
     await client.query(
       `UPDATE expenses SET category_id=$1, kind=$2, title=$3, payee=$4, amount=$5, expense_date=$6, status=$7, paid_date=$8, pay_method=$9,
-              reference=$10, staff_id=$11, notes=$12, location_id=$13, updated_at=now()
-        WHERE id=$14`,
+              reference=$10, staff_id=$11, notes=$12, location_id=$13, due_date=$14, updated_at=now()
+        WHERE id=$15`,
+      // a paid one keeps the due date it had; a not-paid one with none sent keeps its own, else its date
       [b.categoryId, link.cat.kind, b.title, b.payee, b.amount, b.expenseDate, b.status, paid ? b.paidDate || e.paid_date || b.expenseDate : null,
-        b.payMethod, b.reference, staffId, b.notes, b.locationId, e.id],
+        b.payMethod, b.reference, staffId, b.notes, b.locationId, b.dueDate || e.due_date || (paid ? null : b.expenseDate), e.id],
     );
     return { id: e.id };
   });

@@ -62,7 +62,8 @@ export function recurringPeriod(t, today, settings) {
 
 // ---- the job -----------------------------------------------------------------------------------------
 // The due entries of the current period: a salary for every active staff member working in this week,
-// and one per active recurring expense whose dates cover this period. Returns how many it made.
+// and one per active recurring expense whose dates cover this period. Each is due on its own day (the pay
+// day, the recurring expense's day). Returns how many it made.
 export async function generateDueExpenses() {
   const settings = await expenseSettings();
   const today = localDay();
@@ -71,9 +72,9 @@ export async function generateDueExpenses() {
   const salaries = (await query(`SELECT id FROM expense_categories WHERE is_salary ORDER BY created_at LIMIT 1`)).rows[0];
   if (salaries) {
     const { rowCount } = await query(
-      `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, period_start, period_end, status, pay_method, staff_id, location_id)
+      `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, period_start, period_end, status, due_date, pay_method, staff_id, location_id)
        SELECT 'EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, 'fixed',
-              'Salary – ' || s.name || ' – ' || $5::text, s.name, s.weekly_salary, $4::date, $2::date, $3::date, 'due', s.pay_method, s.id, s.location_id
+              'Salary – ' || s.name || ' – ' || $5::text, s.name, s.weekly_salary, $4::date, $2::date, $3::date, 'due', $4::date, s.pay_method, s.id, s.location_id
          FROM staff s
         WHERE s.status AND s.weekly_salary > 0 AND s.start_date <= $3::date AND (s.end_date IS NULL OR s.end_date >= $2::date)
           AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.staff_id = s.id
@@ -95,8 +96,8 @@ export async function generateDueExpenses() {
     // not due when it starts after this period or has ended before its due day
     if (startDate > p.end || (endDate && endDate < date)) continue;
     const { rowCount } = await query(
-      `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, period_start, period_end, status, pay_method, recurring_id, location_id, notes)
-       SELECT 'EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::date, $7::date, $8::date, 'due', $9, $10, $11, $12
+      `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, period_start, period_end, status, due_date, pay_method, recurring_id, location_id, notes)
+       SELECT 'EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::date, $7::date, $8::date, 'due', $6::date, $9, $10, $11, $12
         WHERE NOT EXISTS (SELECT 1 FROM expenses e WHERE e.recurring_id = $10 AND e.period_start <= $8::date AND e.period_end >= $7::date)
        ON CONFLICT DO NOTHING`,
       [t.category_id, t.kind, `${t.title} – ${p.label}`, t.payee, t.amount, date, p.start, p.end, t.pay_method, t.id, t.location_id, t.notes],
@@ -123,6 +124,8 @@ export const seesSalaries = (req) => can(req, 'staff', 'view');
 export const NOT_SALARY_SQL = `(e.staff_id IS NULL AND NOT EXISTS (SELECT 1 FROM expense_categories sc WHERE sc.id = e.category_id AND sc.is_salary))`;
 
 const day = (d) => (d ? String(d).slice(0, 10) : null);
+// Not paid and past its due date, by the store's day.
+export const isOverdue = (e, today = localDay()) => e.status === 'due' && Boolean(e.due_date) && day(e.due_date) < today;
 export const expenseOut = (e) => ({
   id: e.id,
   expenseNumber: e.expense_number,
@@ -137,6 +140,8 @@ export const expenseOut = (e) => ({
   periodStart: day(e.period_start),
   periodEnd: day(e.period_end),
   status: e.status,
+  dueDate: day(e.due_date),
+  overdue: isOverdue(e),
   paidDate: day(e.paid_date),
   payMethod: e.pay_method,
   reference: e.reference,
