@@ -654,7 +654,7 @@ describe('an edit that lowers a price', () => {
   test('an approved low price covers the units it was approved for: more of them ask again, fewer do not', async () => {
     const inv = expectStatus(await holder.post('/invoices', draft([line(widget, 11, 2)], { belowMinimum: { note: 'Two at a loss' } })), 201, 'two units approved').data;
     const edit = (api, items, belowMinimum) => api.put(`/invoices/${inv.id}`, draft(items, belowMinimum ? { belowMinimum } : {}));
-    const more = await edit(seller, [line(widget, 11, 1000)]);
+    const more = await edit(seller, [line(widget, 11, 10)]);
     assert.equal(more.status, 409);
     assert.equal(more.message, BELOW);
     assert.equal((await edit(seller, [line(widget, 11, 3)])).status, 409, 'one more unit asks too');

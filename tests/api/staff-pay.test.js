@@ -197,7 +197,7 @@ describe('marking a day', () => {
     const view = await dayView(admin, '2026-03-04');
     const mine = view.staff.filter((x) => x.name.startsWith(tag));
     assert.deepEqual(mine.map((x) => x.name), [`${tag} working`]);
-    assert.deepEqual(mine[0], { id: working.id, name: `${tag} working`, jobTitle: '', locationName: '', shiftFrom: '09:00', shiftTo: '17:00', hourlyRate: 20, payMethod: 'cash', marked: null });
+    assert.deepEqual(mine[0], { id: working.id, name: `${tag} working`, jobTitle: '', locationName: '', shiftFrom: '09:00', shiftTo: '17:00', salaryBooked: false, hourlyRate: 20, payMethod: 'cash', marked: null });
     assert.equal(view.today, today());
     assert.equal((await admin.get('/staff-attendance', { day: 'yesterday' })).status, 422);
   });

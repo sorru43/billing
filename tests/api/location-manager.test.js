@@ -951,7 +951,7 @@ describe('staff tied to a location', () => {
     try {
       assert.equal((await importAs(seller, csv)).data.failed, 0);
       const changed = await importAs(seller, csv.replace(/,4,(?=[^,\n]*,Active)/, ',6,'));
-      assert.deepEqual(changed.data.errors.map((e) => e.message), ['Choose a location that is turned on']);
+      assert.deepEqual(changed.data.errors.map((e) => e.message), ["Quantity is 6 in the file and 4 in stock. Change stock with Adjust stock on the product's stock page"]);
       assert.equal(await at(p.id, spot), 4);
     } finally {
       expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
@@ -1589,7 +1589,7 @@ describe('staff tied to a location', () => {
         assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE vendor_id = $1`, [v.id])).rows[0].n, 1, 'only the admin\'s payment');
         const del = await mgr.del(`/vendors/${v.id}`);
         assert.equal(del.status, 409);
-        assert.equal(del.message, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+        assert.equal(del.message, 'This vendor still has unpaid receivings, a cheque that has not cleared or credit. Ask office staff, or turn the vendor off instead of deleting.');
         assert.match((await admin.del(`/vendors/${v.id}`)).message, /is still owed 5\.00 on 1 receiving/, 'the admin is told the amount');
       } finally {
         await mgr.restore();
@@ -1943,7 +1943,7 @@ describe('staff tied to a location', () => {
 
     const gone = await clerk.del(`/vendors/${v.id}`);
     assert.equal(gone.status, 409);
-    assert.equal(gone.message, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+    assert.equal(gone.message, 'This vendor still has unpaid receivings, a cheque that has not cleared or credit. Ask office staff, or turn the vendor off instead of deleting.');
 
     const third = expectStatus(await clerk.post('/receivings', body(shop)), 201).data;
     assert.equal(await status(third), 'paid', 'paid from credit');
