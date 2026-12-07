@@ -183,7 +183,14 @@ export default function App() {
               <Route path="expenses/categories" element={g('expenses', <ExpenseCategories />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
               <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
-              <Route path="vendor-cheques" element={g('payment_clearance', <VendorCheques />)} />
+              <Route
+                path="vendor-cheques"
+                element={
+                  <Guard check={(can) => can('payment_clearance') && can('product_cost')}>
+                    <VendorCheques />
+                  </Guard>
+                }
+              />
               <Route
                 path="import-export"
                 element={

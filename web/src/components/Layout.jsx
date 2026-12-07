@@ -59,7 +59,8 @@ const MENU = [
     children: [
       { to: '/admin/payments', end: true, key: 'nav.payment_history', title: 'Payment History', slug: 'payment_history' },
       { to: '/admin/payments/pending', key: 'nav.pending_payments', title: 'Pending Payments', slug: 'payment_clearance' },
-      { to: '/admin/vendor-cheques', key: 'nav.vendor_cheques', title: 'Vendor Cheques', slug: 'payment_clearance' },
+      // vendor money: also needs "See cost prices"
+      { to: '/admin/vendor-cheques', key: 'nav.vendor_cheques', title: 'Vendor Cheques', slug: 'payment_clearance', also: 'product_cost' },
     ],
   },
   { type: 'link', to: '/admin/returns', icon: <Undo2 size={16} />, key: 'nav.returns', title: 'Returns', slug: 'returns', addPath: '/admin/returns/new' },
@@ -167,7 +168,7 @@ function Sidebar({ isOpen }) {
         return null;
       }
       if (item.type === 'collapsible') {
-        const children = item.children.filter((c) => !c.slug || can(c.slug));
+        const children = item.children.filter((c) => (!c.slug || can(c.slug)) && (!c.also || can(c.also)));
         return children.length ? { ...item, children } : null;
       }
       return item;

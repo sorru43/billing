@@ -6,7 +6,7 @@ import { h, ok } from '../http.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL, lowAnywhereSql, stockPerLocation } from '../stock.js';
 import { salesRules } from '../rules.js';
 import { localDay, WAITING_SQL } from '../balance.js';
-import { stockScope, seesPrices, seesCost, ownLocation, stockedAtSql } from '../locationScope.js';
+import { stockScope, seesCost, ownLocation, stockedAtSql } from '../locationScope.js';
 import { seesFullLists } from '../listSearch.js';
 import { seesSalaries, NOT_SALARY_SQL } from '../expenses.js';
 import { remindersFor } from '../reminders.js';
@@ -97,13 +97,14 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
     data.overdueExpenses = { count: o.count, amount: Number(o.amount) };
   }
   // The money totals (REQ-13.08): what is waiting to go out and to come in. Staff tied to a location get
-  // what their location owes vendors, as on the Vendors page (no credit: that is the office's).
+  // what their location owes vendors, as on the Vendors page (no credit: that is the office's). What
+  // vendors are owed is at cost, so it also needs "See cost prices", as the Vendors page does.
   if (can(req, 'dashboard_money', 'view')) {
     const own = ownLocation(req);
     const e = (await query(
       `SELECT count(*)::int AS count, coalesce(sum(e.amount), 0) AS amount FROM expenses e WHERE e.status = 'due'${salaries}`,
     )).rows[0];
-    const v = (await query(
+    const v = !seesCost(req) ? null : (await query(
       `SELECT count(*) FILTER (WHERE t.owed > 0)::int AS vendors, coalesce(sum(t.owed), 0) AS amount
          FROM (SELECT greatest(0, sum(greatest(0, x.total - coalesce(x.paid_amount, 0))) - ${own ? '0' : 'coalesce(max(v.credit_balance), 0)'}) AS owed
                  FROM receivings x LEFT JOIN vendors v ON v.id = x.vendor_id
@@ -117,7 +118,7 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
     )).rows[0];
     data.money = {
       pendingExpenses: { count: e.count, amount: Number(e.amount) },
-      owedToVendors: { vendors: v.vendors, amount: Number(v.amount) },
+      ...(v ? { owedToVendors: { vendors: v.vendors, amount: Number(v.amount) } } : {}),
       customerCheques: { count: c.count, amount: Number(c.amount) },
     };
   }

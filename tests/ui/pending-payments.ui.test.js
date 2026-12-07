@@ -14,6 +14,7 @@ let api;
 let browser;
 let page; // admin
 let prod;
+let bought; // what receivings buy: a receiving sets its product's cost, and `prod` must stay sellable at any price
 let cats;
 let main;
 const ahead = (n) => daysAgo(-n);
@@ -22,6 +23,7 @@ before(async () => {
   srv = await startServer({ name: 'billing_autotest_pending_ui', port: 3732 });
   api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   prod = await fx.product(api, { price: 10, quantity: 100000 });
+  bought = await fx.product(api, { price: 10, quantity: 0 });
   cats = Object.fromEntries((await api.get('/expense-categories')).data.map((c) => [c.name, c]));
   main = (await api.get('/locations/options')).data.find((l) => l.isDefault);
   browser = await launch();
@@ -39,7 +41,7 @@ const noProblems = (p = page) => assert.deepEqual(p.problems, [], 'no console er
 const row = (scope, text) => scope.locator('tbody tr', { hasText: text });
 const vendor = async (name) => expectStatus(await api.post('/vendors', { name }), 201, 'vendor').data;
 const receive = async (v, cost) => expectStatus(await api.post('/receivings', {
-  vendorId: v.id, vendorName: v.name, receivedDate: daysAgo(3), priceRule: 'none', locationId: main.id, items: [{ productId: prod.id, quantity: 1, cost }],
+  vendorId: v.id, vendorName: v.name, receivedDate: daysAgo(3), priceRule: 'none', locationId: main.id, items: [{ productId: bought.id, quantity: 1, cost }],
 }), 201, 'receiving').data;
 const cheque = async (v, amount, extra = {}) => expectStatus(await api.post(`/vendors/${v.id}/payments`, {
   amount, paymentMethod: 'check', paymentDate: daysAgo(2), ...extra,
