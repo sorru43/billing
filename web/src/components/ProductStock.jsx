@@ -5,10 +5,11 @@ import { SlidersHorizontal } from 'lucide-react';
 import { api } from '../api.js';
 import { formatDateTime, useAuth } from '../auth.jsx';
 import { REASON_LABELS } from '../stockReasons.js';
-import { CancelButton, Field, Loader, Modal, Pagination, SubmitButton, Table, TableState, inputCls } from './ui.jsx';
+import { Loader, Pagination, Table, TableState } from './ui.jsx';
+import { StockCountModal } from './StockCount.jsx';
 
 // The product page's stock per location (with each location's own low-stock alert), its movement history
-// and the Adjust action (server routes/productStock.js, routes/stock.js /adjust).
+// and the Adjust action, a count of one location (server routes/productStock.js, components/StockCount.jsx).
 // reference type → [page path, the right that opens it]
 const REF_PATHS = { invoice: ['invoices', 'invoices'], transfer: ['transfers', 'transfers'], receiving: ['receiving', 'receiving'], return: ['returns', 'returns'] };
 const selectCls = 'border border-gray-300 rounded-md px-2 py-1.5 text-sm bg-white';
@@ -78,67 +79,7 @@ function AlertCell({ productId, row, canEdit, onSaved }) {
   );
 }
 
-// own: the location of a user tied to one, the only place they may adjust (server routes/stock.js).
-function AdjustModal({ productId, locations, own, onClose, onDone }) {
-  const open = locations.filter((l) => l.status && (!own || l.locationId === own));
-  const [form, setForm] = useState({ locationId: open[0]?.locationId || '', change: '', reason: '' });
-  const [errors, setErrors] = useState({});
-  const [saving, setSaving] = useState(false);
-  const set = (k) => (e) => {
-    setForm((f) => ({ ...f, [k]: e.target.value }));
-    setErrors(({ [k]: _, ...rest }) => rest);
-  };
-  const current = open.find((l) => l.locationId === form.locationId)?.quantity ?? 0;
-  const change = Number(form.change);
-  const preview = form.change !== '' && Number.isInteger(change) && change !== 0 ? current + change : null;
-  const submit = async (e) => {
-    e.preventDefault();
-    setErrors({});
-    setSaving(true);
-    try {
-      const r = await api.post('/stock/adjust', { productId, ...form });
-      toast.success(r.message);
-      onDone();
-      onClose();
-    } catch (err) {
-      setErrors(err.errors || {});
-      toast.error(err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Modal isOpen onClose={onClose} title="Adjust Stock" size="md">
-      <form onSubmit={submit} className="space-y-3" data-testid="adjust-form">
-        <Field label="Location" required htmlFor="adj-location" error={errors.locationId}>
-          {own && !open.length ? (
-            <p className="text-sm text-red-700" data-testid="adjust-own-off">Your location is turned off</p>
-          ) : (
-            <select id="adj-location" required value={form.locationId} onChange={set('locationId')} className={`${inputCls} bg-white`}>
-              {open.map((l) => <option key={l.locationId} value={l.locationId}>{l.name} ({l.quantity})</option>)}
-            </select>
-          )}
-        </Field>
-        <Field label="Change (+ add, − take off)" required htmlFor="adj-change" error={errors.change}>
-          <input id="adj-change" type="number" step="1" required value={form.change} onChange={set('change')} className={inputCls} placeholder="e.g. -3" />
-        </Field>
-        <p className="text-sm text-gray-600" data-testid="adjust-preview">
-          {preview === null ? `Now ${current}.` : `${current} → ${preview}`}
-          {preview !== null && preview < 0 && <span className="text-red-600"> Stock can't go below zero.</span>}
-        </p>
-        <Field label="Reason" required htmlFor="adj-reason" error={errors.reason}>
-          <input id="adj-reason" required maxLength={500} value={form.reason} onChange={set('reason')} className={inputCls} placeholder="e.g. damaged, lost, found in the count" />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <CancelButton onClick={onClose} />
-          {open.length > 0 && <SubmitButton isLoading={saving}>Save Adjustment</SubmitButton>}
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-// adjustRequest: a number that opens the Adjust box each time it goes up (the product form's link).
+// adjustRequest: a number that opens the count box each time it goes up (the product form's link).
 // onQuantity: told the quantity this user sees (the total, or their one location's count) after each load.
 export default function ProductStock({ productId, onQuantity, adjustRequest = 0 }) {
   const { can, ownLocation: own } = useAuth();
@@ -251,7 +192,10 @@ export default function ProductStock({ productId, onQuantity, adjustRequest = 0 
                 <td className="px-4 py-2">{m.locationName}</td>
                 <td className={`px-4 py-2 font-semibold ${m.delta < 0 ? 'text-red-700' : 'text-green-700'}`}>{signed(m.delta)}</td>
                 <td className="px-4 py-2 font-semibold text-gray-950">{m.balanceAfter}</td>
-                <td className="px-4 py-2">{REASON_LABELS[m.reason] || m.reason}{m.note && <span className="text-gray-500"> · {m.note}</span>}</td>
+                <td className="px-4 py-2">
+                  {REASON_LABELS[m.reason] || m.reason}{m.adjustReason && `: ${m.adjustReason}`}
+                  {m.note && <span className="text-gray-500"> · {m.note}</span>}
+                </td>
                 <td className="px-4 py-2"><Reference m={m} /></td>
                 <td className="px-4 py-2">{m.userName || '—'}</td>
               </tr>
@@ -261,10 +205,9 @@ export default function ProductStock({ productId, onQuantity, adjustRequest = 0 
         <Pagination pagination={moves.pagination} onPage={(page) => setFilters((f) => ({ ...f, page }))} />
       </div>
       {adjusting && (
-        <AdjustModal
-          productId={productId}
-          locations={stock.locations}
-          own={own}
+        <StockCountModal
+          product={{ id: productId, name: stock.name }}
+          locations={stock.locations.filter((l) => l.status).map((l) => ({ id: l.locationId, name: l.name, quantity: l.quantity }))}
           onClose={() => setAdjusting(false)}
           onDone={reload}
         />

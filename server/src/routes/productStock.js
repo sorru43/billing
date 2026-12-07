@@ -7,7 +7,7 @@ import { stockScope, ownLocation } from '../locationScope.js';
 import { ALERT_SQL, DEFAULT_ALERT, LOCATION_ALERT_SQL, MOVE_REASONS } from '../stock.js';
 
 // A product's stock per location, its movement history and the per-location low-stock alert (product
-// page, Module 8). Mounted at /products. Adjustments are in routes/stock.js.
+// page, Module 8). Mounted at /products. Counting stock is in routes/stock.js.
 const r = Router();
 
 const productName = async (id) => (isUuid(id) ? (await query(`SELECT name FROM products WHERE id = $1`, [id])).rows[0]?.name : null);
@@ -103,7 +103,7 @@ r.get('/:id/movements', requirePerm('products', 'view'), h(async (req, res) => {
   ok(res, {
     movements: rows.map((m) => ({
       id: m.id, locationId: m.location_id, locationName: m.location_name, delta: m.delta, balanceAfter: m.balance_after,
-      reason: m.reason, note: m.note, refType: m.ref_type, refNumber: m.ref_number,
+      reason: m.reason, adjustReason: m.adjust_reason, note: m.note, refType: m.ref_type, refNumber: m.ref_number,
       // an invoice deleted or archived since has no page: its number shows as plain text
       refId: m.ref_type === 'invoice' && !m.invoice_alive ? null : m.ref_id,
       // both ends, so the page links a transfer only for staff who may open it (transfers.js loadTransfer)

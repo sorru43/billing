@@ -8,7 +8,7 @@ import { useAuth, useMoney, formatDate, Logo } from '../auth.jsx';
 import { Loader, StatusBadge } from '../components/ui.jsx';
 import EmailInvoiceModal from './EmailInvoiceModal.jsx';
 import MarkPaidModal from '../components/MarkPaidModal.jsx';
-import { InvoicePaymentBadge, PaymentStatusBadge, methodLabel, useClearanceNoun } from '../components/PaymentMethods.jsx';
+import { InvoicePaymentBadge, PaymentStatusBadge, isWaiting, methodLabel, useClearanceNoun } from '../components/PaymentMethods.jsx';
 import { usePaymentActions } from '../components/PaymentActions.jsx';
 import { useI18n } from '../i18n.jsx';
 import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
@@ -398,7 +398,7 @@ export default function InvoiceView() {
               </div>
             )}
             {/* Cheques / wires received but not cleared: listed, not counted in Balance Due. */}
-            {(inv.payments || []).filter((p) => p.status === 'pending').map((p) => (
+            {(inv.payments || []).filter((p) => isWaiting(p.status)).map((p) => (
               <div key={p.id} className="flex justify-between gap-2 text-xs text-amber-800" data-testid="pending-line">
                 {/* a long reference wraps instead of pushing the amount off the paper */}
                 <span className="min-w-0 [overflow-wrap:anywhere]">

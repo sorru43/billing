@@ -5,10 +5,12 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes, noMoney } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate } from '../http.js';
 import { toCsv } from '../pdf.js';
-import { receiveCustomerPayment, normalizeMethod, localDay } from '../balance.js';
+import { receiveCustomerPayment, normalizeMethod, localDay, WAITING_SQL } from '../balance.js';
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { seesPrices } from '../locationScope.js';
+import { seesFullLists, mustSearchMore, phoneMatchSql, SEARCH_ONLY } from '../listSearch.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 
 const r = Router();
 
@@ -28,6 +30,8 @@ const fields = {
   // Credit limit (rules.js): set only by admins and roles with "Customer credit limit" edit.
   creditLimitType: z.enum(CREDIT_LIMIT_TYPES, { message: 'Credit limit must be none, invoice count or amount' }).optional(),
   creditLimitValue: z.coerce.number().min(0).max(1e11).optional().or(z.null()),
+  // false: opted out of balance emails (balanceEmail.js). Left as it is when not sent.
+  balanceEmails: z.boolean().optional(),
 };
 const schema = z.object(fields);
 
@@ -48,6 +52,7 @@ const out = (c) => ({
   id: c.id, name: c.name, company: c.company, email: c.email, phone: c.phone, address: c.address,
   taxNumber: c.tax_number, priceLevel: c.price_level, notes: c.notes, status: c.status, createdAt: c.created_at,
   creditLimitType: c.credit_limit_type || 'none', creditLimitValue: c.credit_limit_value == null ? null : Number(c.credit_limit_value),
+  balanceEmails: c.balance_emails !== false,
 });
 
 // Combined invoice totals per customer. Credit returns reduce what the customer owes; a cancelled
@@ -62,7 +67,7 @@ const TOTALS_SQL = `
   -- Owed outside invoices (a bounced cheque whose invoice was archived, bounce charges).
   (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj_owed,
   -- Cheques / wires received but not cleared: shown, never taken off the balance.
-  (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending,
+  (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p WHERE p.customer_id = c.id AND p.status ${WAITING_SQL}) AS pending,
   c.credit_balance AS credit_balance`;
 const round2 = (n) => Math.round(n * 100) / 100;
 const totalsOut = (c) => {
@@ -101,17 +106,28 @@ const canSeeBalance = (req) =>
 const canUpdateBalance = (req) => can(req, 'customers', 'edit') || can(req, 'invoices', 'edit') || can(req, 'invoices', 'create');
 
 const withoutCredit = ({ creditLimitType, creditLimitValue, ...rest }) => rest;
+// What a customer has been invoiced and has paid in all is for those who see the full lists (REQ-14.06):
+// left out of the list and of the balance its Update Balance box reads. What they owe stays.
+const withoutInvoiceTotals = ({ invoiceCount, total, paid, ...rest }) => rest;
+const totalsFor = (req) => (seesFullLists(req) ? totalsOut : (c) => withoutInvoiceTotals(totalsOut(c)));
+// A search on a saved customer (alias or table `t`): name, company, email, address, and the phone as
+// typed or as digits. $1 is the escaped search; the phone digits take the next places in `params`.
+const matchSql = (t, search, params) =>
+  `(${t}.name ILIKE $1 OR ${t}.company ILIKE $1 OR ${t}.email ILIKE $1 OR ${t}.phone ILIKE $1 OR ${t}.address ILIKE $1
+    OR ${phoneMatchSql(`${t}.phone_digits`, search, params)})`;
 
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
 // credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
 r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
+  // search-only staff get no customers until they have typed enough (listSearch.js)
+  if (mustSearchMore(req, search)) return ok(res, { customers: [], pagination: pagination(0, page, limit) });
   const conds = [];
   const params = [];
   if (search) {
     params.push(likeEscape(search));
-    conds.push('(c.name ILIKE $1 OR c.company ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1)');
+    conds.push(matchSql('c', search, params));
   }
   // how near a customer is to their credit limit is money: no filter or order by it without prices
   const near = req.query.credit === 'near' && seesPrices(req);
@@ -124,8 +140,9 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
     params,
   );
   // a Location Manager given Customers gets who they are, not what they owe or may owe
+  const totals = totalsFor(req);
   const shown = seesPrices(req)
-    ? (c) => ({ ...out(c), totals: totalsOut(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })
+    ? (c) => ({ ...out(c), totals: totals(c), creditUsedPercent: c.credit_used == null ? null : Number(c.credit_used) })
     : (c) => withoutCredit(out(c));
   ok(res, {
     customers: rows.map(shown),
@@ -134,12 +151,15 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
 }));
 
 // Picker on the invoice screen: invoice creators may search customers without the Customers module.
+// Search-only staff get no customers before they type: the first 20 by name would be a list. What they
+// type may be short, since billing a customer called Raj can't wait for five letters.
 r.get('/options', h(async (req, res) => {
   if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   const search = String(req.query.search || '').trim().slice(0, 100);
+  if (!search && !seesFullLists(req)) return ok(res, []);
   const params = search ? [likeEscape(search)] : [];
   const { rows } = await query(
-    `SELECT * FROM customers WHERE status = true ${search ? 'AND (name ILIKE $1 OR company ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1)' : ''}
+    `SELECT * FROM customers WHERE status = true ${search ? `AND ${matchSql('customers', search, params)}` : ''}
       ORDER BY name LIMIT 20`,
     params,
   );
@@ -180,6 +200,7 @@ function parseLicenceCell(cell, typeByName) {
 }
 
 r.get('/export', requirePerm('import_export', 'view'), requirePerm('customers', 'view'), h(async (req, res) => {
+  if (!seesFullLists(req)) return fail(res, 403, SEARCH_ONLY);
   const { rows } = await query(`SELECT * FROM customers ORDER BY name`);
   const held = new Map();
   for (const l of (await query(
@@ -425,7 +446,7 @@ r.get('/:id/balance', noMoney, h(async (req, res) => {
   if (!canSeeBalance(req)) return fail(res, 403, 'You do not have permission to view this balance');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Customer not found');
-  ok(res, { customer: out(rows[0]), totals: totalsOut(rows[0]) });
+  ok(res, { customer: out(rows[0]), totals: totalsFor(req)(rows[0]) });
 }));
 
 // Receive a payment: applied to the chosen invoice first (if any), then oldest unpaid
@@ -436,10 +457,14 @@ r.post('/:id/payments', noMoney, h(async (req, res) => {
   const b = validate(paymentSchema, req.body, res);
   if (!b) return;
   // A cheque / wire is saved as pending and settles nothing until it is marked cleared.
-  const result = await tx((client) => receiveCustomerPayment(client, {
-    customerId: req.params.id, amount: b.amount, method: normalizeMethod(b.paymentMethod), date: b.paymentDate,
-    reference: b.reference, notes: b.notes, userId: req.user?.id, invoiceId: b.invoiceId, bankName: b.bankName, chequeDate: b.chequeDate,
-  }));
+  const result = await tx(async (client) => {
+    const paid = await receiveCustomerPayment(client, {
+      customerId: req.params.id, amount: b.amount, method: normalizeMethod(b.paymentMethod), date: b.paymentDate,
+      reference: b.reference, notes: b.notes, userId: req.user?.id, invoiceId: b.invoiceId, bankName: b.bankName, chequeDate: b.chequeDate,
+    });
+    if (!paid.error) await queueBalanceEmail(client, req.params.id, { type: 'payment', paymentId: paid.payment.id, amount: b.amount });
+    return paid;
+  });
   if (result.error) return fail(res, result.status || 400, result.error);
   ok(res, {
     payment: result.payment,
@@ -457,9 +482,10 @@ r.post('/', requirePerm('customers', 'create'), h(async (req, res) => {
   if (limit.error) return fail(res, 422, limit.error, { creditLimitValue: limit.error });
   try {
     const { rows } = await query(
-      `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status, credit_limit_type, credit_limit_value)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, limit.type, limit.value],
+      `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status, credit_limit_type, credit_limit_value,
+                              balance_emails)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, limit.type, limit.value, b.balanceEmails !== false],
     );
     ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])), 'Customer created', 201);
   } catch (e) {
@@ -479,9 +505,11 @@ r.put('/:id', requirePerm('customers', 'edit'), h(async (req, res) => {
     const { rows } = await query(
       `UPDATE customers SET name=$1, company=$2, email=$3, phone=$4, address=$5, tax_number=$6, price_level=$7, notes=$8, status=$9, updated_at=now(),
               credit_limit_type = COALESCE($11, credit_limit_type),
-              credit_limit_value = CASE WHEN $11::text IS NULL THEN credit_limit_value ELSE $12::numeric END
+              credit_limit_value = CASE WHEN $11::text IS NULL THEN credit_limit_value ELSE $12::numeric END,
+              balance_emails = COALESCE($13, balance_emails)
         WHERE id=$10 RETURNING *`,
-      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id, limit ? limit.type : null, limit ? limit.value : null],
+      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id, limit ? limit.type : null, limit ? limit.value : null,
+        b.balanceEmails ?? null],
     );
     if (!rows.length) return fail(res, 404, 'Customer not found');
     ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])), 'Customer updated');
@@ -508,7 +536,7 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
             (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS n,
             (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS owed,
             (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj,
-            (SELECT count(*)::int FROM customer_payments p WHERE p.customer_id = c.id AND p.status = 'pending') AS pending
+            (SELECT count(*)::int FROM customer_payments p WHERE p.customer_id = c.id AND p.status ${WAITING_SQL}) AS pending
        FROM customers c WHERE c.id = $1`,
     [req.params.id],
   )).rows[0];

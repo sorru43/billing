@@ -57,18 +57,33 @@ function VendorSelect({ vendor, onPick, error }) {
 }
 
 // Pop-up list of products to reorder. Filter by category (catalogue) and brand (company), and choose
-// which stock levels to show: at/below each product's alert level, every quantity, or less than a typed number.
+// which stock levels to show: to reorder at any location, every quantity, or less than a typed number.
+// With more than one location, each has its own column beside the total (REQ-16.02).
 // Quantities typed survive filter changes, so you can build one order across several filters.
+// deliverTo: where the order delivers ('' = any location); "Fill up to alert level" fills for it (REQ-16.03).
 const SHOW_OPTIONS = [
   ['alert', 'Low stock (at or below alert level)'],
   ['all', 'All quantities'],
   ['below', 'Less than…'],
 ];
-function LowStockModal({ isOpen, onClose, onAdd }) {
+// How many to order to bring a product back up to the alert level, or 0 when it is above it. At one
+// location: what that location is short of. Anywhere: what every location that needs it is short of,
+// else (a product no location has stocked yet) what the total is short of the product's own level.
+function shortfall(p, at) {
+  const short = (l) => Math.max(1, p.alerts[l] - p.stock[l]);
+  if (at) return p.stock[at] <= p.alerts[at] ? short(at) : 0;
+  if (p.reorder.length) return p.reorder.reduce((a, l) => a + short(l), 0);
+  return p.quantity <= p.alertLevel ? Math.max(1, p.alertLevel - p.quantity) : 0;
+}
+
+function LowStockModal({ isOpen, onClose, onAdd, deliverTo }) {
   const money = useMoney();
   // low stock sends no cost to someone who doesn't see prices, so there is no cost column or total
   const { seesPrices } = useAuth();
   const [items, setItems] = useState(null);
+  // the turned-on locations this user sees, and the one location of someone who sees only theirs
+  const [columns, setColumns] = useState([]);
+  const [own, setOwn] = useState(null);
   const [qty, setQty] = useState({});
   const [seen, setSeen] = useState({}); // every product shown so far, so picks from other filters are kept
   const [categories, setCategories] = useState([]);
@@ -95,6 +110,8 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
       .get('/products/low-stock', { show, below: show === 'below' ? belowDebounced : undefined, category: category || undefined, brand: brand || undefined })
       .then((r) => {
         setItems(r.data.products);
+        setColumns(r.data.locations);
+        setOwn(r.data.stockLocation);
         setSeen((s) => ({ ...s, ...Object.fromEntries(r.data.products.map((p) => [p.id, p])) }));
       })
       .catch((e) => (toast.error(e.message), setItems([])));
@@ -103,9 +120,16 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
   const chosen = Object.entries(qty).filter(([id, q]) => Number(q) > 0 && seen[id]).map(([id, q]) => ({ product: seen[id], quantity: Number(q) }));
   const hidden = chosen.filter((c) => !(items || []).some((p) => p.id === c.product.id)).length;
   const total = round2(chosen.reduce((a, c) => a + c.quantity * c.product.cost, 0));
-  // Quick fill: order enough to bring every listed product back up to its alert level (at least 1).
+  // Quick fill: order enough to bring every listed product back up to the alert level where the order
+  // delivers (someone who sees one location orders for it). A product above the level keeps what was typed.
+  const fillAt = columns.find((l) => l.id === (own?.id || deliverTo)) || null;
   const fillToAlert = () =>
-    setQty((q) => ({ ...q, ...Object.fromEntries((items || []).map((p) => [p.id, String(Math.max(1, p.alertLevel - p.quantity))])) }));
+    setQty((q) => ({ ...q, ...Object.fromEntries((items || []).map((p) => [p.id, shortfall(p, fillAt?.id)]).filter(([, n]) => n > 0).map(([id, n]) => [id, String(n)])) }));
+  // one location's count is the quantity already shown
+  const perLocation = !own && columns.length > 1 ? columns : [];
+  const tone = (n, alert) => (n <= 0 ? 'text-red-600' : n <= alert ? 'text-yellow-700' : 'text-gray-700');
+  // a location that never stocked the product is not short of it: its zero stays grey
+  const toneAt = (p, l) => (p.reorder.includes(l) ? tone(p.stock[l], p.alerts[l]) : p.stock[l] <= 0 ? 'text-gray-400' : 'text-gray-700');
   const selCls = `${inputCls} bg-white h-[38px] !mt-0`;
 
   return (
@@ -166,8 +190,8 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
           <>
             <div className="flex flex-wrap justify-between items-center gap-2">
               <p className="text-xs text-gray-500">{items.length} product{items.length === 1 ? '' : 's'}. Type how many to order next to each one you want; leave the rest blank.</p>
-              <button type="button" onClick={fillToAlert} className="text-xs text-purple-600 font-semibold cursor-pointer">
-                Fill quantities up to alert level
+              <button type="button" onClick={fillToAlert} className="text-xs text-purple-600 font-semibold cursor-pointer" data-testid="fill-to-alert">
+                Fill quantities up to alert level{fillAt && !own && columns.length > 1 ? ` at ${fillAt.name}` : ''}
               </button>
             </div>
             <div className="max-h-[50vh] overflow-auto border border-gray-200 rounded-md">
@@ -177,7 +201,8 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
                     <th className="px-3 py-2">Product</th>
                     <th className="px-3 py-2">Category</th>
                     <th className="px-3 py-2">Brand</th>
-                    <th className="px-3 py-2 text-right">In Stock</th>
+                    {perLocation.map((l) => <th key={l.id} className="px-3 py-2 text-right" data-testid="low-location">{l.name}</th>)}
+                    <th className="px-3 py-2 text-right">{perLocation.length ? 'Total' : 'In Stock'}</th>
                     <th className="px-3 py-2 text-right">Alert at</th>
                     {seesPrices && <th className="px-3 py-2 text-right">Cost</th>}
                     <th className="px-3 py-2 w-28">Order Qty</th>
@@ -185,15 +210,18 @@ function LowStockModal({ isOpen, onClose, onAdd }) {
                 </thead>
                 <tbody>
                   {items.map((p) => (
-                    <tr key={p.id} className="border-t border-gray-100">
+                    <tr key={p.id} className="border-t border-gray-100" data-testid="low-row">
                       <td className="px-3 py-1.5">
                         <span className="block text-gray-950">{p.name}</span>
                         {p.barcode && <span className="block text-xs text-gray-400">{p.barcode}</span>}
                       </td>
                       <td className="px-3 py-1.5 text-gray-600">{p.category || '-'}</td>
                       <td className="px-3 py-1.5 text-gray-600">{p.brand || '-'}</td>
-                      <td className={`px-3 py-1.5 text-right font-semibold ${p.quantity <= 0 ? 'text-red-600' : p.quantity <= p.alertLevel ? 'text-yellow-700' : 'text-gray-700'}`}>{p.quantity}</td>
-                      <td className="px-3 py-1.5 text-right text-gray-500">{p.alertLevel}</td>
+                      {perLocation.map((l) => (
+                        <td key={l.id} className={`px-3 py-1.5 text-right tabular-nums ${toneAt(p, l.id)}`} title={`Alert at ${p.alerts[l.id]}`}>{p.stock[l.id]}</td>
+                      ))}
+                      <td className={`px-3 py-1.5 text-right font-semibold ${perLocation.length ? 'text-gray-950' : tone(p.quantity, p.alertLevel)}`}>{p.quantity}</td>
+                      <td className="px-3 py-1.5 text-right text-gray-500">{fillAt ? p.alerts[fillAt.id] : p.alertLevel}</td>
                       {seesPrices && <td className="px-3 py-1.5 text-right text-gray-600">{money(p.cost)}</td>}
                       <td className="px-3 py-1.5">
                         <input
@@ -728,7 +756,7 @@ export default function PurchaseOrderCreate() {
         )}
       </div>
 
-      <LowStockModal isOpen={lowOpen} onClose={() => setLowOpen(false)} onAdd={addProducts} />
+      <LowStockModal isOpen={lowOpen} onClose={() => setLowOpen(false)} onAdd={addProducts} deliverTo={ownLocation || locationId} />
       <CreatedModal
         pos={created}
         onDone={() => navigate('/admin/purchase-orders')}

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useAuth, Logo } from '../auth.jsx';
 import { useI18n, LanguageSelector } from '../i18n.jsx';
+import { ReminderBell } from './Reminders.jsx';
 
 const MENU = [
   { type: 'header', key: 'nav.main', title: 'Main' },
@@ -55,6 +56,7 @@ const MENU = [
     children: [
       { to: '/admin/payments', end: true, key: 'nav.payment_history', title: 'Payment History', slug: 'payment_history' },
       { to: '/admin/payments/pending', key: 'nav.pending_payments', title: 'Pending Payments', slug: 'payment_clearance' },
+      { to: '/admin/vendor-cheques', key: 'nav.vendor_cheques', title: 'Vendor Cheques', slug: 'payment_clearance' },
     ],
   },
   { type: 'link', to: '/admin/returns', icon: <Undo2 size={16} />, key: 'nav.returns', title: 'Returns', slug: 'returns', addPath: '/admin/returns/new' },
@@ -67,6 +69,7 @@ const MENU = [
     children: [
       { to: '/admin/expenses', end: true, key: 'nav.expense_list', title: 'Expenses', slug: 'expenses' },
       { to: '/admin/expenses/staff', key: 'nav.staff', title: 'Staff & Salaries', slug: 'staff' },
+      { to: '/admin/expenses/hours', key: 'nav.staff_hours', title: 'Staff Hours', slug: 'staff_attendance' },
       { to: '/admin/expenses/recurring', key: 'nav.recurring', title: 'Recurring', slug: 'expenses' },
       { to: '/admin/expenses/categories', key: 'nav.expense_categories', title: 'Categories', slug: 'expenses' },
     ],
@@ -313,6 +316,7 @@ function Header({ toggleSidebar }) {
       </div>
       <div className="flex items-center space-x-3">
         <LanguageSelector />
+        <ReminderBell />
         {quickItems.length > 0 && (
           <div className="relative">
             <button

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowRightLeft, Box, Calendar, CircleAlert, Clock, FolderTree, KeyRound, PackageX, ReceiptText, Users, Wallet } from 'lucide-react';
+import { ArrowRightLeft, Bell, Box, Calendar, CircleAlert, Clock, FileCheck, FolderTree, HandCoins, KeyRound, PackageX, ReceiptText, Truck, Users, Wallet } from 'lucide-react';
 import { api } from '../api.js';
 import { formatDate, useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 import { Loader, StatusBadge } from '../components/ui.jsx';
+import { ReminderLink } from '../components/Reminders.jsx';
 
 function Stat({ icon, label, value, tone = 'purple' }) {
   const tones = {
@@ -121,7 +122,40 @@ export default function Dashboard() {
         <Loader />
       ) : (
         <>
+          {/* cheques to take to the bank today, and our cheques vendors may bank today (also on the bell) */}
+          {data.reminders?.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3" data-testid="dash-reminders">
+              <h2 className="flex items-center gap-2 px-3 text-sm font-bold text-amber-900"><Bell size={16} /> Today</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1 mt-1">
+                {data.reminders.map((r) => <ReminderLink key={r.type} item={r} />)}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* money waiting to go out and to come in (role permission "Money totals on the dashboard") */}
+            {data.money && (
+              <Card title="Money waiting" icon={<Wallet size={20} />}>
+                <div className="col-span-2 grid grid-cols-1 gap-4" data-testid="dash-money">
+                  <Link to="/admin/expenses?status=due" className="contents">
+                    <Stat icon={<HandCoins size={18} />} label="Pending expenses" value={`${money(data.money.pendingExpenses.amount)} · ${data.money.pendingExpenses.count}`} tone="yellow" />
+                  </Link>
+                  <Link to="/admin/vendors" className="contents">
+                    <Stat icon={<Truck size={18} />} label="Owed to vendors" value={`${money(data.money.owedToVendors.amount)} · ${data.money.owedToVendors.vendors}`} tone="red" />
+                  </Link>
+                  <Link to="/admin/payments/pending" className="contents">
+                    <Stat icon={<FileCheck size={18} />} label="Customer cheques waiting" value={`${money(data.money.customerCheques.amount)} · ${data.money.customerCheques.count}`} tone="blue" />
+                  </Link>
+                </div>
+              </Card>
+            )}
+            {data.overdueExpenses?.count > 0 && (
+              <Card title="Overdue expenses" icon={<CircleAlert size={20} />}>
+                <Link to="/admin/expenses?status=due&overdue=1" className="contents" data-testid="dash-overdue">
+                  <Stat icon={<CircleAlert size={18} />} label="Past the due date" value={data.overdueExpenses.count} tone="red" />
+                  <Stat icon={<Wallet size={18} />} label="Not paid yet" value={money(data.overdueExpenses.amount)} tone="red" />
+                </Link>
+              </Card>
+            )}
             {data.products && (
               <Card title={data.stockLocation ? `${t('dash.inventory', 'Inventory')} · ${data.stockLocation.name}` : t('dash.inventory', 'Inventory')} icon={<Box size={20} />}>
                 <Stat icon={<Box size={18} />} label={t('dash.products', 'Products')} value={data.products.total} />
@@ -209,7 +243,33 @@ export default function Dashboard() {
                   </span>
                 </div>
                 {data.lowStock.length === 0 && <p className="text-sm text-gray-500">{t('dash.well_stocked', 'All products are well stocked.')}</p>}
-                {data.lowStock.map((p) => (
+                {/* more than one location: a column each, the low ones marked, and the total */}
+                {data.lowStock.length > 0 && (data.stockColumns || []).length > 1 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm" data-testid="dash-low-table">
+                      <thead>
+                        <tr className="text-xs uppercase text-gray-500 border-b border-gray-100">
+                          <th className="py-1 text-left font-medium">{t('dash.product', 'Product')}</th>
+                          {data.stockColumns.map((l) => <th key={l.id} className="py-1 pl-3 text-right font-medium">{l.name}</th>)}
+                          <th className="py-1 pl-3 text-right font-medium">{t('dash.total', 'Total')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.lowStock.map((p) => (
+                          <tr key={p.id} className="border-b border-gray-100" data-testid="dash-low-row">
+                            <td className="py-2 text-gray-950">{p.name}</td>
+                            {data.stockColumns.map((l) => (
+                              <td key={l.id} className={`py-2 pl-3 text-right tabular-nums ${p.low.includes(l.id) ? 'font-semibold text-yellow-700' : p.stock[l.id] <= 0 ? 'text-gray-400' : 'text-gray-700'}`}>
+                                {p.stock[l.id]}
+                              </td>
+                            ))}
+                            <td className="py-2 pl-3 text-right tabular-nums font-semibold text-gray-950">{p.quantity}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : data.lowStock.map((p) => (
                   <div key={p.id} className="flex justify-between py-2 border-b border-gray-100 text-sm">
                     <span className="text-gray-950">{p.name}</span>
                     <span className={`font-semibold ${p.quantity <= 0 ? 'text-red-600' : 'text-yellow-700'}`}>{p.quantity} {t('dash.left', 'left')} <span className="text-xs font-normal text-gray-400">({t('dash.alert_at', 'alert at')} {p.alert_level})</span></span>

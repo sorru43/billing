@@ -18,6 +18,10 @@ import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
 import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
 import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
+import { staffPaySettings, ROUND_TO } from '../staffPay.js';
+import { balanceEmailSettings } from '../balanceEmail.js';
+import { config } from '../config.js';
+import { adjustReasons } from '../stock.js';
 
 const r = Router();
 // Settings decide what everyone may see or do (the see-every-location switch among them): staff tied to a
@@ -87,6 +91,48 @@ r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
   const onlyOversell = Object.keys(b).every((k) => k === 'allowOutOfStockSales' || b[k] === undefined) && b.allowOutOfStockSales !== undefined;
   const msg = onlyOversell ? (b.allowOutOfStockSales ? 'Out-of-stock selling turned ON' : 'Out-of-stock selling turned OFF') : 'Inventory settings saved';
   ok(res, inventoryOut(next), msg);
+}));
+
+// The reasons a stock count picks from (REQ-15.02, stock.js adjustReasons). Anyone signed in may read them
+// (the count box lists them); settings editors change the list. A reason sent with its key keeps it, so a
+// renamed reason is still the same one; a new reason gets a key made from its name.
+r.get('/adjust-reasons', h(async (req, res) => {
+  ok(res, { reasons: await adjustReasons() });
+}));
+
+const reasonKey = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'reason';
+
+r.put('/adjust-reasons', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({
+    reasons: z.array(z.object({
+      key: z.string().trim().max(80).optional().default(''),
+      name: z.string({ message: 'Type the reason' }).trim().min(1, 'Type the reason').max(60, 'At most 60 characters'),
+    }), { message: 'Keep at least one reason' }).min(1, 'Keep at least one reason').max(30, 'At most 30 reasons'),
+  }), req.body, res);
+  if (!b) return;
+  const errors = {};
+  const names = new Set();
+  b.reasons.forEach((x, i) => {
+    if (names.has(x.name.toLowerCase())) errors[`reasons.${i}.name`] = 'This reason is on the list twice';
+    names.add(x.name.toLowerCase());
+  });
+  if (Object.keys(errors).length) return fail(res, 422, 'Please fix the highlighted fields', errors);
+  const stored = new Set((await adjustReasons()).map((x) => x.key));
+  const keys = new Set();
+  const kept = b.reasons.map((x) => {
+    const keep = stored.has(x.key) && !keys.has(x.key);
+    if (keep) keys.add(x.key);
+    return keep;
+  });
+  const reasons = b.reasons.map((x, i) => {
+    if (kept[i]) return { key: x.key, name: x.name };
+    let key = reasonKey(x.name);
+    for (let n = 2; keys.has(key); n++) key = `${reasonKey(x.name)}_${n}`;
+    keys.add(key);
+    return { key, name: x.name };
+  });
+  await setSetting('adjust_reasons', { reasons });
+  ok(res, { reasons }, 'Stock count reasons saved');
 }));
 
 // Payment clearance: which methods wait as "pending" until someone marks them cleared (balance.js).
@@ -187,6 +233,48 @@ r.put('/expenses', requirePerm('settings', 'edit'), h(async (req, res) => {
   const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
   await setSetting('expenses', { ...(await expenseSettings()), ...given });
   ok(res, await expenseSettings(), 'Expense settings saved');
+}));
+
+// Staff pay (REQ-12.04, 12.09 to 12.11): daily marking of hourly staff on or off, the weekly hours before
+// overtime and its multiplier (1 pays overtime at the normal rate), the break taken off a long shift, and
+// rounding of each shift. Anyone signed in may read it; settings editors change it. Fields left out keep
+// their value.
+r.get('/staff-pay', h(async (req, res) => {
+  ok(res, await staffPaySettings());
+}));
+
+r.put('/staff-pay', requirePerm('settings', 'edit'), h(async (req, res) => {
+  // an emptied box is refused, not read as 0
+  const number = (message) => z.preprocess((v) => (v === null || (typeof v === 'string' && v.trim() === '') ? Number.NaN : v), z.coerce.number({ message }));
+  const b = validate(z.object({
+    dailyMarking: z.boolean().optional(),
+    overtimeAfterHours: number('Enter the weekly hours (1 to 168)').pipe(z.number().min(1, 'At least 1 hour').max(168, 'A week has 168 hours')).optional(),
+    overtimeMultiplier: number('Enter the multiplier (1 to 5)').transform((n) => Math.round(n * 100) / 100)
+      .pipe(z.number().min(1, 'At least 1 (the normal rate)').max(5, 'At most 5')).optional(),
+    breakDeduction: z.boolean().optional(),
+    breakAfterHours: number('Enter the hours (0 to 24)').pipe(z.number().min(0, 'At least 0').max(24, 'At most 24')).optional(),
+    breakMinutes: number('Enter the minutes (0 to 240)').pipe(z.number().int('Whole minutes only').min(0, 'At least 0').max(240, 'At most 240')).optional(),
+    roundTo: z.coerce.number().refine((n) => ROUND_TO.includes(n), 'Choose Off, 15 or 30 minutes').optional(),
+  }), req.body, res);
+  if (!b) return;
+  const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  await setSetting('staff_pay', { ...(await staffPaySettings()), ...given });
+  ok(res, await staffPaySettings(), 'Staff pay settings saved');
+}));
+
+// Email (REQ-19): whether customers are sent their balance when it changes (balanceEmail.js). Off until
+// turned on. testAddress: where every customer email goes instead on this server (CUSTOMER_EMAIL_TO), if set.
+const emailOut = async () => ({ ...(await balanceEmailSettings()), testAddress: config.customerEmailTo || null });
+
+r.get('/email', requirePerm('settings', 'view'), h(async (req, res) => {
+  ok(res, await emailOut());
+}));
+
+r.put('/email', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({ customerBalanceEmails: z.boolean({ message: 'Choose on or off' }) }), req.body, res);
+  if (!b) return;
+  await setSetting('email', { ...(await getSetting('email')), customerBalanceEmails: b.customerBalanceEmails });
+  ok(res, await emailOut(), b.customerBalanceEmails ? 'Customer balance emails turned ON' : 'Customer balance emails turned OFF');
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may

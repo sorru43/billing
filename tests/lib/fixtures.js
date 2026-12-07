@@ -33,13 +33,13 @@ export async function locationManager(admin, base, loc, extra = {}) {
   return a;
 }
 
-// Counts `n` of a product at a location: one adjustment by the difference, the only way stock changes on
-// an existing product (needs Stock adjustments, which the admin holds).
-export async function countAt(api, productId, locationId, n, reason = 'Stock count') {
+// Counts `n` of a product at a location: the only way stock changes by hand on an existing product (needs
+// Stock adjustments, which the admin holds). Returns the count's answer, or undefined when nothing differs.
+export async function countAt(api, productId, locationId, n, note = 'Stock count', reasonKey = 'count_correction') {
   const stock = expectStatus(await api.get(`/products/${productId}/stock`), 200, 'product stock').data;
   const now = stock.locations.find((l) => l.locationId === locationId)?.quantity ?? 0;
-  if (n === now) return;
-  expectStatus(await api.post('/stock/adjust', { productId, locationId, change: n - now, reason }), 201, 'count by adjustment');
+  if (n === now) return undefined;
+  return expectStatus(await api.post('/stock/count', { lines: [{ productId, locationId, count: n, seen: now, reasonKey, note }] }), 201, 'count').data.lines[0];
 }
 
 export async function customer(api, { name = uniq('Customer'), email = '' } = {}) {
@@ -70,13 +70,14 @@ export async function balance(api, customerId) {
 }
 
 // A staff role with exactly these rights ({ slug: { view, create, edit, delete } }), a user in it, logged in.
-export async function staff(admin, base, perms) {
+// `user`: more fields for the user (locationId ties them to a location).
+export async function staff(admin, base, perms, user = {}) {
   const role = expectStatus(await admin.post('/roles', { roleName: uniq('Role'), status: true }), 201, 'create role').data;
   const full = Object.fromEntries(Object.entries(perms).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
   expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: full }), 200, 'set permissions');
   const username = uniq('user').replace(/\s+/g, '').toLowerCase().slice(0, 30);
   const password = 'Staff-Test-12345';
-  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true }), 201, 'create user');
+  expectStatus(await admin.post('/users', { firstName: 'Staff', username, password, roleId: role.id, status: true, ...user }), 201, 'create user');
   const a = await new Api(base).login(username, password);
   a.username = username;
   a.password = password;

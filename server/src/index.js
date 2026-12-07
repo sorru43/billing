@@ -16,6 +16,8 @@ import customerRoutes from './routes/customers.js';
 import invoiceRoutes from './routes/invoices.js';
 import paymentRoutes from './routes/payments.js';
 import vendorRoutes from './routes/vendors.js';
+import vendorChequeRoutes from './routes/vendorCheques.js';
+import reminderRoutes from './routes/reminders.js';
 import receivingRoutes from './routes/receivings.js';
 import purchaseOrderRoutes from './routes/purchaseOrders.js';
 import returnRoutes from './routes/returns.js';
@@ -32,11 +34,13 @@ import { expireQuotations } from './quotes.js';
 import expenseRoutes from './routes/expenses.js';
 import { categoryRoutes as expenseCategoryRoutes, staffRoutes, recurringRoutes } from './routes/expenseSetup.js';
 import { generateDueExpenses } from './expenses.js';
+import staffAttendanceRoutes from './routes/staffAttendance.js';
 import locationRoutes from './routes/locations.js';
 import transferRoutes from './routes/transfers.js';
 import productStockRoutes from './routes/productStock.js';
 import stockRoutes from './routes/stock.js';
 import { stockMismatches } from './stock.js';
+import { startBalanceEmailJob } from './balanceEmail.js';
 import { query } from './db.js';
 
 const app = express();
@@ -74,8 +78,9 @@ api.use('/auth', authRoutes);
 api.use('/branding', brandingRoutes); // public: logos
 api.use(requireAuth); // everything below needs a session
 // REQ-8.10: billing, payments and expenses are never a Location Manager's (modules.js MONEY_MODULES)
-api.use(['/invoices', '/rule-approvals', '/quotations', '/returns', '/payments', '/expenses', '/expense-categories', '/staff', '/recurring-expenses'], noMoney);
+api.use(['/invoices', '/rule-approvals', '/quotations', '/returns', '/payments', '/vendor-cheques', '/expenses', '/expense-categories', '/staff', '/staff-attendance', '/recurring-expenses'], noMoney);
 api.use('/dashboard', dashboardRoutes);
+api.use('/reminders', reminderRoutes);
 api.use('/products', productRoutes);
 api.use('/barcode-list', barcodeListRoutes);
 api.use('/matrices', matrixRoutes);
@@ -89,9 +94,11 @@ api.use('/quotations', quotationRoutes);
 api.use('/expenses', expenseRoutes);
 api.use('/expense-categories', expenseCategoryRoutes);
 api.use('/staff', staffRoutes);
+api.use('/staff-attendance', staffAttendanceRoutes);
 api.use('/recurring-expenses', recurringRoutes);
 api.use('/payments', paymentRoutes);
 api.use('/vendors', vendorRoutes);
+api.use('/vendor-cheques', vendorChequeRoutes);
 api.use('/receivings', receivingRoutes);
 api.use('/purchase-orders', purchaseOrderRoutes);
 api.use('/locations', locationRoutes);
@@ -146,4 +153,6 @@ app.listen(config.port, '127.0.0.1', () => {
     .catch((e) => console.error('stock check:', e.message));
   checkStock();
   setInterval(checkStock, 24 * 60 * 60 * 1000).unref();
+  // Customer balance emails go out a short while after the change that caused them.
+  startBalanceEmailJob();
 });

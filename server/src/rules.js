@@ -12,6 +12,7 @@
 // written: a refused invoice changes nothing.
 import crypto from 'node:crypto';
 import { getSetting } from './settings.js';
+import { WAITING_SQL } from './balance.js';
 
 export const RULE_MODES = ['block', 'warn', 'approval'];
 export const CREDIT_LIMIT_TYPES = ['none', 'invoice_count', 'amount'];
@@ -68,7 +69,7 @@ export async function creditStatus(db, customerId, { excludeInvoiceId = null } =
        (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial') AND i.total - coalesce(i.paid_amount, 0) > 0
          AND i.id IS DISTINCT FROM $2::uuid) AS open_count,
        (SELECT count(DISTINCT p.invoice_id)::int FROM customer_payments p JOIN invoices i ON i.id = p.invoice_id
-         WHERE i.customer_id = c.id AND p.status = 'pending' AND i.status IN ('unpaid', 'partial') AND i.total - coalesce(i.paid_amount, 0) > 0
+         WHERE i.customer_id = c.id AND p.status ${WAITING_SQL} AND i.status IN ('unpaid', 'partial') AND i.total - coalesce(i.paid_amount, 0) > 0
            AND i.id IS DISTINCT FROM $2::uuid) AS pending_open,
        (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i
          WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial') AND i.id IS DISTINCT FROM $2::uuid) AS inv_owed,
