@@ -22,7 +22,7 @@ const made = {};
 const location = async (code, name, type) => expectStatus(await admin.post('/locations', { code, name, type, canSell: true }), 201, 'location').data;
 // a product with the given units per location ([[loc, n], ...]); alert: the product's own level
 const product = async (name, counts = [], alert = null) => {
-  const p = await fx.product(admin, { name, quantity: 0, categoryId: cat.id });
+  const p = await fx.product(admin, { name, cost: 5, quantity: 0, categoryId: cat.id });
   if (alert != null) {
     expectStatus(await admin.put(`/products/${p.id}`, {
       name, cost: 4, selling_price: 10, top_customer_price: 10, jobber_price: 10, category_id: cat.id, low_stock_alert: alert,
