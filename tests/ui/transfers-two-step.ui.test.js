@@ -178,7 +178,11 @@ test('a short receipt needs a note and is flagged; the admin sends the missing u
   await notice.click();
   await page.waitForURL(/status=discrepancy/);
   await page.locator('tbody tr', { hasText: t.transferNumber }).waitFor();
-  assert.equal(await page.locator('tbody tr').count(), 1);
+  // only this transfer is left once the filtered list has loaded
+  await page.waitForFunction((number) => {
+    const rows = [...document.querySelectorAll('tbody tr')];
+    return rows.length === 1 && rows[0].innerText.includes(number);
+  }, t.transferNumber);
   await go(`/admin/transfers/view/${t.id}`);
   assert.match(await page.getByTestId('transfer-received').innerText(), /one box crushed/);
   assert.match((await page.getByTestId('transfer-line-received').first().innerText()).trim(), /^3/);
