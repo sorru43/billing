@@ -91,14 +91,17 @@ async function queue(db, customerId, event) {
       if (!events.length) {
         await db.query(`DELETE FROM customer_balance_emails WHERE id = $1`, [row.id]);
       } else {
-        // one waiting for a retry keeps its time
+        // A new bill always waits the whole delay from now, also on a row waiting for a retry or past the
+        // cap: it can still be cancelled for 5 minutes, and must not be emailed inside them. Any other
+        // change leaves a retry its time, keeps to the cap, and never brings the send forward.
         await db.query(
           `UPDATE customer_balance_emails
               SET events = $2,
-                  send_after = CASE WHEN attempts > 0 THEN send_after
-                                    ELSE least(now() + make_interval(secs => $3), created_at + make_interval(secs => $4)) END
+                  send_after = CASE WHEN $5 THEN greatest(send_after, now() + make_interval(secs => $3))
+                                    WHEN attempts > 0 THEN send_after
+                                    ELSE greatest(send_after, least(now() + make_interval(secs => $3), created_at + make_interval(secs => $4))) END
             WHERE id = $1`,
-          [row.id, JSON.stringify(events), config.balanceEmailDelaySeconds, config.balanceEmailDelaySeconds * MAX_DELAYS],
+          [row.id, JSON.stringify(events), config.balanceEmailDelaySeconds, config.balanceEmailDelaySeconds * MAX_DELAYS, e.type === 'bill'],
         );
       }
       return;
