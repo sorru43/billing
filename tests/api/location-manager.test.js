@@ -744,7 +744,7 @@ describe('staff tied to a location', () => {
     `SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0`, [id])).rows.map((r) => [r.location_id, r.quantity]));
   const importRights = { import_export: { view: true, create: true }, products: { view: true, create: true, edit: true }, invoices: { create: true } };
 
-  test('an export re-imported unchanged moves no stock; a changed count lands at their own location', async () => {
+  test('an export re-imported unchanged moves no stock; a changed count is refused; a new product opens at their own location', async () => {
     const p = await product([[main, 10], [shop, 3]], { name: `Mgr Round Trip ${seq++}` });
     const seller = await tied(shop, importRights);
     const csv = await exportRows(seller, [p.name]);
@@ -753,8 +753,10 @@ describe('staff tied to a location', () => {
     assert.equal(same.data.failed, 0);
     assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 3 }, 'every location as it was');
 
-    assert.equal((await importAs(seller, csv.replace(/,3,(?=[^,\n]*,Active)/, ',5,'))).status, 200);
-    assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 5 });
+    const changed = await importAs(seller, csv.replace(/,3,(?=[^,\n]*,Active)/, ',5,'));
+    assert.equal(changed.status, 200, changed.message);
+    assert.deepEqual(changed.data.errors.map((x) => x.message), ["Quantity is 5 in the file and 3 in stock. Change stock with Adjust stock on the product's stock page"]);
+    assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 3 }, 'nothing moved');
 
     const fresh = `Mgr Import New ${seq++}`;
     assert.equal((await importAs(seller, `name,qty\n${fresh},4\n`)).status, 200);

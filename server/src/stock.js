@@ -98,6 +98,24 @@ export async function unitsElsewhere(db, productIds, own) {
 }
 export const elsewhereMessage = (n) => `${n === 1 ? '1 unit is' : `${n} units are`} at other locations`;
 
+// Why these products can't be deleted now, or null. Units on a dispatched transfer, and the missing units
+// of a short receipt nobody has resolved yet, are in no location's count: with the product gone they
+// would arrive, go back or be written off as nothing, and no stock history would show it.
+export async function onTheWayRefusal(db, productIds) {
+  if (!productIds.length) return null;
+  const { rows } = await db.query(
+    `SELECT t.transfer_number
+       FROM stock_transfers t
+      WHERE (t.status = 'dispatched' OR t.discrepancy = 'open')
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements(t.items) it WHERE (it->>'productId') = ANY($1::text[]))
+      ORDER BY t.transfer_number LIMIT 3`,
+    [productIds],
+  );
+  if (!rows.length) return null;
+  const numbers = rows.map((t) => t.transfer_number).join(', ');
+  return `Units of this are on a transfer that is not finished (${numbers}). Receive or resolve it first, or turn the product off instead of deleting it.`;
+}
+
 // What is at one location (0 when it never had any).
 export async function stockAt(client, productId, locationId) {
   const { rows } = await client.query(`SELECT quantity FROM product_stock WHERE product_id = $1 AND location_id = $2`, [productId, locationId]);

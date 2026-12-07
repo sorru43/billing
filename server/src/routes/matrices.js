@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
-import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, unitsElsewhere, elsewhereMessage } from '../stock.js';
+import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, unitsElsewhere, elsewhereMessage, onTheWayRefusal } from '../stock.js';
 import { stockScope, ownLocation, OWN_ALERT, ownQtySql, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
@@ -282,6 +282,8 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
   // a tied user can't remove variants holding stock at locations they don't see
   const elsewhere = removed.length && own ? await unitsElsewhere(client, removed, own) : 0;
   if (elsewhere) return { elsewhere };
+  const onTheWay = await onTheWayRefusal(client, removed);
+  if (onTheWay) return { onTheWay };
   if (removed.length) await client.query(`DELETE FROM products WHERE id = ANY($1::uuid[])`, [removed]);
   // Clear barcodes and options first so variants can swap them without tripping the unique indexes.
   await client.query(`UPDATE products SET barcode = NULL, option1 = id::text, option2 = '' WHERE matrix_id = $1`, [matrixId]);
@@ -338,6 +340,7 @@ async function handleSave(req, res, id) {
   if (result.badVariant) return fail(res, 422, 'A variant does not belong to this matrix item — reload and try again');
   if (result.forbidden) return fail(res, 403, 'Removing variants needs product delete permission');
   if (result.elsewhere) return fail(res, 422, elsewhereMessage(result.elsewhere), { variants: elsewhereMessage(result.elsewhere) });
+  if (result.onTheWay) return fail(res, 409, result.onTheWay, { variants: result.onTheWay });
   if (result.alertRefused) return fail(res, 403, OWN_ALERT);
   if (result.openingError) return fail(res, 422, result.openingError, { variants: result.openingError });
   if (result.quantityRefused) return fail(res, 422, FORM_CHANGE_REFUSED, { variants: FORM_CHANGE_REFUSED });
@@ -373,6 +376,8 @@ r.delete('/:id', requirePerm('products', 'delete'), h(async (req, res) => {
     const ids = (await client.query(`SELECT id FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [req.params.id])).rows.map((v) => v.id);
     const n = own && ids.length ? await unitsElsewhere(client, ids, own) : 0;
     if (n) return { status: 422, message: elsewhereMessage(n) };
+    const onTheWay = await onTheWayRefusal(client, ids);
+    if (onTheWay) return { status: 409, message: onTheWay };
     await client.query(`DELETE FROM product_matrices WHERE id = $1`, [req.params.id]);
     return {};
   });

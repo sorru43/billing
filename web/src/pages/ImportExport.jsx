@@ -413,7 +413,9 @@ export default function ImportExport() {
                       }}
                     />
                     <span>
-                      <b>Update existing</b>: Overwrite prices, stock and details (blank cells keep current value)
+                      <b>Update existing</b>: Overwrite prices and details (blank cells keep current value). Quantity
+                      sets the opening stock of new products only: a row that changes the stock of an existing one
+                      is refused
                     </span>
                   </label>
                 </fieldset>

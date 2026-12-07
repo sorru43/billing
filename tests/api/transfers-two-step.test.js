@@ -339,6 +339,61 @@ describe('with "Transfers need Dispatched / Received" on', () => {
     });
   });
 
+  describe('a product with units on the way', () => {
+    const REFUSED = (t) => `Units of this are on a transfer that is not finished (${t.transferNumber}). Receive or resolve it first, or turn the product off instead of deleting it.`;
+
+    test('is not deleted while the transfer is dispatched, by the admin or by staff tied elsewhere; once received it is', async () => {
+      const p = await product(5, wh);
+      const t = await dispatched([[p, 5]]);
+      const third = await location();
+      const clerk = await fx.staff(admin, srv.url, { products: { view: true, delete: true } });
+      await tie(clerk, third);
+      for (const api of [admin, clerk]) {
+        const r = await api.del(`/products/${p.id}`);
+        assert.equal(r.status, 409);
+        assert.equal(r.message, REFUSED(t));
+      }
+      expectStatus(await receive(admin, t, [[p, 5]]), 200, 'receive');
+      assert.deepEqual(await stock(p), [0, 5, 5], 'the units arrived');
+      assert.equal((await clerk.del(`/products/${p.id}`)).status, 422, 'tied staff: the units are at another location now');
+      expectStatus(await admin.del(`/products/${p.id}`), 200, 'the admin deletes it');
+    });
+
+    test('is not deleted while a short receipt is open; a draft holds nothing back', async () => {
+      const p = await product(6, wh);
+      const t = await dispatched([[p, 6]]);
+      expectStatus(await receive(admin, t, [[p, 4]], 'Two missing'), 200, 'short receipt');
+      const r = await admin.del(`/products/${p.id}`);
+      assert.equal(r.status, 409);
+      assert.equal(r.message, REFUSED(t));
+      expectStatus(await admin.post(`/transfers/${t.id}/resolve`, { action: 'return', note: 'Found in the van' }), 200, 'resolve');
+      assert.deepEqual(await stock(p), [2, 4, 6]);
+      expectStatus(await admin.del(`/products/${p.id}`), 200, 'resolved: deleted');
+
+      const q = await product(3, wh);
+      expectStatus(await draft(admin, wh, shop, [[q, 3]]), 201, 'draft');
+      expectStatus(await admin.del(`/products/${q.id}`), 200, 'a draft took no stock');
+    });
+
+    test('a matrix item is not deleted while one of its variants is on the way', async () => {
+      const name = `Step Juice ${seq++}`;
+      const res = await fetch(`${srv.url}/api/products/import?mode=skip`, {
+        method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: admin.cookie },
+        body: `name,cost,price,qty\n${name} (Mint),1,2,0\n${name} (Lime),1,2,0\n`,
+      });
+      assert.equal(res.status, 200);
+      const variants = (await srv.db.query(`SELECT id, matrix_id FROM products WHERE name LIKE $1 ORDER BY name`, [`${name} - %`])).rows;
+      assert.equal(variants.length, 2);
+      await fx.countAt(admin, variants[0].id, wh.id, 4);
+      const t = await dispatched([[variants[0], 4]]);
+      const r = await admin.del(`/matrices/${variants[0].matrix_id}`);
+      assert.equal(r.status, 409);
+      assert.equal(r.message, REFUSED(t));
+      expectStatus(await receive(admin, t, [[variants[0], 4]]), 200, 'receive');
+      expectStatus(await admin.del(`/matrices/${variants[0].matrix_id}`), 200, 'received: deleted');
+    });
+  });
+
   describe('who may', () => {
     test('viewing is not enough to draft, dispatch, receive or discard', async () => {
       const viewer = await fx.staff(admin, srv.url, { transfers: { view: true } });
