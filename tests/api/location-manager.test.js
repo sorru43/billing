@@ -83,6 +83,21 @@ describe('the Location Manager role', () => {
     expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
   });
 
+  test('"See cost prices" given once to the roles with receivings, stock reports, locations or the export never goes to the Location Manager role', async () => {
+    const role = await managerRole();
+    const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
+    const row = { view: true, create: true, edit: false, delete: false };
+    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, receiving: row, report_low_stock: row } }), 200);
+    const clerk = expectStatus(await admin.post('/roles', { roleName: `Mgr Receiving Clerk ${seq++}`, status: true }), 201).data;
+    expectStatus(await admin.put(`/roles/${clerk.id}/permissions`, { permissions: { receiving: row } }), 200);
+    // as the database was before the right reached these screens
+    await srv.db.query(`DELETE FROM settings WHERE key = 'perm_product_cost_2026_12_08'`);
+    srv.migrate();
+    assert.equal((await admin.get(`/roles/${role.id}/permissions`)).data.permissions.product_cost, undefined, 'not the Location Manager role');
+    assert.equal((await admin.get(`/roles/${clerk.id}/permissions`)).data.permissions.product_cost.view, true, 'a role with Receiving');
+    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
+  });
+
   test('the role permissions say which role is the Location Manager one, for the note on billing rights', async () => {
     const role = await managerRole();
     assert.equal(expectStatus(await admin.get(`/roles/${role.id}/permissions`), 200).data.locationManager, true);
