@@ -12,7 +12,9 @@ export const ALERT_SQL = `COALESCE(p.low_stock_alert, ${DEFAULT_ALERT})`;
 export const LOCATION_ALERT_SQL = `COALESCE(s.low_stock_alert, p.low_stock_alert, ${DEFAULT_ALERT})`;
 
 // Why stock moved. Shown in the history and the stock movement report.
-export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'invoice_cancel', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
+export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'invoice_cancel', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment',
+  // two-step transfers (routes/transferSteps.js): between dispatch and receipt the units are at neither location
+  'transfer_dispatch', 'transfer_receive', 'transfer_return', 'transfer_write_off'];
 export const REASON_NAMES = {
   opening: 'Opening stock',
   invoice: 'Sale',
@@ -24,6 +26,10 @@ export const REASON_NAMES = {
   transfer_in: 'Transfer in',
   transfer_cancel: 'Transfer cancelled',
   adjustment: 'Adjustment',
+  transfer_dispatch: 'Transfer dispatched',
+  transfer_receive: 'Transfer received',
+  transfer_return: 'Returned to sender',
+  transfer_write_off: 'Lost in transit',
 };
 
 // Units of these products held at locations other than `own` (a count below zero counts too). Staff tied

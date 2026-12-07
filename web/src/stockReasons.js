@@ -11,4 +11,8 @@ export const REASON_LABELS = {
   transfer_in: 'Transfer in',
   transfer_cancel: 'Transfer cancelled',
   adjustment: 'Adjustment',
+  transfer_dispatch: 'Transfer dispatched',
+  transfer_receive: 'Transfer received',
+  transfer_return: 'Returned to sender',
+  transfer_write_off: 'Lost in transit',
 };

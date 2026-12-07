@@ -962,6 +962,47 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
   END IF;
 END $$;
+
+-- 2026-12-08: a selling location's own price for a product, per price level (REQ-18.06). A level left
+-- empty falls back to the product's price. Read only while Settings → Inventory "Prices per location" is on.
+CREATE TABLE IF NOT EXISTS location_prices (
+  product_id         uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  location_id        uuid NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+  selling_price      numeric(14,2),
+  top_customer_price numeric(14,2),
+  jobber_price       numeric(14,2),
+  updated_by         uuid REFERENCES users(id) ON DELETE SET NULL,
+  updated_at         timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (product_id, location_id)
+);
+CREATE INDEX IF NOT EXISTS location_prices_loc_idx ON location_prices(location_id);
+
+-- 2026-12-08: two-step transfers (REQ-18.08 to 18.12). A transfer may wait as a draft, be dispatched (the
+-- stock has left the sender and is at neither location) and then be received. Each line of items keeps the
+-- qty that arrived (received). A short receipt leaves short_qty units as a discrepancy the admin resolves:
+-- sent back to the sender or written off. One-step transfers stay 'completed'.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_transfers_status_check'
+              AND pg_get_constraintdef(oid) NOT LIKE '%dispatched%') THEN
+    ALTER TABLE stock_transfers DROP CONSTRAINT stock_transfers_status_check;
+    ALTER TABLE stock_transfers ADD CONSTRAINT stock_transfers_status_check
+      CHECK (status IN ('completed', 'cancelled', 'draft', 'dispatched', 'received'));
+  END IF;
+END $$;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS dispatched_by uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS dispatched_at timestamptz;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS received_by uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS received_at timestamptz;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS receive_note text NOT NULL DEFAULT '';
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS short_qty integer NOT NULL DEFAULT 0;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS discrepancy text
+  CHECK (discrepancy IN ('open', 'returned', 'written_off'));
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS resolved_by uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS resolved_at timestamptz;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS resolve_note text NOT NULL DEFAULT '';
+-- what is on its way to a location, and the discrepancies still open
+CREATE INDEX IF NOT EXISTS stock_transfers_transit_idx ON stock_transfers(to_location_id) WHERE status = 'dispatched';
+CREATE INDEX IF NOT EXISTS stock_transfers_discrepancy_idx ON stock_transfers(id) WHERE discrepancy = 'open';
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
