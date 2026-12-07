@@ -962,6 +962,29 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
   END IF;
 END $$;
+
+-- 2026-12-08: customer balance emails (REQ-19). A customer can be opted out on their record. Each change to
+-- what a customer owes writes its email here in the same transaction; a job sends them after a short
+-- delay (balanceEmail.js). One waiting email per customer: a second change within the delay joins it.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS balance_emails boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS customer_balance_emails (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id  uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+  events       jsonb NOT NULL DEFAULT '[]',
+  send_after   timestamptz NOT NULL,
+  attempts     int NOT NULL DEFAULT 0,
+  claimed_at   timestamptz,
+  last_error   text NOT NULL DEFAULT '',
+  recipient    text NOT NULL DEFAULT '',   -- the customer's own address
+  sent_to      text NOT NULL DEFAULT '',   -- where it went (CUSTOMER_EMAIL_TO on the demo and staging)
+  subject      text NOT NULL DEFAULT '',
+  body         text NOT NULL DEFAULT '',
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  sent_at      timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS customer_balance_emails_pending_idx ON customer_balance_emails(customer_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS customer_balance_emails_due_idx ON customer_balance_emails(send_after) WHERE status = 'pending';
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

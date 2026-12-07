@@ -37,6 +37,7 @@ import transferRoutes from './routes/transfers.js';
 import productStockRoutes from './routes/productStock.js';
 import stockRoutes from './routes/stock.js';
 import { stockMismatches } from './stock.js';
+import { startBalanceEmailJob } from './balanceEmail.js';
 import { query } from './db.js';
 
 const app = express();
@@ -146,4 +147,6 @@ app.listen(config.port, '127.0.0.1', () => {
     .catch((e) => console.error('stock check:', e.message));
   checkStock();
   setInterval(checkStock, 24 * 60 * 60 * 1000).unref();
+  // Customer balance emails go out a short while after the change that caused them.
+  startBalanceEmailJob();
 });
