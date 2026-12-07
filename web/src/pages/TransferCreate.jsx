@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowRight, CirclePlus, Grid3x3, Trash2 } from 'lucide-react';
+import { ArrowRight, CirclePlus, Grid3x3, Send, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { CancelButton, DateInput, SubmitButton } from '../components/ui.jsx';
+import { CancelButton, DateInput, Loader, SubmitButton } from '../components/ui.jsx';
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
@@ -14,6 +14,8 @@ import MatrixGridModal from '../components/MatrixGridModal.jsx';
 // item through its grid with each variant's count at From.
 // ?from= / ?to= pick the locations and ?product= the first line (Stock by Location's Transfer button,
 // which passes the product's name along so it shows without a lookup).
+// With Settings → Inventory "Transfers need Dispatched / Received" on (routes/transferSteps.js) the list
+// is saved as a draft or dispatched, and /admin/transfers/edit/:id opens a draft to change it.
 const today = () => new Date().toLocaleDateString('en-CA');
 const newRow = () => ({ key: crypto.randomUUID(), product: null, quantity: 1 });
 const fieldCls = 'border border-gray-300 rounded-md px-3 py-2 w-full text-gray-950 focus:outline-none focus:ring-1 focus:ring-purple-600';
@@ -22,11 +24,16 @@ const smallCls = 'p-2 h-10 w-full border text-gray-700 text-sm border-gray-200 r
 
 export default function TransferCreate() {
   const navigate = useNavigate();
+  const { id: draftId } = useParams();
   const [params] = useSearchParams();
   const { state } = useLocation();
   const { ownLocation } = useAuth();
   const locations = useLocationOptions();
   const own = ownLocation || '';
+  const [twoStep, setTwoStep] = useState(null); // null until the setting is known
+  const [draft, setDraft] = useState(null); // the draft being changed
+  // a draft finishes in two steps whatever the setting says now
+  const staged = Boolean(draftId) || twoStep === true;
   const [form, setForm] = useState({ fromLocationId: params.get('from') || '', toLocationId: params.get('to') || '', transferDate: today(), notes: '' });
   const [rows, setRows] = useState(() => {
     const p = state?.product;
@@ -42,10 +49,27 @@ export default function TransferCreate() {
   const [matrixId, setMatrixId] = useState('');
   const [gridFor, setGridFor] = useState(null); // { matrixId, fromLocationId } while the grid is open
 
+  useEffect(() => {
+    api.get('/settings/inventory').then((r) => setTwoStep(r.data.twoStepTransfers)).catch(() => setTwoStep(false));
+  }, []);
+  useEffect(() => {
+    if (!draftId) return;
+    api.get(`/transfers/${draftId}`)
+      .then((r) => {
+        if (r.data.status !== 'draft') return navigate(`/admin/transfers/view/${draftId}`, { replace: true });
+        setDraft(r.data);
+        setForm({ fromLocationId: r.data.fromLocationId, toLocationId: r.data.toLocationId, transferDate: r.data.transferDate, notes: r.data.notes });
+        setRows([...r.data.items.map((it) => ({ ...newRow(), product: { id: it.productId, name: it.name, barcode: it.barcode }, quantity: it.quantity })), newRow()]);
+      })
+      .catch((e) => {
+        toast.error(e.message);
+        navigate('/admin/transfers', { replace: true });
+      });
+  }, [draftId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened from a link without the product's name: look it up.
   useEffect(() => {
     const id = params.get('product');
-    if (!id || state?.product?.id === id) return;
+    if (draftId || !id || state?.product?.id === id) return;
     api.get(`/products/${id}`)
       .then((r) => setRows((rs) => (rs.some((x) => x.product) ? rs : [{ ...newRow(), product: { id: r.data.id, name: r.data.name, barcode: r.data.barcode } }, newRow()])))
       .catch(() => {});
@@ -64,15 +88,16 @@ export default function TransferCreate() {
       .catch(() => live && setMatrices([]));
     return () => { live = false; };
   }, [form.fromLocationId]);
-  // Someone tied to a location starts with stock coming in to it; anyone else from the default.
+  // Someone tied to a location starts with stock coming in to it (or, when transfers take two steps,
+  // going out of it: they dispatch only from their own); anyone else from the default.
   useEffect(() => {
-    if (!locations.length) return;
+    if (!locations.length || draftId || twoStep === null) return;
     setForm((f) => {
       if (f.fromLocationId || f.toLocationId) return f;
-      if (own) return { ...f, toLocationId: own };
+      if (own) return twoStep ? { ...f, fromLocationId: own } : { ...f, toLocationId: own };
       return { ...f, fromLocationId: (locations.find((l) => l.isDefault) || locations[0]).id };
     });
-  }, [locations, own]);
+  }, [locations, own, draftId, twoStep]);
 
   const ids = useMemo(() => rows.filter((r) => r.product).map((r) => r.product.id).join(','), [rows]);
   useEffect(() => {
@@ -144,14 +169,17 @@ export default function TransferCreate() {
   const totalQty = filled.reduce((a, r) => a + (Number(r.quantity) || 0), 0);
   const fromName = locations.find((l) => l.id === form.fromLocationId)?.name || 'From';
 
-  const submit = async (e) => {
-    e.preventDefault();
+  // staff tied to a location dispatch only from it; into it, they save a draft for the sender
+  const senderOnly = staged && Boolean(own) && Boolean(form.fromLocationId) && form.fromLocationId !== own;
+  // status: 'draft' or 'dispatched' when transfers take two steps; nothing for a one-step transfer
+  const save = async (status) => {
     setErrors({});
     if (!filled.length) return setErrors({ items: 'Scan or add at least one product' });
     setSaving(true);
     try {
-      const r = await api.post('/transfers', { ...form, items: filled.map((x) => ({ productId: x.product.id, quantity: Number(x.quantity) })) });
-      toast.success(r.message);
+      const body = { ...form, items: filled.map((x) => ({ productId: x.product.id, quantity: Number(x.quantity) })), ...(status ? { status } : {}) };
+      const r = draftId ? await api.put(`/transfers/${draftId}`, body) : await api.post('/transfers', body);
+      toast.success(r.message, { autoClose: 6000 });
       navigate(`/admin/transfers/view/${r.data.id}`);
     } catch (err) {
       const mapped = {};
@@ -167,9 +195,15 @@ export default function TransferCreate() {
     }
   };
 
+  const submit = (e) => {
+    e.preventDefault();
+    save(staged ? (senderOnly ? 'draft' : 'dispatched') : undefined);
+  };
+
+  if (twoStep === null || (draftId && !draft)) return <Loader className="h-64" />;
   return (
     <form onSubmit={submit} className="max-w-6xl space-y-4 md:p-4 border border-gray-200 rounded" data-testid="transfer-form">
-      <h1 className="text-2xl font-bold text-gray-950">New Transfer</h1>
+      <h1 className="text-2xl font-bold text-gray-950">{draft ? `Draft ${draft.transferNumber}` : 'New Transfer'}</h1>
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_1fr] gap-4 items-start">
         <div>
           <label htmlFor="trf-from" className="block text-sm font-medium text-gray-700 mb-1">From <span className="text-red-500">*</span></label>
@@ -188,7 +222,13 @@ export default function TransferCreate() {
           {errors.transferDate && <p className="text-xs text-red-600 mt-1">{errors.transferDate}</p>}
         </div>
       </div>
-      {own && <p className="text-xs text-gray-500">You can move stock in or out of your own location only.</p>}
+      {own && (
+        <p className="text-xs text-gray-500" data-testid="trf-own-rule">
+          {staged
+            ? 'You dispatch stock from your own location only. To ask for stock, save a draft into your location: the sender dispatches it.'
+            : 'You can move stock in or out of your own location only.'}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-end gap-2 rounded-md bg-gray-50 border border-gray-200 p-3">
         <div>
@@ -273,8 +313,18 @@ export default function TransferCreate() {
         <p className="text-lg font-bold text-gray-950" data-testid="trf-total">{filled.length} line{filled.length === 1 ? '' : 's'} · {totalQty} unit{totalQty === 1 ? '' : 's'}</p>
       </div>
       <div className="flex justify-end gap-2">
-        <CancelButton onClick={() => navigate('/admin/transfers')} />
-        <SubmitButton isLoading={saving}>Move Stock</SubmitButton>
+        <CancelButton onClick={() => navigate(draftId ? `/admin/transfers/view/${draftId}` : '/admin/transfers')} />
+        {staged ? (
+          <>
+            <button type="button" disabled={saving} onClick={() => save('draft')}
+              className="px-4 py-2 text-sm font-medium rounded-md border border-purple-600 text-purple-700 hover:bg-purple-50 disabled:opacity-60 cursor-pointer">
+              Save Draft
+            </button>
+            {!senderOnly && <SubmitButton isLoading={saving} icon={<Send size={16} />}>Dispatch</SubmitButton>}
+          </>
+        ) : (
+          <SubmitButton isLoading={saving}>Move Stock</SubmitButton>
+        )}
       </div>
       <MatrixGridModal
         matrixId={gridFor?.matrixId}

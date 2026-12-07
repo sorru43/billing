@@ -711,7 +711,10 @@ export default function Reports() {
                 <>
                   {pick('fromLocationId', 'From', 'r-trf-from', 'Anywhere', locations)}
                   {pick('toLocationId', 'To', 'r-trf-to', 'Anywhere', locations)}
-                  {pick('status', 'Status', 'r-status', 'Completed and cancelled', [{ id: 'completed', name: 'Completed' }, { id: 'cancelled', name: 'Cancelled' }])}
+                  {pick('status', 'Status', 'r-status', 'Any status', [
+                    { id: 'draft', name: 'Draft' }, { id: 'dispatched', name: 'In transit' }, { id: 'received', name: 'Received' },
+                    { id: 'completed', name: 'Completed' }, { id: 'cancelled', name: 'Cancelled' },
+                  ])}
                 </>
               )}
               {reportType === 'stock-movement' && (
