@@ -7,7 +7,7 @@ import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { moveStock, recordInHistory } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
-import { schema, loadTransfer, fullOut, notFound, isAdmin } from './transfers.js';
+import { schema, loadTransfer, fullOut, notFound, isAdmin, senderOff } from './transfers.js';
 import { transferNotices } from '../reminders.js';
 
 // Two-step transfers (REQ-18.07 to 18.12), for Settings → Inventory "Transfers need Dispatched /
@@ -259,6 +259,9 @@ r.post('/:id/resolve', h(async (req, res) => {
     if (t.discrepancy !== 'open') {
       return { status: 409, message: t.discrepancy ? `The short receipt on ${t.transfer_number} is already resolved` : `${t.transfer_number} has no short receipt to resolve` };
     }
+    // a write-off moves nothing, so it needs no sender to put stock at
+    const off = b.action === 'return' && (await senderOff(client, t));
+    if (off) return { status: 422, message: off };
     const missing = t.items.map((it) => ({ ...it, short: it.quantity - it.received })).filter((it) => it.short > 0)
       .sort((x, y) => (x.productId < y.productId ? -1 : 1));
     for (const it of missing) {
@@ -299,6 +302,8 @@ r.post('/:id/cancel', h(async (req, res, next) => {
     if (t.status === 'received') return { status: 409, message: `${t.transfer_number} was received: move the stock back with a new transfer` };
     if (t.status !== 'dispatched') return { status: 409, message: `Transfer ${t.transfer_number} is already cancelled` };
     if (!reason) return { errors: { reason: 'Say why the transfer is cancelled' } };
+    const off = await senderOff(client, t);
+    if (off) return { status: 422, message: off };
     // A product deleted since has no stock to bring back; moveStock skips it.
     for (const it of [...t.items].sort((x, y) => (x.productId < y.productId ? -1 : 1))) {
       await moveStock(client, { productId: it.productId, locationId: t.from_location_id, delta: it.quantity, reason: 'transfer_cancel', ref: refOf(t), userId: req.user.id, note: reason });

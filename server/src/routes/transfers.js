@@ -273,6 +273,13 @@ r.post('/', requirePerm('transfers', 'create'), h(async (req, res) => {
 }));
 
 // ---- cancel ---------------------------------------------------------------------------------------------
+// Stock goes back only to a sender that is turned on: at a turned-off one no stock screen would show it.
+// What to say when the sender of `t` is off, else null.
+export async function senderOff(client, t) {
+  const from = (await client.query(`SELECT name, status FROM locations WHERE id = $1`, [t.from_location_id])).rows[0];
+  return from.status ? null : `${from.name} is turned off: turn it back on first, so the stock can go back there`;
+}
+
 r.post('/:id/cancel', h(async (req, res) => {
   if (!isAdmin(req)) return fail(res, 403, 'Only an admin can cancel a transfer');
   const reason = String(req.body?.reason ?? '').trim().slice(0, 500);
@@ -280,6 +287,8 @@ r.post('/:id/cancel', h(async (req, res) => {
     const t = await loadTransfer(req, req.params.id, client, true);
     if (!t) return { status: 404, message: 'Transfer not found' };
     if (t.status !== 'completed') return { status: 409, message: `Transfer ${t.transfer_number} is already cancelled` };
+    const off = await senderOff(client, t);
+    if (off) return { status: 422, message: off };
     const ids = t.items.map((it) => it.productId).sort();
     // A product deleted since has no stock left to bring back; its line is skipped.
     const alive = new Set((await client.query(`SELECT id FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids])).rows.map((x) => x.id));
