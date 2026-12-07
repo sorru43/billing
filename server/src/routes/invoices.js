@@ -18,7 +18,7 @@ import { atLocationPrices } from '../locationPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
-import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
+import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation, doesNotSell } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import { invoiceSearch, searchPage, searchPagination, phoneMatchSql, emailMatchSql } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
@@ -852,9 +852,14 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const locationId = inv.location_id || (await defaultLocationId(client));
     // A turned-off location sells nothing and takes nothing back: a changed quantity is refused as a new
     // invoice is there. An edit that moves no stock (a price, the customer, notes) still saves.
+    // A location that is on but no longer sells takes back what an edit frees, and sells no more: more of
+    // a product, or a product added, is refused as a new invoice is there.
     if (ids.some((id) => (newQty.get(id) || 0) !== (oldQty.get(id) || 0))) {
-      const on = (await client.query(`SELECT status FROM locations WHERE id = $1`, [locationId])).rows[0]?.status;
-      if (!on) return { status: 422, message: 'Please fix the highlighted items', errors: { locationId: 'Choose a location that is turned on' } };
+      const loc = (await client.query(`SELECT name, status, can_sell FROM locations WHERE id = $1`, [locationId])).rows[0];
+      if (!loc?.status) return { status: 422, message: 'Please fix the highlighted items', errors: { locationId: 'Choose a location that is turned on' } };
+      if (!loc.can_sell && ids.some((id) => (newQty.get(id) || 0) > (oldQty.get(id) || 0))) {
+        return { status: 422, message: 'Please fix the highlighted items', errors: { locationId: doesNotSell(loc.name) } };
+      }
     }
     await atLocationPrices(client, products, locationId);
     const here = await stockByProduct(client, ids, locationId);

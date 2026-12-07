@@ -193,6 +193,8 @@ async function settingLocation(client, key) {
   return (await client.query(sql, [id])).rows[0]?.id || null;
 }
 
+export const doesNotSell = (name) => `${name} does not sell: choose a shop or a warehouse that sells`;
+
 // Where an invoice sells from. `own` (locationScope.js ownLocation): staff tied to a location always sell
 // from it, and an untied Location Manager's matches no location; anyone else picks one, or gets
 // Settings → Inventory "default sale location", else the default location.
@@ -202,7 +204,7 @@ export async function saleLocation(client, own, requested) {
   if (!id) id = (await settingLocation(client, 'defaultSaleLocation')) || (await defaultLocationId(client));
   const loc = (await client.query(`SELECT id, name, status, can_sell FROM locations WHERE id = $1`, [id])).rows[0];
   if (!loc || !loc.status) return { error: 'Choose a location that is turned on' };
-  if (!loc.can_sell) return { error: `${loc.name} does not sell: choose a shop or a warehouse that sells` };
+  if (!loc.can_sell) return { error: doesNotSell(loc.name) };
   return { id: loc.id, name: loc.name };
 }
 
