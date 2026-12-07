@@ -241,6 +241,20 @@ The closing line is "Credit balance $60.25." when the customer is in credit, and
 
 **Who.** Only someone who may change prices on invoices (`invoice_prices`); for anyone else the price box is locked and neither the option nor the question is shown.
 
+## 2026-12-08 · The December sections together (REQ-11 to REQ-19)
+
+Each section was built on its own branch; these are the choices made where two of them meet.
+
+**A sale waiting for approval and the customer's balance email** (REQ-11.05, REQ-19.02). The customer is billed when the approver approves, so that is when "Today's bill" is queued, from the approval's own transaction. Saving the invoice as Pending approval queues nothing, and a rejection says nothing: the customer was never told of a bill, so there is nothing to take back. Rejected: an email on rejection ("a bill was cancelled"), which would tell the customer about a sale that never stood.
+
+**A matrix price set for all and the minimum price** (REQ-17.01, REQ-11.03). "Set price for all?" types the price on each flavour's line, so each line is compared with its own minimum when the invoice is saved: flavours of one matrix can cost differently, and the popup names only the lines below theirs. Nothing is checked while typing, as with any typed price.
+
+**A sale waiting for approval on the Invoices list** (REQ-11.05, REQ-14.02). It keeps its "Pending approval" tab, and staff who search instead of browsing find theirs like any other invoice: by typing the customer or the number. It counts in no total: dashboard sales, a customer's totals and balance, the pending-payment totals and the reminders all read billed invoices only.
+
+**Vendor money on the new payment screens needs "See cost prices"** (REQ-11.10, REQ-13.04, 13.06, 13.08). A cheque to a vendor is what a receiving cost, and what vendors are owed is at cost. So the Vendor Cheques list and its status buttons, the "our cheques can be deposited today" reminder and the dashboard's "Owed to vendors" total need "See cost prices" beside Payment clearance or the dashboard money right, as paying a vendor and the vendor statement already do. Pending expenses and customers' cheques are unchanged. Stock counts, low stock per location and staff pay send no cost.
+
+**The Location Manager role and the second cost grant.** The one-time grant of "See cost prices" to roles with receivings, the stock reports, locations or the export skips the Location Manager role, as the first grant does: an admin may have given that role Receiving, and it never sees money.
+
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 
 **Asked for** by the owner: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". This replaces "Deleting an invoice puts its stock back", decided earlier at Module 8 close-out and never released.
