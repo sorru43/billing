@@ -9,7 +9,7 @@ import { receiveCustomerPayment, normalizeMethod, localDay, WAITING_SQL } from '
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { seesPrices, seesCost } from '../locationScope.js';
-import { seesFullLists, mustSearchMore, phoneMatchSql, SEARCH_ONLY } from '../listSearch.js';
+import { seesFullLists, mustSearchMore, phoneMatchSql, emailMatchSql, searchPage, searchPagination, SEARCH_ONLY } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 
 const r = Router();
@@ -112,22 +112,26 @@ const withoutInvoiceTotals = ({ invoiceCount, total, paid, ...rest }) => rest;
 const totalsFor = (req) => (seesFullLists(req) ? totalsOut : (c) => withoutInvoiceTotals(totalsOut(c)));
 // A search on a saved customer (alias or table `t`): name, company, email, address, and the phone as
 // typed or as digits. $1 is the escaped search; the phone digits take the next places in `params`.
-const matchSql = (t, search, params) =>
-  `(${t}.name ILIKE $1 OR ${t}.company ILIKE $1 OR ${t}.email ILIKE $1 OR ${t}.phone ILIKE $1 OR ${t}.address ILIKE $1
+// Search-only staff match an email from its start or before the @, never by its domain (listSearch.js).
+const matchSql = (req, t, search, params) =>
+  `(${t}.name ILIKE $1 OR ${t}.company ILIKE $1 OR ${t}.phone ILIKE $1 OR ${t}.address ILIKE $1
+    OR ${seesFullLists(req) ? `${t}.email ILIKE $1` : emailMatchSql(`${t}.email`, params[0], 1, params)}
     OR ${phoneMatchSql(`${t}.phone_digits`, search, params)})`;
 
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
 // credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
 r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
-  const { limit, page, offset, search } = paging(req);
-  // search-only staff get no customers until they have typed enough (listSearch.js)
-  if (mustSearchMore(req, search)) return ok(res, { customers: [], pagination: pagination(0, page, limit) });
+  const asked = paging(req);
+  const { search } = asked;
+  // search-only staff get no customers until they have typed enough, then one page of matches (listSearch.js)
+  if (mustSearchMore(req, search)) return ok(res, { customers: [], pagination: pagination(0, asked.page, asked.limit) });
+  const { limit, page, offset } = searchPage(req, asked);
   const conds = [];
   const params = [];
   if (search) {
     params.push(likeEscape(search));
-    conds.push(matchSql('c', search, params));
+    conds.push(matchSql(req, 'c', search, params));
   }
   // how near a customer is to their credit limit is money: no filter or order by it without prices
   const near = req.query.credit === 'near' && seesPrices(req);
@@ -146,7 +150,7 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
     : (c) => withoutCredit(out(c));
   ok(res, {
     customers: rows.map(shown),
-    pagination: pagination(total, page, limit),
+    ...searchPagination(req, total, page, limit),
   });
 }));
 
@@ -159,7 +163,7 @@ r.get('/options', h(async (req, res) => {
   if (!search && !seesFullLists(req)) return ok(res, []);
   const params = search ? [likeEscape(search)] : [];
   const { rows } = await query(
-    `SELECT * FROM customers WHERE status = true ${search ? `AND ${matchSql('customers', search, params)}` : ''}
+    `SELECT * FROM customers WHERE status = true ${search ? `AND ${matchSql(req, 'customers', search, params)}` : ''}
       ORDER BY name LIMIT 20`,
     params,
   );

@@ -6,6 +6,12 @@ import { Search } from 'lucide-react';
 const MIN_SEARCH = 5;
 export const searchTooShort = (search) => (search.match(/[\p{L}\p{N}]/gu) || []).length < MIN_SEARCH;
 
+// Under a search-only list that matched more than the server sends (listSearch.js SEARCH_CAP).
+export function NarrowSearch({ show }) {
+  if (!show) return null;
+  return <p data-testid="narrow-search" className="text-xs text-gray-500">Showing the newest 20 matches. Type more to narrow the search.</p>;
+}
+
 // Shown under the search bar in place of the list. `what`: "an invoice" / "a customer"; `by`: what the
 // search matches.
 export function SearchFirst({ what, by }) {

@@ -361,3 +361,72 @@ describe('staff tied to a location, and the Location Manager', () => {
     }
   });
 });
+
+describe('a search is not the list by another road', () => {
+  test('part of an invoice number finds nothing: the prefix and leading zeros are not a search', async () => {
+    for (const api of [searcher, cashier]) {
+      for (const search of ['INV_00', 'INV_0000', 'inv_000', 'INV 00000', 'NV_000', '_00000', '00000', 'INV_0']) {
+        const data = await invoices(api, search);
+        assert.deepEqual(data.invoices, [], `"${search}"`);
+        assert.equal(data.pagination.total, 0, `"${search}" counts nothing`);
+      }
+    }
+    assert.ok((await invoiceIds(lister, 'INV_00')).length >= 3, 'with the full lists a part of the number still matches');
+  });
+
+  test('a whole invoice number finds that invoice, with or without its zeros and in any case', async () => {
+    const n = Number(quartzInvoice.invoiceNumber.replace(/\D/g, ''));
+    for (const search of [quartzInvoice.invoiceNumber, quartzInvoice.invoiceNumber.toLowerCase(), `INV_${n}`, `inv ${n}`, `INV${n}`]) {
+      assert.deepEqual(await invoiceIds(searcher, search), [quartzInvoice.id], `"${search}"`);
+      assert.deepEqual(await invoiceIds(cashier, search), [quartzInvoice.id], `cashier "${search}"`);
+    }
+    assert.deepEqual(await invoiceIds(searcher, 'INV_999999'), []);
+  });
+
+  test('a name that starts like the invoice prefix is still found by name', async () => {
+    const inv = await sell(admin, { customerName: 'Invictus Traders' });
+    assert.deepEqual(await invoiceIds(searcher, 'Invic'), [inv.id]);
+  });
+
+  test("an email is matched from its start or before the @, never by its domain; the full lists match any part", async () => {
+    const a = await newCustomer({ name: 'Hazel Underwood', email: 'hazel.underwood@gmail.com' });
+    const b = await newCustomer({ name: 'Rowan Ashby', email: 'rowan@gmail.com' });
+    for (const search of ['gmail', 'gmail.com', '@gmail', 'l.com']) {
+      assert.deepEqual(await customerIds(searcher, search), [], `"${search}"`);
+    }
+    assert.deepEqual(await customerIds(searcher, 'hazel.underwood@gmail.com'), [a.id], 'the whole address');
+    assert.deepEqual(await customerIds(searcher, 'hazel.under'), [a.id], 'part of what is before the @');
+    assert.deepEqual(await customerIds(searcher, 'rowan@gm'), [b.id], 'the start of the address');
+    assert.deepEqual((await customerIds(lister, 'gmail')).sort(), [a.id, b.id].sort());
+    // the same for the email on an invoice, and for New Invoice's customer picker
+    const inv = await sell(admin, { customerName: 'Hazel Underwood', customerEmail: 'hazel.underwood@gmail.com' });
+    assert.deepEqual(await invoiceIds(searcher, 'gmail.com'), []);
+    assert.deepEqual(await invoiceIds(searcher, 'hazel.under'), [inv.id]);
+    const picked = async (search) => expectStatus(await cashier.get('/customers/options', { search }), 200, 'picker').data.map((c) => c.id);
+    assert.deepEqual(await picked('gmail'), []);
+    assert.deepEqual(await picked('rowan@'), [b.id]);
+  });
+
+  test('a common word gives the newest 20 matches and no further pages; the full lists page through them all', async () => {
+    const made = [];
+    for (let i = 0; i < 23; i++) {
+      const c = await newCustomer({ name: `Cap Customer ${i}`, address: `${i} Sycamore Street` });
+      made.push({ c, inv: await sell(admin, { customerId: c.id, customerName: c.name, customerAddress: c.address }) });
+    }
+    const newest = (key) => made.slice(3).map((m) => m[key].id).sort();
+    for (const params of [{ search: 'Sycamore', limit: 100 }, { search: 'Sycamore', limit: 100, page: 2 }, { search: 'Sycamore' }]) {
+      const inv = expectStatus(await searcher.get('/invoices', params), 200, 'invoices').data;
+      assert.deepEqual(inv.invoices.map((i) => i.id).sort(), newest('inv'), JSON.stringify(params));
+      assert.deepEqual([inv.pagination.total, inv.pagination.page, inv.pagination.totalPages, inv.narrow], [20, 1, 1, true]);
+      const cust = expectStatus(await searcher.get('/customers', params), 200, 'customers').data;
+      assert.deepEqual(cust.customers.map((c) => c.id).sort(), newest('c'), JSON.stringify(params));
+      assert.deepEqual([cust.pagination.total, cust.pagination.page, cust.pagination.totalPages, cust.narrow], [20, 1, 1, true]);
+    }
+    assert.equal((await invoices(cashier, 'Sycamore')).invoices.length, 20, 'locked rows are capped the same');
+    assert.equal((await invoices(searcher, 'Marig')).narrow, false);
+    const all = await invoices(lister, 'Sycamore');
+    assert.deepEqual([all.pagination.total, all.narrow], [23, undefined]);
+    const second = expectStatus(await lister.get('/customers', { search: 'Sycamore', limit: 20, page: 2 }), 200).data;
+    assert.equal(second.customers.length, 3);
+  });
+});
