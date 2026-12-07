@@ -923,6 +923,17 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       .then((r) => setLocationId((id) => id || (selling.some((l) => l.id === r.data.defaultSaleLocation) ? r.data.defaultSaleLocation : fallback)))
       .catch(() => setLocationId((id) => id || fallback));
   }, [pickLocation, locations]);
+  // A selling location's own prices (Settings → Inventory "Prices per location"), by product and level:
+  // of the location picked, the invoice's own when editing, else where this user sells from. Empty while
+  // the setting is off. The server prices the saved lines the same way (locationPrices.js).
+  const [locPrices, setLocPrices] = useState({});
+  const [soldAt, setSoldAt] = useState(''); // the location of the invoice being edited
+  useEffect(() => {
+    if (pickLocation && !locationId) return;
+    if (editing && !isQuote && !soldAt) return;
+    const location = editing ? soldAt : pickLocation ? locationId : '';
+    api.get('/inventory/prices', location ? { location } : undefined).then((r) => setLocPrices(r.data.prices)).catch(() => {});
+  }, [pickLocation, locationId, editing, isQuote, soldAt]);
   const { t } = useI18n();
   const canPrice = can('invoice_prices', 'view');
   const [step, setStep] = useState('items'); // 'items' | 'payment' (new invoices only)
@@ -1027,6 +1038,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
         // a quotation holds no stock: its lines count against what is in stock now
         if (!isQuote) for (const it of data.items) origQty.current.set(it.productId, (origQty.current.get(it.productId) || 0) + Number(it.quantity));
         setNumber(isQuote ? data.quoteNumber : data.invoiceNumber);
+        if (!isQuote) setSoldAt(data.locationId || '');
         const until = isQuote ? data.validUntil : data.dueDate;
         setForm({
           invoiceDate: String(isQuote ? data.quoteDate : data.invoiceDate).slice(0, 10),
@@ -1140,18 +1152,20 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const setRow = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
-  // The price for a product on this invoice: the customer's own (product, then its matrix item), else the level's.
+  // The price for a product on this invoice: the customer's own (product, then its matrix item), else the
+  // level's, which the selling location may have set for itself.
   const priceOf = (p, matrixId = p.matrix?.id, field = level.field, prices = custPrices) => {
     const ownId = prices.products.has(p.id) ? p.id : matrixId && prices.matrices.has(matrixId) ? matrixId : null;
-    if (!ownId) return { rate: Number(p[field]), source: 'level', rise: 0 };
+    if (!ownId) return { rate: Number(locPrices[p.id]?.[field] ?? p[field]), source: 'level', rise: 0 };
     return { rate: prices.products.get(ownId) ?? prices.matrices.get(ownId), source: 'customer', rise: prices.rise.get(ownId) || 0 };
   };
 
-  // New customer prices (customer picked or cleared): re-price the lines that were priced automatically.
+  // New customer prices (customer picked or cleared) or another location's prices: re-price the lines
+  // that were priced automatically.
   useEffect(() => {
     setRows((rs) => rs.map((r) => (r.product && (r.source === 'level' || r.source === 'customer') ? { ...r, ...priceOf(r.product, r.matrixId) } : r)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [custPrices]);
+  }, [custPrices, locPrices]);
 
   // Changing the price level re-prices the lines (the customer's own prices still win), except a
   // price typed by hand on this screen: picking a customer with another level must not wipe it.

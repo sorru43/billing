@@ -109,14 +109,34 @@ export function CompanySettings() {
 }
 
 // Admin switches: allow invoices to sell more than is in stock (stock goes below zero until it is received),
-// and whether billing staff tied to a location see every location's stock.
+// whether billing staff tied to a location see every location's stock, a selling location's own prices,
+// and transfers in two steps.
 function InventorySettings({ editable }) {
   const [allow, setAllow] = useState(null);
   const [seeAll, setSeeAll] = useState(false);
+  const [more, setMore] = useState({ pricesPerLocation: false, twoStepTransfers: false });
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    api.get('/settings/inventory').then((r) => (setAllow(r.data.allowOutOfStockSales), setSeeAll(r.data.staffSeeAllLocations))).catch((e) => toast.error(e.message));
+    api.get('/settings/inventory')
+      .then((r) => {
+        setAllow(r.data.allowOutOfStockSales);
+        setSeeAll(r.data.staffSeeAllLocations);
+        setMore({ pricesPerLocation: r.data.pricesPerLocation, twoStepTransfers: r.data.twoStepTransfers });
+      })
+      .catch((e) => toast.error(e.message));
   }, []);
+  const changeMore = async (key, v, done) => {
+    setSaving(true);
+    try {
+      const r = await api.put('/settings/inventory', { [key]: v });
+      setMore({ pricesPerLocation: r.data.pricesPerLocation, twoStepTransfers: r.data.twoStepTransfers });
+      toast.success(done);
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
   const changeSeeAll = async (v) => {
     setSaving(true);
     try {
@@ -167,6 +187,33 @@ function InventorySettings({ editable }) {
             </p>
           </div>
           <Toggle name="staff-see-all-locations" checked={seeAll} disabled={!editable || saving} onChange={changeSeeAll} />
+        </div>
+      )}
+      {allow !== null && (
+        <div className="flex items-start justify-between gap-6 mt-5 pt-5 border-t border-gray-100">
+          <div>
+            <p className="font-semibold text-gray-950">Prices per location</p>
+            <p className="text-sm text-gray-500 mt-1">
+              When off, a product has one price everywhere. When on, a selling location can have its own price for a product (set from Inventory); where it has
+              none, the product's price applies. Invoices and quotations use the price of the location they sell from. A customer's own price still comes first.
+            </p>
+          </div>
+          <Toggle name="prices-per-location" checked={more.pricesPerLocation} disabled={!editable || saving}
+            onChange={(v) => changeMore('pricesPerLocation', v, v ? 'Prices per location turned ON' : 'Prices per location turned OFF')} />
+        </div>
+      )}
+      {allow !== null && (
+        <div className="flex items-start justify-between gap-6 mt-5 pt-5 border-t border-gray-100">
+          <div>
+            <p className="font-semibold text-gray-950">Transfers need Dispatched / Received</p>
+            <p className="text-sm text-gray-500 mt-1">
+              When off, a transfer moves the stock at once. When on, the sender marks it Dispatched and the stock leaves; the receiving location is told,
+              checks the goods and marks it Received. Missing units are flagged for the admin, and only the admin can cancel after dispatch. Transfers
+              already in transit when this is turned off are still received the same way.
+            </p>
+          </div>
+          <Toggle name="two-step-transfers" checked={more.twoStepTransfers} disabled={!editable || saving}
+            onChange={(v) => changeMore('twoStepTransfers', v, v ? 'Two-step transfers turned ON' : 'Two-step transfers turned OFF')} />
         </div>
       )}
     </div>
