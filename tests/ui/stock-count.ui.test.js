@@ -120,6 +120,8 @@ test('a stock take: products scanned and picked into one list, each difference s
   await go('/admin/stock');
   await page.getByRole('link', { name: 'Stock take' }).click();
   await page.waitForURL(/\/admin\/stock\/count$/);
+  // the grid's own Location filter is still on screen until the stock take page has rendered
+  await page.getByRole('heading', { name: 'Stock Take' }).waitFor();
   await page.getByLabel('Location').selectOption(wh.id);
   assert.equal(await page.getByRole('button', { name: 'Save Stock Take' }).isDisabled(), true, 'nothing to save yet');
 
