@@ -254,7 +254,14 @@ r.post('/payout', mayPayOut, h(async (req, res) => {
       [rows[0].id, s.id, pay.days.map((d) => d.day), pay.days.map((d) => d.minutes), pay.days.map((d) => d.overtimeMinutes),
         Math.round(settings.overtimeAfterHours * 60)],
     );
+    // a day paid anew is paid as it counts now: what an earlier pay-out put right on it is settled
+    await client.query(`DELETE FROM staff_day_corrections WHERE staff_id = $1 AND work_day = ANY($2::date[])`, [s.id, pay.days.map((d) => d.day)]);
     if (pay.correctedDays.length) {
+      // kept with the pay-out: deleting it would leave these days with overtime nobody paid for (expenses.js)
+      await client.query(
+        `INSERT INTO staff_day_corrections (expense_id, staff_id, work_day) SELECT $1, $2, unnest($3::date[])`,
+        [rows[0].id, s.id, pay.correctedDays.map((d) => d.day)],
+      );
       await client.query(
         `UPDATE staff_days d SET regular_minutes = v.minutes - v.over, overtime_minutes = v.over
            FROM unnest($2::date[], $3::int[], $4::int[]) AS v(day, minutes, over) WHERE d.staff_id = $1 AND d.work_day = v.day`,
