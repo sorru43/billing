@@ -50,6 +50,11 @@ const closeMenu = () => page.mouse.click(5, 5);
 const openList = async (search) => {
   await page.goto(`${srv.url}/admin/invoices`);
   await page.getByPlaceholder('Search by invoice ID or customer...').fill(search);
+  // the unfiltered first page can already hold the row; wait for the searched list, or its reload closes an open menu
+  await page.waitForFunction((t) => {
+    const rows = [...document.querySelectorAll('tbody tr')];
+    return rows.length > 0 && rows.every((tr) => tr.innerText.includes(t));
+  }, search);
 };
 
 test('Invoices: Cancel invoice on a new unpaid invoice puts its stock back and leaves the row as Cancelled', async () => {
