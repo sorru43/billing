@@ -447,6 +447,66 @@ describe('changing a price from the list', () => {
       assert.equal(now.of(shop).costValue, was.of(shop).costValue);
     });
 
+    test('the Inventory, Low stock and Out of stock reports value each location at its own price, as the page does, for the admin and for staff tied to the shop', async () => {
+      const own = await fx.category(admin);
+      const dear = await product({ price: 10, cost: 4, categoryId: own.id }, [shop, 10], [wh, 2]);
+      await product({ price: 50, cost: 4, categoryId: own.id }, [shop, 4]);
+      const last = await product({ price: 10, cost: 4, categoryId: own.id }, [shop, 1]);
+      // sold out at the shop, which has stocked it
+      const none = await product({ price: 10, cost: 4, categoryId: own.id }, [shop, 2], [shop, 0], [wh, 1]);
+      for (const [p, price] of [[dear, 15], [last, 20], [none, 30]]) {
+        expectStatus(await setPrice(admin, p, { target: 'location', locationId: shop.id, prices: { selling_price: price } }), 200, 'own price');
+      }
+      const tied = await fx.staff(admin, srv.url, {
+        inventory: { view: true }, reports: { view: true }, report_inventory: { view: true }, report_low_stock: { view: true }, report_out_of_stock: { view: true },
+      });
+      await tie(tied, shop);
+      const report = async (api, type, q = {}) => expectStatus(await api.get('/reports/view', { type, categoryId: own.id, ...q }), 200, type).data;
+      const selling = (r) => r.summary.find((x) => x.label === 'Stock Value (Selling)').value;
+      const priceOf = (r, p) => r.rows.find((x) => x.name === p.name)?.selling;
+      // what the page says the same goods are worth
+      const onPage = async (api, q = {}) => (await goods(api, { category: own.id, ...q })).goods.reduce((a, g) => a + g.retailValue, 0);
+
+      // the shop: 10 at 15.00, 4 at 50.00 and 1 at 20.00; the warehouse: 2 and 1 at the product's 10.00
+      const all = await report(admin, 'inventory');
+      assert.equal(selling(all), '$400.00');
+      assert.equal(await onPage(admin), 400);
+      assert.equal(priceOf(all, dear), '$10.00', "over every location the row keeps the product's price");
+      const atShop = await report(admin, 'inventory', { locationId: shop.id });
+      assert.equal(selling(atShop), '$370.00');
+      assert.equal(await onPage(admin, { location: shop.id }), 370);
+      assert.deepEqual([priceOf(atShop, dear), priceOf(atShop, last)], ['$15.00', '$20.00'], 'at the shop the row shows the price that applies there');
+      const atWh = await report(admin, 'inventory', { locationId: wh.id });
+      assert.deepEqual([selling(atWh), priceOf(atWh, dear)], ['$30.00', '$10.00'], "a warehouse that does not sell is valued at the product's price");
+      assert.equal(await onPage(admin, { location: wh.id }), 30);
+
+      const mine = await report(tied, 'inventory');
+      assert.deepEqual([selling(mine), priceOf(mine, dear)], ['$370.00', '$15.00'], 'tied staff get the shop, whatever they ask for');
+      assert.equal(selling(await report(tied, 'inventory', { locationId: wh.id })), '$370.00');
+      assert.equal(await onPage(tied), 370);
+
+      // Low stock and Out of stock share the figures
+      const low = await report(admin, 'low-stock', { threshold: 1 });
+      assert.deepEqual([low.rows.map((x) => x.name).sort(), selling(low)], [[last.name, none.name].sort(), '$30.00'], 'low at any location: 1 at the shop at 20.00, 1 at the warehouse at 10.00');
+      for (const api of [admin, tied]) {
+        const lowHere = await report(api, 'low-stock', { threshold: 1, locationId: shop.id });
+        assert.deepEqual([lowHere.rows.map((x) => x.name), selling(lowHere), priceOf(lowHere, last)], [[last.name], '$20.00', '$20.00']);
+        const out = await report(api, 'out-of-stock', { locationId: shop.id });
+        assert.deepEqual([out.rows.map((x) => x.name), selling(out), priceOf(out, none)], [[none.name], '$0.00', '$30.00']);
+      }
+
+      // with the setting off the location's rows are kept and not read
+      await settings({ pricesPerLocation: false });
+      try {
+        assert.equal(selling(await report(admin, 'inventory')), '$340.00');
+        const plain = await report(tied, 'inventory');
+        assert.deepEqual([selling(plain), priceOf(plain, dear)], ['$310.00', '$10.00']);
+        assert.equal(await onPage(tied), 310);
+      } finally {
+        await settings({ pricesPerLocation: true });
+      }
+    });
+
     test('a blank level goes back to the product\'s price; all blank removes the location\'s row', async () => {
       const p = await product({ price: 10 }, [shop, 1]);
       expectStatus(await setPrice(admin, p, { target: 'location', locationId: shop.id, prices: { selling_price: 12, jobber_price: 9 } }), 200);

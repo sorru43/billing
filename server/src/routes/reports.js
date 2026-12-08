@@ -15,6 +15,7 @@ import { stockScope, ownLocation, seesPrices, seesCost, stockedAtSql, NO_LOCATIO
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 import { RULE_NAMES } from '../rules.js';
 import { belowMinimumText } from '../minPrice.js';
+import { pricesPerLocation } from '../locationPrices.js';
 import { activeUserOptions } from './users.js';
 import { TRANSFER_STATUSES, TRANSFER_STATUS_NAMES } from './transfers.js';
 
@@ -247,16 +248,28 @@ async function build(b, sym, req = null) {
     ? 'GREATEST(coalesce(s.quantity, 0), 0)'
     : '(SELECT coalesce(sum(GREATEST(ps.quantity, 0)), 0)::int FROM product_stock ps WHERE ps.product_id = p.id)';
   const ALERT = atLocation ? LOCATION_ALERT_SQL : ALERT_SQL;
+  const ownPrices = await pricesPerLocation();
   const productRows = async (extra) => {
     const params = [];
     const bind = (v) => { params.push(v); return `$${params.length}`; };
     const loc = atLocation ? bind(b.locationId) : null;
-    const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${loc}` : '';
+    // The selling value is what the Inventory page calls the retail value: with prices per location on,
+    // each selling location's shelf at its own price where it has one, else at the product's.
+    const ownPrice = (location) => `LEFT JOIN locations l ON l.id = ${location}
+        LEFT JOIN location_prices lp ON ${bind(ownPrices)} AND l.can_sell AND lp.product_id = p.id AND lp.location_id = l.id`;
+    const PRICE_HERE = 'coalesce(lp.selling_price, p.selling_price)';
+    const join = atLocation ? `LEFT JOIN product_stock s ON s.product_id = p.id AND s.location_id = ${loc} ${ownPrice(loc)}` : '';
+    // price_here: at one location, the price that applies there
+    const priced = atLocation
+      ? `${PRICE_HERE} AS price_here, ${SHELF} * ${PRICE_HERE} AS selling_value`
+      : `p.selling_price AS price_here, (SELECT coalesce(sum(GREATEST(ps.quantity, 0) * ${PRICE_HERE}), 0)
+           FROM product_stock ps ${ownPrice('ps.location_id')} WHERE ps.product_id = p.id) AS selling_value`;
     // someone who sees one location gets the products stocked there, as on the dashboard: a count, or stock moved there
     const stocked = seen ? `AND ${stockedAtSql(loc)}` : '';
     const cat = b.categoryId ? `AND p.category_id = ${bind(b.categoryId)}` : '';
     return (await query(
-      `SELECT p.*, ${QTY} AS stock_qty, ${SHELF} AS shelf_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
+      `SELECT p.*, ${QTY} AS stock_qty, ${SHELF} AS shelf_qty, ${priced}, c.name AS category_name
+         FROM products p LEFT JOIN categories c ON c.id = p.category_id
         ${join} WHERE true ${cat} ${stocked} ${extra} ORDER BY p.name`,
       params,
     )).rows;
@@ -709,7 +722,7 @@ async function build(b, sym, req = null) {
   }
 
   const stockValue = rows.reduce((a, p) => a + p.shelf_qty * p.cost, 0);
-  const retailValue = rows.reduce((a, p) => a + p.shelf_qty * p.selling_price, 0);
+  const retailValue = rows.reduce((a, p) => a + Number(p.selling_value), 0);
   // no cost, selling price or value for someone who doesn't see prices; cost and the value at cost
   // also need "See cost prices"
   const prices = !req || seesPrices(req);
@@ -745,7 +758,7 @@ async function build(b, sym, req = null) {
       name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.stock_qty,
       ...Object.fromEntries(locationColumns.map((l) => [`at_${l.id}`, perLocation.byProduct.get(p.id).stock[l.id]])),
       ...(cost ? { cost: money(p.cost), value: money(p.shelf_qty * p.cost) } : {}),
-      ...(prices ? { selling: money(p.selling_price) } : {}),
+      ...(prices ? { selling: money(p.price_here) } : {}),
     })),
   };
   if (!hidden.size) return report;
