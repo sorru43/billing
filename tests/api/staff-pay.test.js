@@ -542,6 +542,27 @@ describe('deleting a staff member with marked days', () => {
     expectStatus(await to({ payType: 'monthly', monthlySalary: 3000, autoSalary: false }), 200, 'weekly to monthly');
   });
 
+  test('hourly staff are not turned off while present days are not paid out; once they are paid or absent they are', async () => {
+    await settings();
+    const s = await hourly({ name: 'Owed Then Off' });
+    for (const day of ['2026-03-02', '2026-03-03']) await present(s, day, '08:00', '16:00');
+    const save = (body) => admin.put(`/staff/${s.id}`, { name: s.name, payType: 'hourly', hourlyRate: 20, ...body });
+    const r = await save({ status: false });
+    assert.equal(r.status, 409);
+    assert.equal(r.message, 'Owed Then Off has 2 marked days not paid out yet. Pay them out or mark them absent first, then turn them off.');
+    assert.equal((await srv.db.query(`SELECT status FROM staff WHERE id = $1`, [s.id])).rows[0].status, true, 'still on');
+    assert.ok((await dayView(admin, '2026-03-02')).staff.some((x) => x.id === s.id), 'and still on Staff Hours, where the days are paid out');
+    expectStatus(await save({ status: true, notes: 'Leaving soon' }), 200, 'staying on, everything else saves');
+    expectStatus(await mark(admin, s, '2026-03-02', { present: false }), 200, 'absent');
+    assert.match((await save({ status: false })).message, /has 1 marked day not paid out yet/);
+    await pay(s, '2026-03-03', '2026-03-03');
+    assert.equal(expectStatus(await save({ status: false }), 200, 'all paid or absent').data.status, false);
+    expectStatus(await save({ status: false, notes: 'Left' }), 200, 'someone already off is still edited');
+    // weekly and monthly staff have no such days and are turned off freely
+    const weekly = expectStatus(await admin.post('/staff', { name: 'Weekly Then Off', weeklySalary: 500, autoSalary: false }), 201).data;
+    expectStatus(await admin.put(`/staff/${weekly.id}`, { name: weekly.name, weeklySalary: 500, autoSalary: false, status: false }), 200);
+  });
+
   test('once the days are paid out the salary entry keeps them from being deleted', async () => {
     await settings();
     const s = await hourly({ name: 'Paid Hours' });
