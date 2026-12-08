@@ -30,6 +30,13 @@ export async function lowersMargin(db, from, to) {
   return rows[0].lower;
 }
 
+// The cost is the other half of the minimum, so lowering it on the product form, the matrix form or by
+// import takes the same right. A raise is anyone's who edits products. A receiving saves the vendor's real
+// price as the cost and is not asked (receivings.js).
+export const LOWER_COST_REFUSED = 'Only the admin or someone with "Sell below minimum price" can lower a product\'s cost';
+export const mayLowerCost = mayLowerMargin;
+export const lowersCost = (stored, given) => Math.round(Number(given) * 100) < Math.round(Number(stored) * 100);
+
 // All that staff without the right are told: never the cost or the minimum (REQ-11.06).
 export const BELOW_MINIMUM = 'Below minimum price, needs approval';
 const NEEDS_NOTE = 'Below the minimum price: add a note to save it';
