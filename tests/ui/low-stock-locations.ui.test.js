@@ -103,7 +103,7 @@ test('purchase order picker: a column per location and the total; Fill up to ale
 
   await page.getByLabel('Deliver to').selectOption(shop.id);
   await page.getByRole('button', { name: 'Low Inventory' }).click();
-  await picker().getByTestId('low-row').first().waitFor();
+  await row('UI Low Beta').waitFor();
   assert.equal(await picker().getByTestId('fill-to-alert').innerText(), 'Fill quantities up to alert level at UI Low Shop');
   assert.deepEqual((await cells(row('UI Low Beta'))).slice(6, 8), ['120', '30'], 'the alert level is the shop\'s');
   await picker().getByTestId('fill-to-alert').click();

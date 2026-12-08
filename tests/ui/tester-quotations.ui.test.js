@@ -308,6 +308,7 @@ test('the list: tabs, date filters; converted and rejected quotations are not on
   const rej = await apiQuote(quoteBody(c, [[widget, 1, 10]]));
   await setStatus(rej, 'rejected');
   await go('/admin/quotations');
+  await page.getByRole('tab', { name: 'Expired' }).waitFor();
   const tabs = await page.getByRole('tab').allInnerTexts();
   assert.deepEqual(tabs, ['All', 'Draft', 'Sent', 'Approved', 'Expired']);
   await page.getByPlaceholder(/Search by quotation/).fill('QAU List Co');
