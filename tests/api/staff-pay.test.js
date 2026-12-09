@@ -461,14 +461,40 @@ describe('pay out', () => {
     assert.match(refused.message, /corrected the overtime of a day paid earlier \(2026-03-06\)/);
     assert.equal((await worked(over, '2026-03-02', '2026-03-08')).total, 0, 'nothing is owed either way');
 
-    // the earlier pay-out changed no other day: it deletes, and its days are paid again as they count now
+    // the earlier pay-out changed no other day: it deletes, but its Friday still carries the premium Monday's
+    // pay-out paid, so it is paid again only once that pay-out is gone too (else the week comes to 1,200)
     expectStatus(await admin.del(`/expenses/${first.id}`), 200, 'the pay-out that corrected nothing');
-    const again = await pay(owed, '2026-03-03', '2026-03-06');
-    assert.equal(again.amount, 900, 'Friday is paid as overtime this time');
-    // Friday no longer stands on what Monday's pay-out put right, so that one deletes too
+    const held = await payOut(admin, owed, '2026-03-03', '2026-03-06', { computedTotal: 900, amount: 900 });
+    assert.equal(held.status, 409);
+    assert.equal(held.message, `Pay-out ${monday.expenseNumber} put right the overtime of 2026-03-06 when it was paid before. Delete that pay-out first, then pay these days again.`);
+    assert.equal((await entries(owed)).length, 1, 'nothing saved');
+    // Friday is unpaid now, so nothing rests on Monday's pay-out and it deletes
     expectStatus(await admin.del(`/expenses/${monday.id}`), 200, 'nothing rests on it now');
+    const again = await pay(owed, '2026-03-02', '2026-03-08');
+    assert.equal(again.amount, 1100, '40 h plain and 10 h overtime, paid once');
     const left = await worked(owed, '2026-03-02', '2026-03-08');
-    assert.deepEqual([left.days.map((d) => d.day), left.owedOvertimeMinutes, left.overpaidOvertimeMinutes, left.total], [['2026-03-02'], 0, 0, 200]);
+    assert.deepEqual([left.days.length, left.owedOvertimeMinutes, left.overpaidOvertimeMinutes, left.total], [0, 0, 0, 0]);
+  });
+
+  test('a day whose pay-out was deleted keeps the overtime another pay-out took back for it until that one goes too', async () => {
+    await settings();
+    const s = await hourly({ name: 'Paid Again' });
+    await week(s, '2026-03-02', '08:00', '18:00');
+    const friday = await pay(s, '2026-03-06', '2026-03-06');
+    assert.equal(friday.amount, 300, 'all overtime');
+    expectStatus(await mark(admin, s, '2026-03-02', { present: false }), 200, 'Monday absent');
+    const rest = await pay(s, '2026-03-03', '2026-03-05');
+    assert.equal(rest.amount, 500, '600 less the 100 paid too much on Friday');
+    expectStatus(await admin.del(`/expenses/${friday.id}`), 200, 'the Friday pay-out, entered by mistake');
+    const p = await worked(s, '2026-03-06', '2026-03-06');
+    const refused = await payOut(admin, s, '2026-03-06', '2026-03-06', { computedTotal: p.total, amount: p.total });
+    assert.equal(refused.status, 409, 'paying Friday alone would come to 700 for a week worth 800');
+    assert.equal(refused.message, `Pay-out ${rest.expenseNumber} put right the overtime of 2026-03-06 when it was paid before. Delete that pay-out first, then pay these days again.`);
+    assert.equal((await entries(s)).length, 1, 'nothing saved');
+    expectStatus(await admin.del(`/expenses/${rest.id}`), 200, 'Friday is unpaid, so the correction rests on nothing');
+    const all = await pay(s, '2026-03-02', '2026-03-08');
+    assert.equal(all.amount, 800, 'Tuesday to Friday, 40 h × $20');
+    assert.equal((await worked(s, '2026-03-02', '2026-03-08')).total, 0);
   });
 
   test('refuses dates the wrong way round, more than a year, no amount, no method, staff not hourly or without a rate', async () => {
