@@ -60,14 +60,17 @@ function table(doc, { columns, rows, startY }) {
   let y = startY;
 
   const header = () => {
-    doc.rect(left, y, width, 22).fill('#111111');
+    doc.font('bold').fontSize(9);
+    // as tall as its longest label: a location's name in a narrow column takes two lines
+    const h = Math.max(22, ...cols.map((c) => doc.heightOfString(c.label, { width: c.w - 12 }) + 11));
+    doc.rect(left, y, width, h).fill('#111111');
     let x = left;
-    doc.font('bold').fontSize(9).fillColor('#ffffff');
+    doc.fillColor('#ffffff');
     for (const c of cols) {
       doc.text(c.label, x + 6, y + 6, { width: c.w - 12, align: c.align || 'left' });
       x += c.w;
     }
-    y += 22;
+    y += h;
     doc.font('body').fillColor('#111111');
   };
   header();

@@ -164,7 +164,7 @@ When a requirement changes, edit it here, add a line to the change log at the bo
 | REQ-8.10 | Location Manager role: sees and transfers only their own location's stock; no billing. One exception: New Transfer shows what the other end of the transfer holds. | M |
 | REQ-8.11 | Stock by Location grid with low-stock and refill filters, Transfer from a row, Excel export. | M |
 | REQ-8.12 | Product page: stock per location and movement history. | S |
-| REQ-8.13 | Stock adjustments by the admin, with a reason. | M |
+| REQ-8.13 | Stock adjustments by the admin, with a reason (since REQ-15: the new count is typed, with a reason and a note). | M |
 | REQ-8.14 | Reports: location filter on inventory reports; Stock movement and Transfer reports. | M |
 | REQ-8.15 | Two transfers of the last units at the same time can't take stock below zero. | M |
 
@@ -276,7 +276,7 @@ Source: client feedback point 6 (6a–6d) and 10e.
 | ID | Requirement | Pri |
 |---|---|---|
 | REQ-15.01 | Stock by Location: type the new count for a product at a location; the screen shows the difference before saving. | M |
-| REQ-15.02 | The reason comes from a list the admin edits in Settings (starting list: Count correction, Damaged, Expired, Theft, Other). "Other" needs a note; every count change needs a note. | M |
+| REQ-15.02 | The reason comes from a list the admin edits in Settings (starting list: Count correction, Damaged, Expired, Theft, Other). "Other" needs a note; every count that changes the stock needs a reason and a note. | M |
 | REQ-15.03 | Several products can be scanned or picked into one list and saved together with one Save (a stock take), in one transaction. | M |
 | REQ-15.04 | Only the admin or a role with Stock adjustments create may do it; staff tied to a location count only their own location. | M |
 
@@ -360,3 +360,4 @@ From the plan, still to confirm with the client:
 | 2026-12-08 | REQ-12.07: who may pay out written down (`staff_attendance` edit and Staff view), since a pay-out shows the rate and saves a salary. Open questions 9–11 added. |
 | 2026-12-08 | REQ-14.03 reworded: the 5 characters are letters or digits, so brackets, dashes and spaces can't stand in for a search (DECISIONS, section 14). |
 | 2026-12-08 | REQ-1.03 reworded: Deposited is now a status of its own between Pending and Cleared (REQ-13.05), where it was a date noted on a pending cheque. REQ-1.19 and open question 1 marked answered by REQ-13.04. |
+| 2026-12-08 | REQ-15.02 wording: the reason and note are needed on a count that changes the stock; a count that matches it writes nothing. REQ-8.13: an adjustment is now a typed count (REQ-15.01), no longer a signed change. |

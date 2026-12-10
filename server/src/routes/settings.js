@@ -21,6 +21,7 @@ import { expenseSettings } from '../expenses.js';
 import { staffPaySettings, ROUND_TO } from '../staffPay.js';
 import { balanceEmailSettings } from '../balanceEmail.js';
 import { config } from '../config.js';
+import { adjustReasons } from '../stock.js';
 
 const r = Router();
 // Settings decide what everyone may see or do (the see-every-location switch among them): staff tied to a
@@ -90,6 +91,48 @@ r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
   const onlyOversell = Object.keys(b).every((k) => k === 'allowOutOfStockSales' || b[k] === undefined) && b.allowOutOfStockSales !== undefined;
   const msg = onlyOversell ? (b.allowOutOfStockSales ? 'Out-of-stock selling turned ON' : 'Out-of-stock selling turned OFF') : 'Inventory settings saved';
   ok(res, inventoryOut(next), msg);
+}));
+
+// The reasons a stock count picks from (REQ-15.02, stock.js adjustReasons). Anyone signed in may read them
+// (the count box lists them); settings editors change the list. A reason sent with its key keeps it, so a
+// renamed reason is still the same one; a new reason gets a key made from its name.
+r.get('/adjust-reasons', h(async (req, res) => {
+  ok(res, { reasons: await adjustReasons() });
+}));
+
+const reasonKey = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'reason';
+
+r.put('/adjust-reasons', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({
+    reasons: z.array(z.object({
+      key: z.string().trim().max(80).optional().default(''),
+      name: z.string({ message: 'Type the reason' }).trim().min(1, 'Type the reason').max(60, 'At most 60 characters'),
+    }), { message: 'Keep at least one reason' }).min(1, 'Keep at least one reason').max(30, 'At most 30 reasons'),
+  }), req.body, res);
+  if (!b) return;
+  const errors = {};
+  const names = new Set();
+  b.reasons.forEach((x, i) => {
+    if (names.has(x.name.toLowerCase())) errors[`reasons.${i}.name`] = 'This reason is on the list twice';
+    names.add(x.name.toLowerCase());
+  });
+  if (Object.keys(errors).length) return fail(res, 422, 'Please fix the highlighted fields', errors);
+  const stored = new Set((await adjustReasons()).map((x) => x.key));
+  const keys = new Set();
+  const kept = b.reasons.map((x) => {
+    const keep = stored.has(x.key) && !keys.has(x.key);
+    if (keep) keys.add(x.key);
+    return keep;
+  });
+  const reasons = b.reasons.map((x, i) => {
+    if (kept[i]) return { key: x.key, name: x.name };
+    let key = reasonKey(x.name);
+    for (let n = 2; keys.has(key); n++) key = `${reasonKey(x.name)}_${n}`;
+    keys.add(key);
+    return { key, name: x.name };
+  });
+  await setSetting('adjust_reasons', { reasons });
+  ok(res, { reasons }, 'Stock count reasons saved');
 }));
 
 // Payment clearance: which methods wait as "pending" until someone marks them cleared (balance.js).

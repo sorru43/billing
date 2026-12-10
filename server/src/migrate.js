@@ -1083,6 +1083,11 @@ CREATE TABLE IF NOT EXISTS vendor_payment_status_log (
   changed_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS vpsl_payment_idx ON vendor_payment_status_log(payment_id);
+
+-- 2026-12-08: a stock count picks its reason from the list in Settings (REQ-15.02). The movement keeps the
+-- reason's name as it was when saved, and its key; adjustments made before have only the typed text in note.
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS adjust_reason text NOT NULL DEFAULT '';
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS adjust_reason_key text NOT NULL DEFAULT '';
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
