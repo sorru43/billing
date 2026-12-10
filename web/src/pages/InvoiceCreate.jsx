@@ -8,6 +8,7 @@ import { useI18n } from '../i18n.jsx';
 import { CancelButton, DateInput, Loader, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
 import { needsClearing, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
+import MatrixPriceOption, { useMatrixInvoicePrice } from '../components/MatrixInvoicePrice.jsx';
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
 import { ChromeContext } from '../components/Layout.jsx';
 import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
@@ -1145,6 +1146,9 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   const customerLocked = (editing && (editInfo?.paidAmount || 0) > 0) || Boolean(quoteInfo?.customerId);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const setRow = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  // A price typed on a line. "Set price for all?" on a matrix types it on each of its lines through here.
+  const typePrice = (key, rate) => setRow(key, { rate, source: 'manual' });
+  const matrixPrice = useMatrixInvoicePrice({ rows, typePrice, setRow, canPrice });
 
   // The price for a product on this invoice: the customer's own (product, then its matrix item), else the level's.
   const priceOf = (p, matrixId = p.matrix?.id, field = level.field, prices = custPrices) => {
@@ -1695,7 +1699,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                           value={l.rate}
                           readOnly={!canPrice}
                           title={canPrice ? undefined : t('inv.price_locked', "Your role can't change prices")}
-                          onChange={(e) => canPrice && setRow(l.key, { rate: e.target.value, source: 'manual' })}
+                          onChange={(e) => canPrice && matrixPrice.type(l.key, e.target.value)}
                           className={`${smallCls} ${!canPrice ? 'bg-gray-50 cursor-not-allowed' : ''} ${l.source === 'customer' ? 'border-emerald-400 bg-emerald-50/40' : ''} ${errors[`${l.key}.rate`] ? 'border-red-500' : ''}`}
                         />
                         {errors[`${l.key}.rate`] && <p className="text-xs text-red-600 mt-1 max-w-[14rem]">{errors[`${l.key}.rate`]}</p>}
@@ -1723,6 +1727,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                             {t('inv.remember_price', 'Keep as their price')}
                           </label>
                         )}
+                        <MatrixPriceOption option={matrixPrice.optionFor(l)} />
                       </td>
                       <td className="px-3 py-3 text-right font-bold text-gray-950 pt-5">{money(l.amount)}</td>
                       <td className="px-3 py-3 pt-5">
