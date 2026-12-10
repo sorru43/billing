@@ -52,7 +52,9 @@ export async function stockPerLocation(db, productIds, only = null) {
 }
 
 // Why stock moved. Shown in the history and the stock movement report.
-export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'invoice_cancel', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment'];
+export const MOVE_REASONS = ['opening', 'invoice', 'invoice_edit', 'invoice_cancel', 'return', 'receiving', 'transfer_out', 'transfer_in', 'transfer_cancel', 'adjustment',
+  // two-step transfers (routes/transferSteps.js): between dispatch and receipt the units are at neither location
+  'transfer_dispatch', 'transfer_receive', 'transfer_return', 'transfer_write_off'];
 export const REASON_NAMES = {
   opening: 'Opening stock',
   invoice: 'Sale',
@@ -64,6 +66,10 @@ export const REASON_NAMES = {
   transfer_in: 'Transfer in',
   transfer_cancel: 'Transfer cancelled',
   adjustment: 'Adjustment',
+  transfer_dispatch: 'Transfer dispatched',
+  transfer_receive: 'Transfer received',
+  transfer_return: 'Returned to sender',
+  transfer_write_off: 'Lost in transit',
 };
 
 // Why a count changed stock by hand (REQ-15.02). The admin edits the list in Settings; until then it is
@@ -122,6 +128,16 @@ export async function moveStock(client, { productId, locationId, delta, reason, 
       adjustReason?.name || '', adjustReason?.key || ''],
   );
   return after;
+}
+
+// A line in a product's history at a location that moves nothing. Units written off in transit left the
+// sender when they were dispatched; the write-off is recorded where they came from.
+export async function recordInHistory(client, { productId, productName, locationId, reason, ref = {}, userId = null, note = '' }) {
+  await client.query(
+    `INSERT INTO stock_movements (product_id, product_name, location_id, delta, balance_after, reason, ref_type, ref_id, ref_number, user_id, note)
+     VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10)`,
+    [productId, productName, locationId, await stockAt(client, productId, locationId), reason, ref.type || '', ref.id || null, ref.number || '', userId, note],
+  );
 }
 
 // Sets a location's stock to a counted number: the difference is recorded as an adjustment.

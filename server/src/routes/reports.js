@@ -16,6 +16,7 @@ import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
 import { RULE_NAMES } from '../rules.js';
 import { belowMinimumText } from '../minPrice.js';
 import { activeUserOptions } from './users.js';
+import { TRANSFER_STATUSES, TRANSFER_STATUS_NAMES } from './transfers.js';
 
 // Reports are generated in memory, emailed as PDF + CSV, and discarded.
 // Nothing about a report (contents, file, or history) is stored.
@@ -53,7 +54,7 @@ const schema = z.object({
   // Transfer report ("from" / "until" are the dates, "to" the email)
   fromLocationId: blankUuid,
   toLocationId: blankUuid,
-  status: z.enum(['completed', 'cancelled']).optional().or(z.literal('')),
+  status: z.enum(TRANSFER_STATUSES).optional().or(z.literal('')),
   // blank = each product's own low stock alert level
   threshold: z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().int().min(0).max(1e6).nullable()).default(null),
 });
@@ -180,7 +181,9 @@ async function transferReport(b, req) {
   const [totals, list] = await Promise.all([
     query(
       `SELECT count(*)::int AS n,
-              coalesce(sum(t.total_qty) FILTER (WHERE t.status = 'completed'), 0)::int AS moved,
+              coalesce(sum(t.total_qty - t.short_qty) FILTER (WHERE t.status IN ('completed', 'received')), 0)::int AS moved,
+              (count(*) FILTER (WHERE t.status = 'dispatched'))::int AS in_transit,
+              coalesce(sum(t.total_qty) FILTER (WHERE t.status = 'dispatched'), 0)::int AS in_transit_units,
               (count(*) FILTER (WHERE t.status = 'cancelled'))::int AS cancelled,
               coalesce(sum(t.total_qty) FILTER (WHERE t.status = 'cancelled'), 0)::int AS cancelled_units
          FROM stock_transfers t ${f.where()}`,
@@ -203,6 +206,8 @@ async function transferReport(b, req) {
     summary: [
       { label: 'Transfers', value: t.n },
       { label: 'Units Moved', value: t.moved },
+      // two-step transfers: dispatched and not yet received
+      ...(t.in_transit ? [{ label: `In transit (${t.in_transit})`, value: `${t.in_transit_units} units` }] : []),
       { label: `Cancelled (${t.cancelled})`, value: `${t.cancelled_units} units` },
     ],
     columns: [
@@ -222,7 +227,7 @@ async function transferReport(b, req) {
       to: x.to_name,
       lines: x.lines,
       qty: x.total_qty,
-      status: x.status === 'cancelled' ? 'Cancelled' : 'Completed',
+      status: TRANSFER_STATUS_NAMES[x.status] || x.status,
       user: x.user_name || '',
     })),
   };

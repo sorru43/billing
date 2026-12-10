@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Bell, FileCheck, HandCoins } from 'lucide-react';
+import { Bell, FileCheck, HandCoins, Scale, Truck } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 
 // Reminders (server reminders.js): what needs doing today, as { type, count, amount, text, link }. The bell
 // in the top bar shows how many; the dashboard lists the same items. A screen that changes what a
-// reminder counts (a cheque marked deposited) calls refreshReminders().
+// reminder counts (a cheque marked deposited, a transfer dispatched or received) calls refreshReminders().
 const REFRESH = 'reminders:refresh';
 export const refreshReminders = () => window.dispatchEvent(new Event(REFRESH));
 
 const KINDS = {
   customer_cheques: { label: 'Cheques from customers', icon: <FileCheck size={16} /> },
   vendor_cheques: { label: 'Our cheques to vendors', icon: <HandCoins size={16} /> },
+  transfer_incoming: { label: 'Stock transfers', icon: <Truck size={16} /> },
+  transfer_discrepancy: { label: 'Short receipts', icon: <Scale size={16} /> },
 };
 
 function useReminders() {
@@ -46,7 +48,8 @@ export function ReminderLink({ item, onClick }) {
   );
 }
 
-// The bell: for the admin and roles with Payment clearance, and for anyone who has a reminder.
+// The bell: for the admin and roles with Payment clearance, and for anyone who has a reminder (stock on
+// its way to their location, for one).
 export function ReminderBell() {
   const { can } = useAuth();
   const items = useReminders();

@@ -425,7 +425,7 @@ describe('Settings → Inventory', () => {
     assert.deepEqual(await stock(p.id), { [shop.id]: -2 });
     expectStatus(await admin.put('/settings/inventory', { allowOutOfStockSales: false, defaultSaleLocation: null, staffSeeAllLocations: true }), 200);
     assert.deepEqual((await admin.get('/settings/inventory')).data,
-      { allowOutOfStockSales: false, defaultSaleLocation: null, defaultReceiveLocation: null, staffSeeAllLocations: true });
+      { allowOutOfStockSales: false, defaultSaleLocation: null, defaultReceiveLocation: null, staffSeeAllLocations: true, pricesPerLocation: false, twoStepTransfers: false });
   });
 });
 

@@ -22,7 +22,9 @@ import {
   QUOTE_STATUSES, OPEN_STATUSES, quotationSettings, nextQuoteNumber, expireQuotations, quoteOut, addDays, isPastValidity, convertProblem,
   quoteAsPrintable, heldProblem,
 } from '../quotes.js';
-import { stockScope, ownQtySql } from '../locationScope.js';
+import { stockScope, ownQtySql, ownLocation } from '../locationScope.js';
+import { saleLocation } from '../stock.js';
+import { atLocationPrices } from '../locationPrices.js';
 
 const r = Router();
 
@@ -66,6 +68,10 @@ async function loadQuote(id, db = { query }) {
   return (await db.query(`${SELECT} WHERE q.id = $1`, [id])).rows[0] || null;
 }
 
+// A quotation names no location, so it is priced where its maker would sell from: their own location when
+// tied to one, else the default sale location (stock.js saleLocation). Only matters with prices per location.
+const quoteLocation = async (client, req) => (await saleLocation(client, ownLocation(req), null)).id || null;
+
 // The lines of a quotation being saved: products, the price rules (as on invoices), totals, and the
 // credit-limit / licence warnings (only warnings here: the invoice checks them for real). Stock is
 // for information: lines asking for more than is in stock are listed, nothing is refused.
@@ -82,6 +88,7 @@ async function prepare(client, req, b, saved, rules, approver) {
        FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
     scope ? [ids, scope.id] : [ids],
   );
+  await atLocationPrices(client, products, await quoteLocation(client, req));
   const byId = new Map(products.map((p) => [p.id, p]));
   const had = new Set((saved?.items || []).map((it) => it.productId));
   const errors = {};
@@ -348,6 +355,7 @@ r.post('/:id/duplicate', requirePerm('quotations', 'create'), h(async (req, res)
       `SELECT p.*, m.status AS matrix_status FROM products p LEFT JOIN product_matrices m ON m.id = p.matrix_id WHERE p.id = ANY($1::uuid[])`,
       [ids],
     );
+    await atLocationPrices(client, products, await quoteLocation(client, req));
     const byId = new Map(products.filter((p) => p.status && p.matrix_status !== false).map((p) => [p.id, p]));
     const kept = (q.items || []).filter((it) => byId.has(it.productId));
     if (!kept.length) return { status: 422, message: 'None of its products can be sold now' };

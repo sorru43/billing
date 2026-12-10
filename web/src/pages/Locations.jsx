@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { LOCATION_TYPES } from '../components/Locations.jsx';
 
 // Warehouses and shops (Module 8, server routes/locations.js). One is the default: it can't be turned
 // off or deleted. A location with any history is turned off instead of deleted.
@@ -68,8 +69,7 @@ function LocationFormModal({ location, onClose, onSaved }) {
           {text('name', 'Name', { required: true, maxLength: 120 })}
           <Field label="Type" htmlFor="loc-type" error={errors.type}>
             <select id="loc-type" value={f.type} disabled={tied} onChange={(e) => setF((x) => ({ ...x, type: e.target.value, canSell: e.target.value === 'shop' }))} className={`${inputCls} bg-white`}>
-              <option value="shop">Shop</option>
-              <option value="warehouse">Warehouse</option>
+              {Object.entries(LOCATION_TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </Field>
         </div>
@@ -123,7 +123,7 @@ function LocationFormModal({ location, onClose, onSaved }) {
           {f.type === 'warehouse' && (
             <label className="flex items-center gap-2">
               <Toggle name="loc-can-sell" checked={f.canSell} onChange={(v) => setF((x) => ({ ...x, canSell: v }))} disabled={location.isDefault || tied} />
-              Sells (invoices can take stock from it)
+              This warehouse sells (invoices can take stock from it)
             </label>
           )}
           <label className="flex items-center gap-2">
@@ -247,8 +247,8 @@ export default function Locations() {
       <PageHeader title="Warehouses & Shops" actionLabel={admin && can('locations', 'create') && 'Add Location'} onAction={() => setEditing({})} />
       <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by name, code or city..." limit={list.limit} onLimit={list.setLimit}>
         <select aria-label="Type" value={list.filter('type')} onChange={(e) => list.setFilter('type', e.target.value)} className={selectCls}>
-          <option value="">Shops and warehouses</option>
-          <option value="shop">Shops</option>
+          <option value="">Stores and warehouses</option>
+          <option value="shop">Selling (stores)</option>
           <option value="warehouse">Warehouses</option>
         </select>
         <select aria-label="Status" value={list.filter('status')} onChange={(e) => list.setFilter('status', e.target.value)} className={selectCls}>
@@ -270,7 +270,7 @@ export default function Locations() {
                   <span className="text-gray-950">{l.name}</span>
                   {l.isDefault && <span className="ml-2 px-1.5 py-0.5 rounded-sm text-[11px] bg-purple-100 text-purple-700">Default</span>}
                 </span>,
-                <span>{l.type === 'shop' ? 'Shop' : 'Warehouse'}{l.type === 'warehouse' && l.canSell && <span className="block text-[11px] text-gray-400">sells</span>}</span>,
+                <span>{LOCATION_TYPES[l.type]}{l.type === 'warehouse' && l.canSell && <span className="block text-[11px] text-gray-400">sells</span>}</span>,
                 l.city || '—',
                 l.managerName || '—',
                 figure(l.productCount),

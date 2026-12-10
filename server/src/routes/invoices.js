@@ -14,6 +14,7 @@ import {
 import { checkInvoiceRules, resolveProblems, recordPass, draftHash, salesRules } from '../rules.js';
 import { belowMinimumField, checkMinimumPrice, resolveBelowMinimum, approverOf, holdForApproval, approvalOf } from '../minPrice.js';
 import { rememberPrices } from '../customerPrices.js';
+import { atLocationPrices } from '../locationPrices.js';
 import { PRICE_FIELD, round2, buildLines, applyPriceRules, resolveCustomer, editProducts } from '../invoiceLines.js';
 import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
@@ -503,6 +504,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
     // Stock comes out of one location: the stock that counts is what that location holds, not the total.
     const loc = await saleLocation(client, ownLocation(req), b.locationId);
     if (loc.error) return { errors: { locationId: loc.error } };
+    await atLocationPrices(client, products, loc.id);
     const here = await stockByProduct(client, ids, loc.id);
 
     const errors = {};
@@ -828,6 +830,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
     const byId = new Map(products.map((p) => [p.id, p]));
     // an invoice keeps the location it was saved with
     const locationId = inv.location_id || (await defaultLocationId(client));
+    await atLocationPrices(client, products, locationId);
     const here = await stockByProduct(client, ids, locationId);
 
     const errors = {};

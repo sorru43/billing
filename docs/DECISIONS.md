@@ -241,6 +241,46 @@ The closing line is "Credit balance $60.25." when the customer is in credit, and
 
 **Who.** Only someone who may change prices on invoices (`invoice_prices`); for anyone else the price box is locked and neither the option nor the question is shown.
 
+## 2026-12-08 · Inventory page and two-step transfers (REQ-18.01 to 18.12)
+
+**Asked for** in the client's feedback point 10, with the owner's answers 10a to 10k: an Inventory page with a card per location and the goods behind each card, quick qty, price and transfer actions on a row, a price per location, and transfers that are dispatched by one location and received by the other. Both new behaviours are switches in Settings → Inventory and start off, so nothing changes until the admin turns one on.
+
+**What a card counts.** Stock on the shelf: a product counts when the location holds more than zero of it, and a count below zero (sold before it was received) adds no units and no value. Products that are turned off still count while some is on the shelf. Only turned-on locations get a card. The cards come from one grouped query. Rejected: netting negative counts against the total, which would hide stock that is there.
+
+**Who sees which card.** Staff tied to a location get their own card only, even when Settings → Inventory lets billing staff see every location's stock: that setting is for finding stock to sell, and the client asked that tied staff see "only their location's card". Staff tied to no location get every card and "All locations".
+
+**Money on the page** follows the rules already in force. A Location Manager sees products and units only: no retail or cost value, no price or cost column, no sort by value, no price edit, checked on the server by `locationScope.js` `seesPrices` (REQ-8.10). Cost value and the cost column need "See cost prices".
+
+**Low and out of stock.** Low is above zero and at or below the alert level of that location (its own, else the product's); for "All locations" a product is low when it is low at any location. Out is nothing on the shelf, which includes a product the location never held.
+
+**Changing a qty from the list** is a stock count (section 15): the row opens the count box of Stock by Location (`StockCountModal`) and saves through `POST /api/stock/count`. So there is one way to set a quantity: the new count, a reason from the list the admin keeps in Settings, a required note, and the check that the quantity has not changed since the box opened (it then shows the new quantity and saves nothing). It needs Stock adjustments create; staff tied to a location count only there. The Inventory branch first shipped a popup of its own (`QuantityEdit.jsx`) on the older adjustment route, to be joined here when the branches met; that popup is removed and the old route is not brought back. Rejected: keeping both, which would leave two reason lists and one path without the changed-meanwhile check.
+
+**Changing a price from the list** needs Products edit as well as the Inventory page, and changes the price that applies where the user is looking: the location's own price at a selling location while prices per location is on, otherwise the product's price everywhere. The popup says which. The screen sends which of the two it means and the server refuses with a reload message if that is no longer what applies, so a price is never changed everywhere by someone who believed they were changing one shop.
+
+**Prices per location.** A new table holds a location's own price for a product, one column per price level; an empty level falls back to the product's price at that level, and a row with every level empty is removed. Only locations that sell have their own prices: a warehouse that does not sell shows and edits the product's price. One function, `locationPrices.js` `atLocationPrices`, prices the products of an invoice or quotation before the lines are built, so invoice create, invoice edit, quotation create and duplicate cannot differ. An invoice edit prices from the invoice's location, not the editor's. A quotation has no location, so it is priced where its maker would sell from (their own location, else the default sale location). The customer's own price still comes first, then the location's, then the product's. Turning the setting off leaves the stored prices in place and unread, so turning it on again brings them back.
+
+**The product form and the Price List** keep showing and editing the product's price, which is the fallback for every location. A location's own prices are seen and changed on the Inventory page only. Rejected for now: a grid of every location's prices on the product form, which the client did not ask for.
+
+**Two-step transfers: what each status means.** Draft: a list with no effect on stock; it may ask for more than the sender holds, and is checked when it is dispatched. Dispatched (shown as "In transit"): the stock has left the sender and is at neither location. Received: what arrived is in the receiver's stock. Completed stays the status of a one-step transfer. A draft is dated the day it is dispatched, since that is when the stock moved. A draft can be changed, dispatched or discarded; nothing dispatched is ever deleted.
+
+**Short receipts.** The receiver types what arrived per line, never more than was sent. Anything missing needs a note and leaves the transfer with an open discrepancy for the whole missing quantity. The admin resolves it once, with a note: sent back puts the units into the sender's stock; written off moves no stock (it already left the sender) and adds a line to the sender's history saying how many were lost and why. Rejected: resolving line by line, which the client did not ask for and which doubles the screen.
+
+**Cancelling.** A draft is discarded, not cancelled. After dispatch only the admin cancels, with a reason, and the stock goes back to the sender. A received transfer is not cancelled: the goods are moved back with a new transfer. A one-step transfer keeps its own cancel rule.
+
+**Staff tied to a location** dispatch only from their own location and receive only at their own. They may save a draft into their location, which is how a shop asks the warehouse for stock; the warehouse dispatches it. Staff tied to no location dispatch and receive anywhere.
+
+**Telling the receiving location.** Staff tied to a location are told of transfers on the way to it, staff tied to none of every transfer in transit, and the admin also of short receipts to resolve; each notice is `{ type, count, text, link }`. They are built in one place (`reminders.js` transferNotices) and shown in three: the count on Transfers in the left menu and the lines on the Transfers page (`GET /transfers/notifications`), and the bell in the top bar among the reminders (see "The December sections together"). No email is sent.
+
+**In transit counts nowhere.** Units between dispatch and receipt are in no location's stock, no card's units or value, and no product total. A card shows them on a separate line ("n units in transit to here"), and the product's history shows each step with its transfer.
+
+**Switching the setting off** with transfers already drafted or in transit: they finish their steps (dispatch, receive, resolve, admin cancel) as before, and only new transfers move at once. A draft cannot be saved while the setting is off. Rejected: completing in-transit transfers automatically, which would put stock at a location nobody had counted in.
+
+**How it sits beside the one-step code.** The steps are their own router (`routes/transferSteps.js`), mounted before the transfers router; with the setting off, or for a completed transfer's cancel, it passes the request on, so the one-step path is the code that was already tested. Stock still changes only through `moveStock`, with the same lock order (transfer, products by id, stock rows).
+
+**Transfer report.** It lists the new statuses. "Units moved" counts what arrived (completed transfers, and the received quantity of received ones), with units still in transit on their own line.
+
+**Location names.** A location is shown as "Selling (store)" or "Warehouse"; the stored values and "This warehouse sells" are unchanged.
+
 ## 2026-12-08 · The December sections together (REQ-11 to REQ-19)
 
 Each section was built on its own branch; these are the choices made where two of them meet.
@@ -254,6 +294,12 @@ Each section was built on its own branch; these are the choices made where two o
 **Vendor money on the new payment screens needs "See cost prices"** (REQ-11.10, REQ-13.04, 13.06, 13.08). A cheque to a vendor is what a receiving cost, and what vendors are owed is at cost. So the Vendor Cheques list and its status buttons, the "our cheques can be deposited today" reminder and the dashboard's "Owed to vendors" total need "See cost prices" beside Payment clearance or the dashboard money right, as paying a vendor and the vendor statement already do. Pending expenses and customers' cheques are unchanged. Stock counts, low stock per location and staff pay send no cost.
 
 **The Location Manager role and the second cost grant.** The one-time grant of "See cost prices" to roles with receivings, the stock reports, locations or the export skips the Location Manager role, as the first grant does: an admin may have given that role Receiving, and it never sees money.
+
+**Transfer notices on the bell** (REQ-18.08, REQ-13.07). The cheque reminders brought a bell to the top bar; the two-step transfers brought a count on the Transfers menu entry and notices on the Transfers page. Both are kept, and the bell now also lists the transfer notices: anyone with Transfers view gets them in `GET /api/reminders`, so the bell's number is cheques plus transfers and the dashboard's reminder list shows them too. A Location Manager, who has no cheque reminders, gets a bell once stock is on its way to them. Dispatching, receiving, resolving and cancelling refresh the bell at once. Rejected: moving the menu count into the bell only, since the number beside Transfers is where the receiver looks first; and a second bell.
+
+**A location's own price and the minimum price** (REQ-18.06, REQ-11.03). The minimum is checked against the price on the invoice line, and with prices per location on that line carries the price of the location sold from. So a shop priced below cost plus the category margin needs approval there, while the same product sold from another location at the product's price does not. Nothing new was written for this; a test now holds it.
+
+**Changing a price on the Inventory page** (REQ-18.04, REQ-11.09). The price box warns in yellow under a level below the minimum, as the product form does, and still saves: selling at it then needs approval. A blank level of a location's own price is judged by the product's price it falls back to. The minimum is worked out from the cost, so the goods list sends it only to users with "See cost prices"; for anyone else the box shows no warning, as on the product form.
 
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 

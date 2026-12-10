@@ -60,6 +60,10 @@ const inventoryOut = (s) => ({
   defaultReceiveLocation: s.defaultReceiveLocation || null,
   // off (the default): billing staff tied to a location see stock only there (locationScope.js)
   staffSeeAllLocations: s.staffSeeAllLocations === true,
+  // off: one price per product everywhere; on: a selling location may have its own (locationPrices.js)
+  pricesPerLocation: s.pricesPerLocation === true,
+  // off: a transfer moves stock at once; on: Dispatched, then Received (routes/transferSteps.js)
+  twoStepTransfers: s.twoStepTransfers === true,
 });
 const locationField = z.string().uuid('Choose a location').or(z.literal('')).or(z.null()).transform((v) => v || null).optional();
 
@@ -74,6 +78,8 @@ r.put('/inventory', requirePerm('settings', 'edit'), h(async (req, res) => {
     defaultSaleLocation: locationField,
     defaultReceiveLocation: locationField,
     staffSeeAllLocations: z.boolean().optional(),
+    pricesPerLocation: z.boolean().optional(),
+    twoStepTransfers: z.boolean().optional(),
   }), req.body, res);
   if (!b) return;
   if (Object.values(b).every((v) => v === undefined)) return fail(res, 422, 'Nothing to save');
