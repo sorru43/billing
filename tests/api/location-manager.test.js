@@ -83,19 +83,20 @@ describe('the Location Manager role', () => {
     expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
   });
 
-  test('"See cost prices" given once to the roles with receivings, stock reports, locations or the export never goes to the Location Manager role', async () => {
+  test('"See cost prices" starts off for every existing role: the migration gives it to none, whatever screens the role has', async () => {
     const role = await managerRole();
-    const perms = (await admin.get(`/roles/${role.id}/permissions`)).data.permissions;
     const row = { view: true, create: true, edit: false, delete: false };
-    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: { ...perms, receiving: row, report_low_stock: row } }), 200);
     const clerk = expectStatus(await admin.post('/roles', { roleName: `Mgr Receiving Clerk ${seq++}`, status: true }), 201).data;
-    expectStatus(await admin.put(`/roles/${clerk.id}/permissions`, { permissions: { receiving: row } }), 200);
-    // as the database was before the right reached these screens
-    await srv.db.query(`DELETE FROM settings WHERE key = 'perm_product_cost_2026_12_08'`);
+    expectStatus(await admin.put(`/roles/${clerk.id}/permissions`, { permissions: { products: row, receiving: row, report_low_stock: row, import_export: row, stock_locations: row } }), 200);
+    // as the database was before the permission rows of 8 December were added
+    await srv.db.query(`DELETE FROM settings WHERE key = 'perm_dec8_2026_12_08'`);
     srv.migrate();
-    assert.equal((await admin.get(`/roles/${role.id}/permissions`)).data.permissions.product_cost, undefined, 'not the Location Manager role');
-    assert.equal((await admin.get(`/roles/${clerk.id}/permissions`)).data.permissions.product_cost.view, true, 'a role with Receiving');
-    expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: perms }), 200);
+    const after = (await admin.get(`/roles/${clerk.id}/permissions`)).data.permissions;
+    assert.equal(after.product_cost, undefined, 'a role with products, receivings, reports and the export');
+    assert.equal(after.inventory.view, true, 'the Inventory page still goes to roles that see stock by location');
+    assert.equal((await admin.get(`/roles/${role.id}/permissions`)).data.permissions.product_cost, undefined, 'nor the Location Manager role');
+    const stored = (await srv.db.query(`SELECT count(*)::int AS n FROM role_permissions WHERE module_slug = 'product_cost' AND role_id = $1`, [clerk.id])).rows[0].n;
+    assert.equal(stored, 0);
   });
 
   test('the role permissions say which role is the Location Manager one, for the note on billing rights', async () => {
@@ -744,7 +745,7 @@ describe('staff tied to a location', () => {
     `SELECT location_id, quantity FROM product_stock WHERE product_id = $1 AND quantity <> 0`, [id])).rows.map((r) => [r.location_id, r.quantity]));
   const importRights = { import_export: { view: true, create: true }, products: { view: true, create: true, edit: true }, invoices: { create: true } };
 
-  test('an export re-imported unchanged moves no stock; a changed count lands at their own location', async () => {
+  test('an export re-imported unchanged moves no stock; a changed count is refused; a new product opens at their own location', async () => {
     const p = await product([[main, 10], [shop, 3]], { name: `Mgr Round Trip ${seq++}` });
     const seller = await tied(shop, importRights);
     const csv = await exportRows(seller, [p.name]);
@@ -753,8 +754,10 @@ describe('staff tied to a location', () => {
     assert.equal(same.data.failed, 0);
     assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 3 }, 'every location as it was');
 
-    assert.equal((await importAs(seller, csv.replace(/,3,(?=[^,\n]*,Active)/, ',5,'))).status, 200);
-    assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 5 });
+    const changed = await importAs(seller, csv.replace(/,3,(?=[^,\n]*,Active)/, ',5,'));
+    assert.equal(changed.status, 200, changed.message);
+    assert.deepEqual(changed.data.errors.map((x) => x.message), ["Quantity is 5 in the file and 3 in stock. Change stock with Adjust stock on the product's stock page"]);
+    assert.deepEqual(await counts(p.id), { [main.id]: 10, [shop.id]: 3 }, 'nothing moved');
 
     const fresh = `Mgr Import New ${seq++}`;
     assert.equal((await importAs(seller, `name,qty\n${fresh},4\n`)).status, 200);
@@ -948,7 +951,7 @@ describe('staff tied to a location', () => {
     try {
       assert.equal((await importAs(seller, csv)).data.failed, 0);
       const changed = await importAs(seller, csv.replace(/,4,(?=[^,\n]*,Active)/, ',6,'));
-      assert.deepEqual(changed.data.errors.map((e) => e.message), ['Choose a location that is turned on']);
+      assert.deepEqual(changed.data.errors.map((e) => e.message), ["Quantity is 6 in the file and 4 in stock. Change stock with Adjust stock on the product's stock page"]);
       assert.equal(await at(p.id, spot), 4);
     } finally {
       expectStatus(await admin.patch(`/locations/${spot.id}/status`, { status: true }), 200);
@@ -1586,7 +1589,7 @@ describe('staff tied to a location', () => {
         assert.equal((await srv.db.query(`SELECT count(*)::int n FROM vendor_payments WHERE vendor_id = $1`, [v.id])).rows[0].n, 1, 'only the admin\'s payment');
         const del = await mgr.del(`/vendors/${v.id}`);
         assert.equal(del.status, 409);
-        assert.equal(del.message, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+        assert.equal(del.message, 'This vendor still has unpaid receivings, a cheque that has not cleared or credit. Ask office staff, or turn the vendor off instead of deleting.');
         assert.match((await admin.del(`/vendors/${v.id}`)).message, /is still owed 5\.00 on 1 receiving/, 'the admin is told the amount');
       } finally {
         await mgr.restore();
@@ -1940,7 +1943,7 @@ describe('staff tied to a location', () => {
 
     const gone = await clerk.del(`/vendors/${v.id}`);
     assert.equal(gone.status, 409);
-    assert.equal(gone.message, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+    assert.equal(gone.message, 'This vendor still has unpaid receivings, a cheque that has not cleared or credit. Ask office staff, or turn the vendor off instead of deleting.');
 
     const third = expectStatus(await clerk.post('/receivings', body(shop)), 201).data;
     assert.equal(await status(third), 'paid', 'paid from credit');

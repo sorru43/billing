@@ -212,6 +212,27 @@ describe('goods of a card', () => {
     assert.equal((await admin.get('/inventory/goods', { stock: 'empty' })).status, 422);
   });
 
+  test('for the lot a count below zero at one location takes nothing off the stock at another', async () => {
+    const tag = `Inv Oversold ${seq++}`;
+    const p = await product({ name: `${tag} a`, price: 10, cost: 4 }, [wh, 5]);
+    const few = await product({ name: `${tag} b` }, [wh, 2]);
+    await settings({ allowOutOfStockSales: true });
+    try {
+      await fx.invoice(admin, { product: p, quantity: 5, amount: 50 });
+    } finally {
+      await settings({ allowOutOfStockSales: false });
+    }
+    assert.equal((await srv.db.query(`SELECT quantity FROM products WHERE id = $1`, [p.id])).rows[0].quantity, 0, '5 at the warehouse, 5 below zero at Main');
+    const row = (await goods(admin, { search: p.name })).goods[0];
+    assert.deepEqual([row.quantity, row.retailValue, row.costValue], [5, 50, 20]);
+    assert.deepEqual(row.byLocation.map((l) => l.quantity).sort((x, y) => x - y), [-5, 5], 'where it is still says both counts');
+    assert.deepEqual(names(await goods(admin, { search: tag, stock: 'out' })), [], 'not out of stock: 5 are on a shelf');
+    assert.deepEqual(names(await goods(admin, { search: tag, sort: 'qty' })), [p.name, few.name]);
+    // one location's list keeps its own count
+    assert.equal((await goods(admin, { location: main.id, search: p.name })).goods[0].quantity, -5);
+    assert.deepEqual(names(await goods(admin, { location: main.id, search: tag, stock: 'out' })).sort(), [p.name, few.name]);
+  });
+
   test('sorted by name, by highest qty or by highest value', async () => {
     const tag = `Inv Sort ${seq++}`;
     const a = await product({ name: `${tag} a`, price: 1 }, [shop, 30]);

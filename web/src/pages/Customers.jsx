@@ -9,7 +9,7 @@ import {
   Avatar, CancelButton, ConfirmModal, DateInput, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls,
 } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
-import { SearchFirst, searchTooShort } from '../components/SearchFirst.jsx';
+import { NarrowSearch, SearchFirst, searchTooShort } from '../components/SearchFirst.jsx';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, CUSTOMER_METHODS, ClearanceFields, MethodButtons, needsClearing, paymentSummary, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import { fileToCsv, downloadCustomersTemplate } from '../spreadsheet.js';
 
@@ -597,6 +597,7 @@ export default function Customers() {
               ))}
             <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No customers found." />
           </Table>
+          <NarrowSearch show={list.meta.narrow} />
           <Pagination pagination={list.pagination} onPage={list.setPage} />
         </>
       )}

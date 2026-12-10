@@ -155,6 +155,23 @@ describe('with "Transfers need Dispatched / Received" on', () => {
       assert.deepEqual(await stock(b), [8, 0, 8]);
     });
 
+    test('a draft changed and dispatched from the edit screen is dated the day it leaves, unless another date is typed', async () => {
+      const a = await product(9, wh);
+      const t = expectStatus(await draft(admin, wh, shop, [[a, 2]], { transferDate: daysAgo(3) }), 201).data;
+      // the edit screen sends the draft's own date back
+      const sent = expectStatus(await admin.put(`/transfers/${t.id}`, body(wh, shop, [[a, 3]], { transferDate: daysAgo(3) })), 200, 'edit and dispatch').data;
+      assert.deepEqual([sent.status, sent.totalQty, sent.transferDate], ['dispatched', 3, today()]);
+      const moved = (await srv.db.query(`SELECT created_at::date::text AS day FROM stock_movements WHERE product_id = $1 AND reason = 'transfer_dispatch'`, [a.id])).rows;
+      assert.equal(moved.length, 1, 'the stock left once');
+      const other = expectStatus(await draft(admin, wh, shop, [[a, 1]], { transferDate: daysAgo(3) }), 201).data;
+      const dated = expectStatus(await admin.put(`/transfers/${other.id}`, body(wh, shop, [[a, 1]], { transferDate: daysAgo(1) })), 200, 'another date typed').data;
+      assert.deepEqual([dated.status, dated.transferDate], ['dispatched', daysAgo(1)]);
+      // saved as a draft again, the date it had stays
+      const kept = expectStatus(await draft(admin, wh, shop, [[a, 1]], { transferDate: daysAgo(3) }), 201).data;
+      const again = expectStatus(await admin.put(`/transfers/${kept.id}`, { ...body(wh, shop, [[a, 2]], { transferDate: daysAgo(3) }), status: 'draft' }), 200, 'still a draft').data;
+      assert.deepEqual([again.status, again.transferDate], ['draft', daysAgo(3)]);
+    });
+
     test('dispatching a draft checks the sender\'s stock then, takes it, and dates it the day it leaves', async () => {
       const a = await product(2, wh);
       const t = expectStatus(await draft(admin, wh, shop, [[a, 5]], { transferDate: daysAgo(3) }), 201).data;
@@ -339,6 +356,61 @@ describe('with "Transfers need Dispatched / Received" on', () => {
     });
   });
 
+  describe('a product with units on the way', () => {
+    const REFUSED = (t) => `Units of this are on a transfer that is not finished (${t.transferNumber}). Receive or resolve it first, or turn the product off instead of deleting it.`;
+
+    test('is not deleted while the transfer is dispatched, by the admin or by staff tied elsewhere; once received it is', async () => {
+      const p = await product(5, wh);
+      const t = await dispatched([[p, 5]]);
+      const third = await location();
+      const clerk = await fx.staff(admin, srv.url, { products: { view: true, delete: true } });
+      await tie(clerk, third);
+      for (const api of [admin, clerk]) {
+        const r = await api.del(`/products/${p.id}`);
+        assert.equal(r.status, 409);
+        assert.equal(r.message, REFUSED(t));
+      }
+      expectStatus(await receive(admin, t, [[p, 5]]), 200, 'receive');
+      assert.deepEqual(await stock(p), [0, 5, 5], 'the units arrived');
+      assert.equal((await clerk.del(`/products/${p.id}`)).status, 422, 'tied staff: the units are at another location now');
+      expectStatus(await admin.del(`/products/${p.id}`), 200, 'the admin deletes it');
+    });
+
+    test('is not deleted while a short receipt is open; a draft holds nothing back', async () => {
+      const p = await product(6, wh);
+      const t = await dispatched([[p, 6]]);
+      expectStatus(await receive(admin, t, [[p, 4]], 'Two missing'), 200, 'short receipt');
+      const r = await admin.del(`/products/${p.id}`);
+      assert.equal(r.status, 409);
+      assert.equal(r.message, REFUSED(t));
+      expectStatus(await admin.post(`/transfers/${t.id}/resolve`, { action: 'return', note: 'Found in the van' }), 200, 'resolve');
+      assert.deepEqual(await stock(p), [2, 4, 6]);
+      expectStatus(await admin.del(`/products/${p.id}`), 200, 'resolved: deleted');
+
+      const q = await product(3, wh);
+      expectStatus(await draft(admin, wh, shop, [[q, 3]]), 201, 'draft');
+      expectStatus(await admin.del(`/products/${q.id}`), 200, 'a draft took no stock');
+    });
+
+    test('a matrix item is not deleted while one of its variants is on the way', async () => {
+      const name = `Step Juice ${seq++}`;
+      const res = await fetch(`${srv.url}/api/products/import?mode=skip`, {
+        method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: admin.cookie },
+        body: `name,cost,price,qty\n${name} (Mint),1,2,0\n${name} (Lime),1,2,0\n`,
+      });
+      assert.equal(res.status, 200);
+      const variants = (await srv.db.query(`SELECT id, matrix_id FROM products WHERE name LIKE $1 ORDER BY name`, [`${name} - %`])).rows;
+      assert.equal(variants.length, 2);
+      await fx.countAt(admin, variants[0].id, wh.id, 4);
+      const t = await dispatched([[variants[0], 4]]);
+      const r = await admin.del(`/matrices/${variants[0].matrix_id}`);
+      assert.equal(r.status, 409);
+      assert.equal(r.message, REFUSED(t));
+      expectStatus(await receive(admin, t, [[variants[0], 4]]), 200, 'receive');
+      expectStatus(await admin.del(`/matrices/${variants[0].matrix_id}`), 200, 'received: deleted');
+    });
+  });
+
   describe('who may', () => {
     test('viewing is not enough to draft, dispatch, receive or discard', async () => {
       const viewer = await fx.staff(admin, srv.url, { transfers: { view: true } });
@@ -379,6 +451,34 @@ describe('with "Transfers need Dispatched / Received" on', () => {
       const sent = expectStatus(await atWh.post(`/transfers/${asked.id}/dispatch`), 200, 'the sender dispatches').data;
       assert.equal(sent.dispatchedByName, 'Staff');
       assert.deepEqual(await stock(p), [8, 0, 8]);
+    });
+
+    test('a draft is changed or discarded by the sending location or by whoever made it, not by the receiving end', async () => {
+      const atWh = await mover(wh);
+      const atShop = await mover(shop);
+      const untied = await mover();
+      const p = await product(10, wh);
+      // the warehouse prepares a draft for the shop
+      const prepared = expectStatus(await draft(atWh, wh, shop, [[p, 3]]), 201, 'draft by the sender').data;
+      const rewrite = await atShop.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 9]]), status: 'draft' });
+      assert.equal(rewrite.status, 403);
+      assert.match(rewrite.message, /was prepared at Step Warehouse: only staff there or an admin can change or discard it/);
+      assert.equal((await atShop.del(`/transfers/${prepared.id}`)).status, 403);
+      const seen = expectStatus(await atShop.get(`/transfers/${prepared.id}`), 200, 'the receiving end still sees it').data;
+      assert.deepEqual([seen.status, seen.totalQty], ['draft', 3]);
+      // the sender's own staff, staff not tied anywhere and the admin change it
+      expectStatus(await atWh.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 4]]), status: 'draft' }), 200, 'the sender edits');
+      expectStatus(await untied.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 5]]), status: 'draft' }), 200, 'untied staff edit');
+      expectStatus(await admin.put(`/transfers/${prepared.id}`, { ...body(wh, shop, [[p, 6]]), status: 'draft' }), 200, 'the admin edits');
+      expectStatus(await atWh.del(`/transfers/${prepared.id}`), 200, 'the sender discards');
+      // a request for stock made at the receiving end is theirs to change and discard
+      const asked = expectStatus(await draft(atShop, wh, shop, [[p, 2]]), 201, 'draft into own').data;
+      assert.equal(asked.createdById, (await srv.db.query(`SELECT id FROM users WHERE username = $1`, [atShop.username])).rows[0].id);
+      expectStatus(await atShop.put(`/transfers/${asked.id}`, { ...body(wh, shop, [[p, 1]]), status: 'draft' }), 200, 'its maker edits');
+      const colleague = await mover(shop);
+      assert.equal((await colleague.del(`/transfers/${asked.id}`)).status, 403, 'someone else at the receiving end');
+      expectStatus(await atShop.del(`/transfers/${asked.id}`), 200, 'its maker discards');
+      assert.deepEqual(await stock(p), [10, 0, 10]);
     });
 
     test('and receive only at it; staff of a third location don\'t see the transfer', async () => {

@@ -2,11 +2,12 @@
 // raw message. Start the app with smtpEnv(smtp) so it sends here.
 // For a send that fails: set `reject` on what fakeSmtp() returns and every message is refused (451) until
 // it is cleared. `gate`: a promise the server waits for before it answers a message, to hold a send open.
+// `dropAfterData`: the server takes the whole message, keeps it, and hangs up without answering.
 import net from 'node:net';
 
 export function fakeSmtp() {
   const mails = [];
-  const box = { mails, reject: false, gate: null };
+  const box = { mails, reject: false, gate: null, dropAfterData: false };
   const server = net.createServer((sock) => {
     sock.setEncoding('utf8');
     let buf = '';
@@ -24,7 +25,8 @@ export function fakeSmtp() {
             inData = false;
             mails.push(msg);
             msg = '';
-            sock.write('250 OK queued\r\n');
+            if (box.dropAfterData) sock.destroy();
+            else sock.write('250 OK queued\r\n');
           } else msg += `${line.startsWith('..') ? line.slice(1) : line}\n`;
           continue;
         }

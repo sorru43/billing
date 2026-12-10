@@ -276,13 +276,13 @@ export default function Users() {
               below the minimum price. It works only while their role holds "Sell below minimum price".
               {pinFor.user.hasApprovalPin ? ' A PIN is set now; a new one replaces it.' : ' No PIN is set.'}
             </p>
-            <Field label="New PIN (4 to 8 digits)" required htmlFor="user-pin" error={pinFor.error}>
+            <Field label="New PIN (6 to 8 digits)" required htmlFor="user-pin" error={pinFor.error}>
               <input
                 id="user-pin"
                 type="password"
                 inputMode="numeric"
                 required
-                minLength={4}
+                minLength={6}
                 maxLength={8}
                 autoComplete="new-password"
                 value={pinFor.pin}

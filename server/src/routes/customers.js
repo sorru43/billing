@@ -9,7 +9,7 @@ import { receiveCustomerPayment, normalizeMethod, localDay, WAITING_SQL } from '
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { seesPrices, seesCost } from '../locationScope.js';
-import { seesFullLists, mustSearchMore, phoneMatchSql, SEARCH_ONLY } from '../listSearch.js';
+import { seesFullLists, mustSearchMore, phoneMatchSql, emailMatchSql, searchPage, searchPagination, SEARCH_ONLY } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 
 const r = Router();
@@ -112,22 +112,26 @@ const withoutInvoiceTotals = ({ invoiceCount, total, paid, ...rest }) => rest;
 const totalsFor = (req) => (seesFullLists(req) ? totalsOut : (c) => withoutInvoiceTotals(totalsOut(c)));
 // A search on a saved customer (alias or table `t`): name, company, email, address, and the phone as
 // typed or as digits. $1 is the escaped search; the phone digits take the next places in `params`.
-const matchSql = (t, search, params) =>
-  `(${t}.name ILIKE $1 OR ${t}.company ILIKE $1 OR ${t}.email ILIKE $1 OR ${t}.phone ILIKE $1 OR ${t}.address ILIKE $1
+// Search-only staff match an email from its start or before the @, never by its domain (listSearch.js).
+const matchSql = (req, t, search, params) =>
+  `(${t}.name ILIKE $1 OR ${t}.company ILIKE $1 OR ${t}.phone ILIKE $1 OR ${t}.address ILIKE $1
+    OR ${seesFullLists(req) ? `${t}.email ILIKE $1` : emailMatchSql(`${t}.email`, params[0], 1, params)}
     OR ${phoneMatchSql(`${t}.phone_digits`, search, params)})`;
 
 const dupEmail = (res) => fail(res, 422, 'A customer with this email already exists', { email: 'A customer with this email already exists' });
 
 // credit=near: customers at or over NEAR_LIMIT_PERCENT of their credit limit, most used first.
 r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
-  const { limit, page, offset, search } = paging(req);
-  // search-only staff get no customers until they have typed enough (listSearch.js)
-  if (mustSearchMore(req, search)) return ok(res, { customers: [], pagination: pagination(0, page, limit) });
+  const asked = paging(req);
+  const { search } = asked;
+  // search-only staff get no customers until they have typed enough, then one page of matches (listSearch.js)
+  if (mustSearchMore(req, search)) return ok(res, { customers: [], pagination: pagination(0, asked.page, asked.limit) });
+  const { limit, page, offset } = searchPage(req, asked);
   const conds = [];
   const params = [];
   if (search) {
     params.push(likeEscape(search));
-    conds.push(matchSql('c', search, params));
+    conds.push(matchSql(req, 'c', search, params));
   }
   // how near a customer is to their credit limit is money: no filter or order by it without prices
   const near = req.query.credit === 'near' && seesPrices(req);
@@ -146,7 +150,7 @@ r.get('/', requirePerm('customers', 'view'), h(async (req, res) => {
     : (c) => withoutCredit(out(c));
   ok(res, {
     customers: rows.map(shown),
-    pagination: pagination(total, page, limit),
+    ...searchPagination(req, total, page, limit),
   });
 }));
 
@@ -159,7 +163,7 @@ r.get('/options', h(async (req, res) => {
   if (!search && !seesFullLists(req)) return ok(res, []);
   const params = search ? [likeEscape(search)] : [];
   const { rows } = await query(
-    `SELECT * FROM customers WHERE status = true ${search ? `AND ${matchSql('customers', search, params)}` : ''}
+    `SELECT * FROM customers WHERE status = true ${search ? `AND ${matchSql(req, 'customers', search, params)}` : ''}
       ORDER BY name LIMIT 20`,
     params,
   );
@@ -320,7 +324,8 @@ r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), noMoney, h(as
 
 // Customer statement: combined totals plus their unpaid and paid invoices and returns.
 // The invoice lists follow the role's Unpaid / Paid invoices rights and the payments follow Payment
-// History (modules.js), like everywhere else; the totals stay, since taking a payment needs the balance.
+// History (modules.js), like everywhere else; what is owed stays, since taking a payment needs the balance.
+// What they were invoiced and have paid in all goes with the full lists, as on the list (totalsFor).
 r.get('/:id/statement', requirePerm('customers', 'view'), noMoney, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`SELECT c.*, ${TOTALS_SQL} FROM customers c WHERE c.id=$1`, [req.params.id]);
@@ -363,7 +368,7 @@ r.get('/:id/statement', requirePerm('customers', 'view'), noMoney, h(async (req,
   }));
   ok(res, {
     customer: out(rows[0]),
-    totals: totalsOut(rows[0]),
+    totals: totalsFor(req)(rows[0]),
     unpaid: inv.filter((i) => i.status !== 'paid'),
     paid: inv.filter((i) => i.status === 'paid'),
     returns: rets,
@@ -539,8 +544,10 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   // Deleting turns the customer's invoices into walk-in invoices, so a customer who still owes money
   // (or has money on account) would lose that balance. Those are refused; turning them off keeps it.
+  // An invoice waiting for a price approval becomes their bill when it is approved, so it holds them too.
   const open = (await query(
     `SELECT c.credit_balance,
+            (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status = 'pending_approval') AS held,
             (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS n,
             (SELECT coalesce(sum(i.total - coalesce(i.paid_amount, 0)), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status IN ('unpaid', 'partial')) AS owed,
             (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj,
@@ -548,6 +555,9 @@ r.delete('/:id', requirePerm('customers', 'delete'), h(async (req, res) => {
        FROM customers c WHERE c.id = $1`,
     [req.params.id],
   )).rows[0];
+  if (open?.held > 0) {
+    return fail(res, 409, `This customer has ${open.held === 1 ? 'an invoice' : `${open.held} invoices`} waiting for approval. Approve or reject ${open.held === 1 ? 'it' : 'them'} first, or turn the customer off instead of deleting.`);
+  }
   if (open && (open.n > 0 || Number(open.credit_balance) > 0 || Number(open.adj) > 0 || open.pending > 0)) {
     // someone who doesn't see prices is told why, without the amounts (as on a vendor delete)
     if (!seesPrices(req)) return fail(res, 409, 'This customer still has unpaid invoices or money on account. Ask office staff, or turn the customer off instead of deleting.');

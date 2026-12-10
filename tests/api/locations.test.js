@@ -371,7 +371,7 @@ describe('product import', () => {
   };
   const idOf = async (name) => (await srv.db.query(`SELECT id FROM products WHERE name = $1`, [name])).rows[0]?.id;
 
-  test('stock in the file is a count at the default receive location; a preview moves nothing', async () => {
+  test('the file sets opening stock at the default receive location and never changes the stock of a product that exists; a preview moves nothing', async () => {
     const wh = await location();
     expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: wh.id }), 200);
     try {
@@ -387,17 +387,39 @@ describe('product import', () => {
       assert.deepEqual(await stock(mint), { [wh.id]: 4 });
       assert.equal((await movements(plain))[0].reason, 'opening');
 
-      // Updating: a new count is an adjustment at that location; no qty column leaves stock alone.
-      assert.equal((await post('name,qty\nLoc Import Plain,2\nLoc Import Juice (Mint),9\n', { mode: 'update' })).status, 200);
-      assert.equal((await post('name,cost\nLoc Import Plain,3\n', { mode: 'update' })).status, 200);
-      assert.deepEqual(await stock(plain), { [wh.id]: 2 });
-      assert.deepEqual(await stock(mint), { [wh.id]: 9 });
-      assert.deepEqual((await movements(plain)).map((m) => [m.reason, m.delta]), [['opening', 6], ['adjustment', -4]]);
+      // Updating: the import never changes the stock of a product that exists, for the admin either.
+      // Another number refuses that row (plain product and matrix variant); the same number, or no qty
+      // column, updates the rest of the row.
+      const changed = await post('name,cost,qty\nLoc Import Plain,7,2\nLoc Import Juice (Mint),7,9\n', { mode: 'update' });
+      assert.equal(changed.status, 200, changed.message);
+      assert.deepEqual(changed.data.errors.map((x) => x.message).sort(), [
+        "Quantity is 2 in the file and 6 in stock. Change stock with Adjust stock on the product's stock page",
+        "Quantity is 9 in the file and 4 in stock. Change stock with Adjust stock on the product's stock page",
+      ]);
+      const costOf = async (id) => (await srv.db.query(`SELECT cost::float FROM products WHERE id = $1`, [id])).rows[0].cost;
+      assert.equal(await costOf(plain), 1, 'a refused row changes nothing else');
+      assert.equal((await post('name,cost\nLoc Import Plain,3\n', { mode: 'update' })).data.failed, 0);
+      assert.deepEqual(await stock(plain), { [wh.id]: 6 });
+      assert.deepEqual(await stock(mint), { [wh.id]: 4 });
+      assert.deepEqual((await movements(plain)).map((m) => [m.reason, m.delta]), [['opening', 6]]);
 
-      // The file's quantity is the total, like the export: with 5 more at Main, 10 adds 3 at the receive location.
+      // The file's quantity is the total, like the export: with 5 more at Main, 11 passes and 6 does not.
       await fx.countAt(admin, plain, main.id, 5);
-      assert.equal((await post('name,qty\nLoc Import Plain,10\n', { mode: 'update' })).status, 200);
-      assert.deepEqual(await stock(plain), { [wh.id]: 5, [main.id]: 5 });
+      const same = await post('name,cost,qty\nLoc Import Plain,4,11\n', { mode: 'update' });
+      assert.equal(same.data.failed, 0, JSON.stringify(same.data.errors));
+      assert.equal(await costOf(plain), 4);
+      assert.equal((await post('name,qty\nLoc Import Plain,6\n', { mode: 'update' })).data.failed, 1);
+      assert.deepEqual(await stock(plain), { [wh.id]: 6, [main.id]: 5 });
+
+      // staff with Import/Export and Products rights but no Stock adjustments: the same answer
+      const clerk = await fx.staff(admin, srv.url, { import_export: { view: true, create: true }, products: { view: true, create: true, edit: true } });
+      const res = await fetch(`${srv.url}/api/products/import?mode=update`, {
+        method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: clerk.cookie }, body: 'name,qty\nLoc Import Plain,3\n',
+      });
+      const byClerk = await res.json();
+      assert.equal(res.status, 200, byClerk.message);
+      assert.deepEqual(byClerk.data.errors.map((x) => x.message), ["Quantity is 3 in the file and 11 in stock. Change stock with Adjust stock on the product's stock page"]);
+      assert.deepEqual(await stock(plain), { [wh.id]: 6, [main.id]: 5 });
     } finally {
       expectStatus(await admin.put('/settings/inventory', { defaultReceiveLocation: null }), 200);
     }

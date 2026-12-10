@@ -81,6 +81,8 @@ export default function CustomerView() {
   if (!data) return <Loader className="h-64" />;
 
   const { customer: c, totals: t } = data;
+  // what the customer was invoiced and has paid in all: only with the full lists (REQ-14.06)
+  const seesInvoiceTotals = can('full_lists');
   // Only the lists this role may see (Role Permissions: Unpaid / Paid invoices, Payment History).
   const show = data.show || { unpaid: true, paid: true, payments: true };
   const tabs = [
@@ -134,9 +136,9 @@ export default function CustomerView() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Stat label="Invoices Total" value={money(t.total)} sub={`${t.invoiceCount} invoices`} />
-        <Stat label="Paid" value={money(t.paid)} tone="text-emerald-700" sub={show.paid ? `${data.paid.length} invoices` : undefined} />
+      <div className={`grid grid-cols-2 gap-3 ${seesInvoiceTotals ? 'md:grid-cols-4' : ''}`}>
+        {seesInvoiceTotals && <Stat label="Invoices Total" value={money(t.total)} sub={`${t.invoiceCount} invoices`} />}
+        {seesInvoiceTotals && <Stat label="Paid" value={money(t.paid)} tone="text-emerald-700" sub={show.paid ? `${data.paid.length} invoices` : undefined} />}
         <Stat label="Unpaid" value={money(t.unpaid)} tone="text-yellow-700" sub={show.unpaid ? `${data.unpaid.length} invoices` : undefined} />
         <Stat
           label="Balance Owed"
@@ -297,7 +299,7 @@ export default function CustomerView() {
                 <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-500">No {current} invoices</td></tr>
               )}
             </tbody>
-            {invoices.length > 0 && (
+            {invoices.length > 0 && (current !== 'paid' || seesInvoiceTotals) && (
               <tfoot>
                 <tr className="border-t border-gray-200 bg-gray-50">
                   <td colSpan={3} className={`${td} font-semibold text-gray-700`}>Total {current}</td>

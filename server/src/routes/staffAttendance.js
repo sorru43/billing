@@ -3,6 +3,8 @@
 // hours between two dates and saves them as one paid salary expense. Marking needs "Staff hours & pay
 // out"; the rate and the pay-out are money, so they also need Staff view (expenses.js seesSalaries).
 // Someone tied to a location sees and marks only the staff who work there.
+// A day inside a booked weekly or monthly salary (someone switched to hourly since) is already paid by
+// that salary: it is not marked and not paid out, so no day is paid twice.
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
@@ -35,6 +37,13 @@ async function staffMember(req, id, db = { query }, lock = '') {
 const notHourly = (s) => (s.pay_type === 'hourly' ? null : `${s.name} is not paid by the hour`);
 const noRate = (s) => notHourly(s) || (Number(s.hourly_rate) > 0 ? null : `Set ${s.name}'s hourly rate first (Staff)`);
 
+// The staff member's booked salary periods (not cancelled) that reach into `from`..`to`.
+const BOOKED_SQL = `SELECT e.expense_number, e.period_start, e.period_end FROM expenses e
+  WHERE e.staff_id = $1 AND e.status <> 'cancelled' AND e.period_start <= $3::date AND e.period_end >= $2::date ORDER BY e.period_start`;
+const bookedOver = async (db, staffId, from, to) => (await db.query(BOOKED_SQL, [staffId, from, to])).rows;
+const coveredBy = (booked, day) => booked.find((x) => x.period_start <= day && x.period_end >= day);
+const BOOKED = (s, x) => `${s.name}'s salary for ${daysLabel(x.period_start, x.period_end)} is already booked, so that day can't be paid by the hour`;
+
 const dayOut = (d, settings, ownBreak) => ({
   present: d.present,
   from: d.time_from,
@@ -54,7 +63,9 @@ r.get('/', requirePerm('staff_attendance', 'view'), withSettings, h(async (req, 
   const own = ownLocation(req);
   const { rows } = await query(
     `SELECT s.id, s.name, s.job_title, s.hourly_rate, s.pay_method, s.shift_from, s.shift_to, s.break_minutes, l.name AS location_name,
-            d.present, d.time_from, d.time_to, d.expense_id, e.expense_number
+            d.present, d.time_from, d.time_to, d.expense_id, e.expense_number,
+            EXISTS (SELECT 1 FROM expenses b WHERE b.staff_id = s.id AND b.status <> 'cancelled'
+                     AND b.period_start <= $1::date AND b.period_end >= $1::date) AS salary_booked
        FROM staff s
        LEFT JOIN locations l ON l.id = s.location_id
        LEFT JOIN staff_days d ON d.staff_id = s.id AND d.work_day = $1::date
@@ -76,6 +87,8 @@ r.get('/', requirePerm('staff_attendance', 'view'), withSettings, h(async (req, 
       locationName: s.location_name || '',
       shiftFrom: s.shift_from,
       shiftTo: s.shift_to,
+      // the day is inside a salary already booked for them: nothing to mark
+      salaryBooked: s.salary_booked,
       ...(money ? { hourlyRate: Number(s.hourly_rate), payMethod: s.pay_method } : {}),
       marked: s.present === null ? null : { ...dayOut(s, settings, s.break_minutes), ...(money && s.expense_number ? { expenseNumber: s.expense_number } : {}) },
     })),
@@ -96,6 +109,8 @@ r.put('/:staffId/:day', requirePerm('staff_attendance', 'edit'), markingOn, h(as
   if (notHourly(s)) return fail(res, 422, notHourly(s));
   if (day > localDay()) return fail(res, 422, "A day that hasn't come yet can't be marked");
   if (day < s.start_date || (s.end_date && day > s.end_date)) return fail(res, 422, `${s.name} didn't work here on that day`);
+  const booked = coveredBy(await bookedOver({ query }, s.id, day, day), day);
+  if (booked) return fail(res, 422, BOOKED(s, booked));
   const from = b.present ? b.from || s.shift_from : '';
   const to = b.present ? b.to || s.shift_to : '';
   if (b.present) {
@@ -128,19 +143,25 @@ const range = (b) => {
 };
 
 // The unpaid marked days of `s` between two dates and what they come to, with the weeks around them for
-// the overtime count. `lock`: inside the pay-out's transaction.
+// the overtime count. Days inside a booked salary are left out (`salaried`): that salary paid them.
+// `lock`: inside the pay-out's transaction.
 async function workOut(db, s, { from, to }, settings, lock = false) {
   const week = await expenseSettings(db);
   const first = salaryWeek(from, week).start;
   const last = salaryWeek(to, week).end;
   const { rows } = await db.query(
-    `SELECT work_day, time_from, time_to, expense_id FROM staff_days
+    `SELECT work_day, time_from, time_to, expense_id, overtime_minutes FROM staff_days
       WHERE staff_id = $1 AND present AND work_day BETWEEN $2::date AND $3::date ORDER BY work_day${lock ? ' FOR UPDATE' : ''}`,
     [s.id, first, last],
   );
-  const days = rows.map((d) => ({ day: d.work_day, from: d.time_from, to: d.time_to, paid: Boolean(d.expense_id) }));
-  return payFor(days, { from, to, rate: Number(s.hourly_rate), ownBreak: s.break_minutes }, settings, week);
+  const booked = await bookedOver(db, s.id, first, last);
+  const hourly = rows.filter((d) => !coveredBy(booked, d.work_day));
+  const days = hourly.map((d) => ({ day: d.work_day, from: d.time_from, to: d.time_to, paid: Boolean(d.expense_id), paidOvertime: d.overtime_minutes }));
+  const salaried = rows.filter((d) => !d.expense_id && d.work_day >= from && d.work_day <= to && coveredBy(booked, d.work_day)).map((d) => d.work_day);
+  return { ...payFor(days, { from, to, rate: Number(s.hourly_rate), ownBreak: s.break_minutes }, settings, week), salaried };
 }
+// the days kept on the server only: which paid days the owed premium is for
+const shown = ({ owedDays, ...pay }) => pay;
 const payOut = (s, b, pay, settings) => ({
   staffId: s.id,
   staffName: s.name,
@@ -148,7 +169,7 @@ const payOut = (s, b, pay, settings) => ({
   to: b.to,
   hourlyRate: Number(s.hourly_rate),
   overtimeMultiplier: settings.overtimeMultiplier,
-  ...pay,
+  ...shown(pay),
 });
 
 r.get('/payout', mayPayOut, h(async (req, res) => {
@@ -188,20 +209,40 @@ r.post('/payout', mayPayOut, h(async (req, res) => {
     if (!s) return { status: 404, message: 'Staff member not found' };
     if (noRate(s)) return { status: 422, message: noRate(s) };
     const pay = await workOut(client, s, b, settings, true);
-    if (!pay.days.length) return { status: 422, message: `${s.name} has no unpaid hours between these dates` };
+    if (!pay.days.length && !pay.owedOvertimeMinutes) {
+      return {
+        status: 422,
+        message: pay.salaried.length
+          ? `${s.name}'s marked days between these dates are inside a salary that is already booked, so there is nothing to pay by the hour`
+          : `${s.name} has no unpaid hours between these dates`,
+      };
+    }
     if (pay.total !== b.computedTotal) return { status: 409, message: 'The hours changed since the total was worked out. Check the new total.' };
     const salaries = (await client.query(`SELECT id FROM expense_categories WHERE is_salary ORDER BY created_at LIMIT 1`)).rows[0];
     if (!salaries) return { status: 422, message: 'There is no Salaries category to save the pay-out in' };
     const paidDate = b.paidDate || localDay();
     const worked = `${hoursText(pay.regularMinutes)} h at ${Number(s.hourly_rate).toFixed(2)}`
-      + `${pay.overtimeMinutes ? ` + ${hoursText(pay.overtimeMinutes)} h overtime ×${settings.overtimeMultiplier}` : ''} = ${pay.total.toFixed(2)}`;
+      + `${pay.overtimeMinutes ? ` + ${hoursText(pay.overtimeMinutes)} h overtime ×${settings.overtimeMultiplier}` : ''}`
+      + `${pay.owedOvertimeMinutes ? ` + overtime premium on ${hoursText(pay.owedOvertimeMinutes)} h of days already paid` : ''} = ${pay.total.toFixed(2)}`;
     const { rows } = await client.query(
       `INSERT INTO expenses (expense_number, category_id, kind, title, payee, amount, expense_date, status, paid_date, pay_method, reference, staff_id, location_id, notes, created_by)
        VALUES ('EXP_' || lpad(nextval('expense_number_seq')::text, 6, '0'), $1, 'fixed', $2, $3, $4, $5, 'paid', $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
       [salaries.id, `Salary – ${s.name} – ${daysLabel(b.from, b.to)}`, s.name, b.amount, paidDate, b.payMethod, b.reference, s.id, s.location_id,
         [worked, b.notes].filter(Boolean).join('\n'), req.user.id],
     );
-    await client.query(`UPDATE staff_days SET expense_id = $1 WHERE staff_id = $2 AND work_day = ANY($3::date[])`, [rows[0].id, s.id, pay.days.map((d) => d.day)]);
+    // what each day was paid as overtime is kept, for the premium owed if earlier days of its week are marked later
+    await client.query(
+      `UPDATE staff_days d SET expense_id = $1, overtime_minutes = v.over
+         FROM unnest($3::date[], $4::int[]) AS v(day, over) WHERE d.staff_id = $2 AND d.work_day = v.day`,
+      [rows[0].id, s.id, pay.days.map((d) => d.day), pay.days.map((d) => d.overtimeMinutes)],
+    );
+    if (pay.owedDays.length) {
+      await client.query(
+        `UPDATE staff_days d SET overtime_minutes = v.over
+           FROM unnest($2::date[], $3::int[]) AS v(day, over) WHERE d.staff_id = $1 AND d.work_day = v.day`,
+        [s.id, pay.owedDays.map((d) => d.day), pay.owedDays.map((d) => d.overtimeMinutes)],
+      );
+    }
     return { id: rows[0].id, name: s.name, days: pay.days.length };
   });
   if (!result.id) return fail(res, result.status, result.message);

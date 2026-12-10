@@ -74,8 +74,11 @@ async function saveTransfer(client, req, b, { existing = null, dispatch }) {
     return { productId: id, name: p.name, barcode: p.barcode || '', category: p.category || '', quantity: qty.get(id) };
   });
   const totalQty = items.reduce((a, it) => a + it.quantity, 0);
-  // a draft dispatched later is dated the day it leaves
-  const date = b.transferDate || (dispatch || !existing ? localDay() : String(existing.transfer_date).slice(0, 10));
+  // A draft dispatched later is dated the day it leaves. The edit screen sends back the date it loaded:
+  // the draft's own date coming back with a dispatch is not a date somebody chose for it.
+  const drafted = existing ? String(existing.transfer_date).slice(0, 10) : null;
+  const typed = dispatch && b.transferDate === drafted ? null : b.transferDate;
+  const date = typed || (dispatch || !existing ? localDay() : drafted);
   const status = dispatch ? 'dispatched' : 'draft';
   const { rows } = existing
     ? await client.query(
@@ -110,11 +113,18 @@ async function answer(req, res, result, message, status = 200) {
   ok(res, fullOut(await loadTransfer(req, result.id)), message, status);
 }
 
-// A draft the user may change, locked; or why not.
-async function lockedDraft(client, req, id) {
+// A draft, locked; or why not. `change`: to rewrite or discard it. Staff tied to a location do that to
+// the drafts their own location sends and to the ones they made themselves (a request for stock), not to
+// a draft the other end prepared.
+async function lockedDraft(client, req, id, { change = false } = {}) {
   const t = await loadTransfer(req, id, client, true);
   if (!t) return { status: 404, message: 'Transfer not found' };
   if (t.status !== 'draft') return { status: 409, message: `${t.transfer_number} is no longer a draft` };
+  const own = ownLocation(req);
+  if (change && own && own !== t.from_location_id && t.created_by !== req.user.id) {
+    const from = (await client.query(`SELECT name FROM locations WHERE id = $1`, [t.from_location_id])).rows[0]?.name || 'the sending location';
+    return { status: 403, message: `${t.transfer_number} was prepared at ${from}: only staff there or an admin can change or discard it` };
+  }
   return { t };
 }
 
@@ -145,7 +155,7 @@ r.put('/:id', requirePerm('transfers', 'create'), h(async (req, res) => {
   const b = validate(schema, req.body, res);
   if (!b) return;
   const result = await tx(async (client) => {
-    const draft = await lockedDraft(client, req, req.params.id);
+    const draft = await lockedDraft(client, req, req.params.id, { change: true });
     return draft.t ? saveTransfer(client, req, b, { existing: draft.t, dispatch: !wantsDraft(req) }) : draft;
   });
   await answer(req, res, result, result.id && savedMessage(result));
@@ -170,7 +180,7 @@ r.post('/:id/dispatch', requirePerm('transfers', 'create'), h(async (req, res) =
 
 r.delete('/:id', requirePerm('transfers', 'create'), h(async (req, res) => {
   const result = await tx(async (client) => {
-    const draft = await lockedDraft(client, req, req.params.id);
+    const draft = await lockedDraft(client, req, req.params.id, { change: true });
     if (!draft.t) return draft;
     await client.query(`DELETE FROM stock_transfers WHERE id = $1`, [draft.t.id]);
     return { number: draft.t.transfer_number };

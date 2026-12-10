@@ -96,9 +96,10 @@ const goodsFilters = z.object({
 });
 
 // What the card's location(s) hold of product `p`. `$1`: prices per location on, `$2`: the one location
-// or null for every turned-on one.
+// or null for every turned-on one. One location's qty is its count as it stands, below zero included; for
+// the lot a count below zero adds nothing, as on the card: netting it would hide stock that is on a shelf.
 const HELD = `LEFT JOIN LATERAL (
-    SELECT sum(s.quantity)::int AS qty,
+    SELECT sum(CASE WHEN $2::uuid IS NULL THEN GREATEST(s.quantity, 0) ELSE s.quantity END)::int AS qty,
            sum(GREATEST(s.quantity, 0))::int AS units,
            sum(GREATEST(s.quantity, 0) * ${PRICE_HERE}) AS retail_value,
            bool_or(s.quantity > 0 AND s.quantity <= ${LOCATION_ALERT_SQL}) AS low,

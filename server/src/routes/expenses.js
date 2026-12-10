@@ -99,15 +99,16 @@ r.get('/', requirePerm('expenses', 'view'), h(async (req, res) => {
     `${EXPENSE_SELECT} ${where} ORDER BY ${status === 'due' ? 'e.due_date, e.created_at' : 'e.expense_date DESC, e.created_at DESC'} LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  // the cards: this week, this month, what is due now and what is overdue (whatever the filters)
+  // the cards: this week, this month, what is due now and what is overdue (whatever the filters). Due now
+  // is what has reached its due date: a bill entered today that is due next month is not due yet.
   const settings = await expenseSettings();
   const w = salaryWeek(today, settings);
   const vis = seesSalaries(req) ? '' : ` AND ${NOT_SALARY_SQL}`;
   const cards = (await query(
     `SELECT coalesce(sum(e.amount) FILTER (WHERE e.expense_date BETWEEN $1::date AND $2::date), 0) AS week,
             coalesce(sum(e.amount) FILTER (WHERE date_trunc('month', e.expense_date) = date_trunc('month', $3::date)), 0) AS month,
-            coalesce(sum(e.amount) FILTER (WHERE e.status = 'due' AND e.expense_date <= $3::date), 0) AS due_now,
-            count(*) FILTER (WHERE e.status = 'due' AND e.expense_date <= $3::date)::int AS due_count,
+            coalesce(sum(e.amount) FILTER (WHERE e.status = 'due' AND coalesce(e.due_date, e.expense_date) <= $3::date), 0) AS due_now,
+            count(*) FILTER (WHERE e.status = 'due' AND coalesce(e.due_date, e.expense_date) <= $3::date)::int AS due_count,
             coalesce(sum(e.amount) FILTER (WHERE e.status = 'due' AND e.due_date < $3::date), 0) AS overdue,
             count(*) FILTER (WHERE e.status = 'due' AND e.due_date < $3::date)::int AS overdue_count
        FROM expenses e WHERE e.status <> 'cancelled'${vis}`,

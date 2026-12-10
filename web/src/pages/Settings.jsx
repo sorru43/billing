@@ -1162,8 +1162,8 @@ export function Profile() {
             Type it on a staff member's screen to approve a sale below the minimum price, instead of your login and password.
             {user.hasApprovalPin ? ' A PIN is set now; a new one replaces it.' : ' No PIN is set.'}
           </p>
-          <Field label="New PIN (4 to 8 digits)" required htmlFor="p-pin" error={errors.pin}>
-            <input id="p-pin" type="password" inputMode="numeric" required minLength={4} maxLength={8} autoComplete="new-password" value={pin.pin} onChange={(e) => setPin({ ...pin, pin: e.target.value.replace(/\D/g, '') })} className={inputCls} />
+          <Field label="New PIN (6 to 8 digits)" required htmlFor="p-pin" error={errors.pin}>
+            <input id="p-pin" type="password" inputMode="numeric" required minLength={6} maxLength={8} autoComplete="new-password" value={pin.pin} onChange={(e) => setPin({ ...pin, pin: e.target.value.replace(/\D/g, '') })} className={inputCls} />
           </Field>
           <Field label="Current Password" required htmlFor="p-pin-cur" error={errors.pinPassword}>
             <input id="p-pin-cur" type="password" required autoComplete="current-password" value={pin.currentPassword} onChange={(e) => setPin({ ...pin, currentPassword: e.target.value })} className={inputCls} />

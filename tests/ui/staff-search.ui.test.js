@@ -135,6 +135,23 @@ test('Customers as staff: nothing listed before a search, then the match without
   noProblems(page);
 });
 
+test("a customer's own page: staff see Unpaid and Balance Owed, the admin also Invoices Total and Paid", async () => {
+  const tile = (page, label) => page.locator('p.text-xs', { hasText: new RegExp(`^${label}$`) });
+  await staffPage.goto(`${srv.url}/admin/customers/${marigold.id}`);
+  await tile(staffPage, 'Balance Owed').waitFor();
+  assert.equal(await tile(staffPage, 'Unpaid').count(), 1);
+  assert.equal(await tile(staffPage, 'Invoices Total').count(), 0);
+  assert.equal(await tile(staffPage, 'Paid').count(), 0);
+  await shot(staffPage, 'staff-search-04b-customer-page');
+  noProblems(staffPage);
+
+  await adminPage.goto(`${srv.url}/admin/customers/${marigold.id}`);
+  await tile(adminPage, 'Balance Owed').waitFor();
+  assert.equal(await tile(adminPage, 'Invoices Total').count(), 1);
+  assert.equal(await tile(adminPage, 'Paid').count(), 1);
+  noProblems(adminPage);
+});
+
 test('New Invoice as staff: the customer picker offers nobody before typing and still finds a saved customer', async () => {
   const page = staffPage;
   await open(page, 'invoices/create-invoice');

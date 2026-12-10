@@ -5,7 +5,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import {
-  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, reorderAnywhereSql, stockPerLocation, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage,
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, reorderAnywhereSql, stockPerLocation, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage, onTheWayRefusal,
 } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
@@ -311,6 +311,7 @@ r.get('/export', requirePerm('import_export', 'view'), requirePerm('products', '
 }));
 
 const IMPORT_TOTAL_REFUSED = 'Quantity is the business total here; change stock with Adjust stock';
+const importQuantityRefused = (inFile, held) => `Quantity is ${inFile} in the file and ${held} in stock. ${FORM_CHANGE_REFUSED}`;
 
 const importBody = express.text({ type: () => true, limit: '3mb' });
 
@@ -487,31 +488,32 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     };
     const importRef = { type: 'import', number: 'Import' };
     // How a row's Quantity reaches stock. check() runs before the row writes anything; a message refuses it.
+    // Only a product the import creates gets stock from the file (its opening stock). For a product that
+    // exists, the file's Quantity is what the product form shows, and like the form it changes nothing:
+    // the same number passes, another one refuses the row. Stock is changed with a count, which has a
+    // right of its own, a reason and a note.
     let ownLoc;
     const stock = {
       async check(productId, quantity) {
-        if (quantity === null || quantity === undefined || !own) return null;
+        if (quantity === null || quantity === undefined) return null;
         if (!productId) {
-          if (!quantity) return null;
+          if (!quantity || !own) return null;
           ownLoc ||= await receiveLocation(client, own);
           return ownLoc.error || null;
         }
         if (scope) {
-          // a new count is taken at their location, which must be turned on
-          if (quantity === (await stockAt(client, productId, own))) return null;
-          ownLoc ||= await receiveLocation(client, own);
-          return ownLoc.error || null;
+          const held = await stockAt(client, productId, own);
+          return quantity === held ? null : importQuantityRefused(quantity, held);
         }
         const total = (await client.query(`SELECT quantity FROM products WHERE id = $1`, [productId])).rows[0]?.quantity;
-        return quantity === total ? null : IMPORT_TOTAL_REFUSED;
+        if (quantity === total) return null;
+        return own ? IMPORT_TOTAL_REFUSED : importQuantityRefused(quantity, total);
       },
       async apply(productId, quantity, reason = 'adjustment') {
-        if (quantity === null || quantity === undefined) return;
+        if (quantity === null || quantity === undefined || reason !== 'opening') return;
         const at = { productId, quantity, reason, ref: importRef, userId: req.user.id };
         if (!own) return setTotalStock(client, { ...at, locationId: await importLocation() });
-        if (reason === 'opening') return quantity ? setStockAt(client, { ...at, locationId: ownLoc.id }) : undefined;
-        // a total that check() let through is unchanged: nothing moves
-        if (scope) return setStockAt(client, { ...at, locationId: own });
+        if (quantity) return setStockAt(client, { ...at, locationId: ownLoc.id });
       },
     };
     errors.length = checkedErrors;
@@ -937,6 +939,8 @@ r.delete('/:id', requirePerm('products', 'delete'), h(async (req, res) => {
     if (!(await client.query(`SELECT id FROM products WHERE id = $1 FOR UPDATE`, [req.params.id])).rows.length) return { status: 404, message: 'Product not found' };
     const n = own ? await unitsElsewhere(client, [req.params.id], own) : 0;
     if (n) return { status: 422, message: elsewhereMessage(n) };
+    const onTheWay = await onTheWayRefusal(client, [req.params.id]);
+    if (onTheWay) return { status: 409, message: onTheWay };
     await client.query(`DELETE FROM products WHERE id = $1`, [req.params.id]);
     return {};
   });

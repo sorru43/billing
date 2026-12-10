@@ -948,15 +948,11 @@ BEGIN
   END IF;
 END $$;
 
--- 2026-12-08: the permission rows of the client changes (DECISIONS "shared choices"). Two of them keep what
--- existing roles see today: cost prices for roles that view products (never the Location Manager role,
--- which sees no money), the Inventory page for roles that see stock by location. The rest start off.
+-- 2026-12-08: the permission rows of the client changes (DECISIONS "shared choices"). One of them keeps
+-- what existing roles see today: the Inventory page for roles that see stock by location. The rest start
+-- off, "See cost prices" included: the owner ticks it for the roles that need cost, minimum and vendor money.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_dec8_2026_12_08') THEN
-    INSERT INTO role_permissions (role_id, module_slug, can_view)
-    SELECT role_id, 'product_cost', true FROM role_permissions WHERE module_slug = 'products' AND can_view
-      AND role_id::text IS DISTINCT FROM (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role')
-    ON CONFLICT DO NOTHING;
     INSERT INTO role_permissions (role_id, module_slug, can_view)
     SELECT role_id, 'inventory', true FROM role_permissions WHERE module_slug = 'stock_locations' AND can_view
     ON CONFLICT DO NOTHING;
@@ -1143,22 +1139,6 @@ DO $$ BEGIN
   ALTER TABLE quotations ADD CONSTRAINT quotations_price_approval_ck CHECK (price_approval IN ('pending', 'rejected'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
--- Once: cost now also needs "See cost prices" on purchase orders, receivings, vendor balances, the stock
--- value of the inventory reports and the locations list, and in the product export. Roles that see those
--- today keep it (the product viewers got it above). Never the Location Manager role, which sees no money,
--- as above.
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_product_cost_2026_12_08') THEN
-    INSERT INTO role_permissions (role_id, module_slug, can_view)
-    SELECT DISTINCT role_id, 'product_cost', true FROM role_permissions
-     WHERE ((module_slug = 'receiving' AND (can_view OR can_create))
-        OR (module_slug IN ('report_inventory', 'report_low_stock', 'report_out_of_stock', 'locations', 'import_export') AND can_view))
-       AND role_id::text IS DISTINCT FROM (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role')
-    ON CONFLICT DO NOTHING;
-    INSERT INTO settings (key, value) VALUES ('perm_product_cost_2026_12_08', 'true');
-  END IF;
-END $$;
-
 -- 2026-12-08: a selling location's own price for a product, per price level (REQ-18.06). A level left
 -- empty falls back to the product's price. Read only while Settings → Inventory "Prices per location" is on.
 CREATE TABLE IF NOT EXISTS location_prices (
@@ -1199,6 +1179,18 @@ ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS resolve_note text NOT NULL 
 -- what is on its way to a location, and the discrepancies still open
 CREATE INDEX IF NOT EXISTS stock_transfers_transit_idx ON stock_transfers(to_location_id) WHERE status = 'dispatched';
 CREATE INDEX IF NOT EXISTS stock_transfers_discrepancy_idx ON stock_transfers(id) WHERE discrepancy = 'open';
+
+-- 2026-12-08: what a paid day was paid as overtime. Days of a week marked after its later days were paid
+-- push those paid days past the overtime line; the premium still owed on them is the difference from this.
+-- NULL on days paid before the column: they are taken as paid in full.
+ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_minutes integer;
+
+-- 2026-12-08: tries at an approver's PIN or password are counted per target: the approver, or for a login
+-- that does not exist what was typed (hashed), so both are limited alike and a day's tries on one approver
+-- can be capped (minPrice.js). Rows from before take their approver.
+ALTER TABLE approval_attempts ADD COLUMN IF NOT EXISTS target_key text;
+UPDATE approval_attempts SET target_key = approver_id::text WHERE target_key IS NULL AND approver_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS approval_attempts_target_idx ON approval_attempts(target_key, created_at);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

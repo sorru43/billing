@@ -168,7 +168,7 @@ test('an approval PIN: the admin sets it on Users, the approver is picked on the
   await row.waitFor();
   await row.getByRole('button', { name: 'Actions' }).click();
   await page.getByRole('button', { name: /^Approval PIN$/ }).first().click();
-  await page.getByLabel(/New PIN/).fill('4826');
+  await page.getByLabel(/New PIN/).fill('482600');
   await page.getByRole('button', { name: 'Save PIN' }).click();
   await toast(page, /Approval PIN saved/);
 
@@ -183,7 +183,7 @@ test('an approval PIN: the admin sets it on Users, the approver is picked on the
   const save = pop.getByRole('button', { name: 'Approve & save' });
   await save.click();
   await toast(staffPage, /Wrong login or PIN/);
-  await pop.locator('#approver-pin').fill('4826');
+  await pop.locator('#approver-pin').fill('482600');
   await shot(staffPage, 'minprice-05-staff-popup-pin');
   await save.click();
   await toast(staffPage, /Invoice INV_\d+ created/);

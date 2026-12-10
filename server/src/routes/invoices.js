@@ -20,7 +20,7 @@ import { returnMoney } from '../returnMoney.js';
 import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
-import { mustSearchMore, phoneMatchSql } from '../listSearch.js';
+import { invoiceSearch, searchPage, searchPagination, phoneMatchSql, emailMatchSql } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
@@ -313,10 +313,14 @@ async function nextNumber(client, peek) {
 }
 
 r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
-  const { limit, page, offset, search } = paging(req);
-  // Search-only staff get no invoices until they have typed enough (listSearch.js); a locked invoice
-  // reaches them only as a search result, where they ask for access.
-  if (mustSearchMore(req, search)) return ok(res, { invoices: [], pagination: pagination(0, page, limit) });
+  const asked = paging(req);
+  const { search } = asked;
+  // Search-only staff get no invoices until they have typed enough, an invoice number only when it is
+  // typed whole, and one page of matches (listSearch.js); a locked invoice reaches them only as a search
+  // result, where they ask for access.
+  const only = invoiceSearch(req, search, (await getSetting('invoice')).prefix ?? 'INV_');
+  if (only?.nothing) return ok(res, { invoices: [], pagination: pagination(0, asked.page, asked.limit) });
+  const { limit, page, offset } = searchPage(req, asked);
   // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
   // cancelled | pending_approval, or pending = any invoice with a cheque / wire waiting to clear. A
   // cancelled invoice was unpaid and one waiting for approval will be, so both are listed for those who
@@ -336,17 +340,30 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (search) {
     // the invoice's number and its Bill To block: name, address, and the phone as typed or as digits
     // (listSearch.js); the email only for those who are shown it
-    params.push(likeEscape(search));
-    where += ` AND (i.invoice_number ILIKE $2 OR i.customer_name ILIKE $2 OR i.customer_address ILIKE $2 OR i.customer_phone ILIKE $2
-      ${seesAll ? 'OR i.customer_email ILIKE $2' : ''} OR ${phoneMatchSql('i.customer_phone_digits', search, params)})`;
+    const matches = [];
+    if (only) {
+      params.push(only.numbers);
+      matches.push(`upper(i.invoice_number) = ANY($${params.length}::text[])`);
+    }
+    if (!only || only.text) {
+      const like = likeEscape(search);
+      params.push(like);
+      const at = params.length;
+      if (!only) matches.push(`i.invoice_number ILIKE $${at}`);
+      matches.push(`i.customer_name ILIKE $${at}`, `i.customer_address ILIKE $${at}`, `i.customer_phone ILIKE $${at}`);
+      if (seesAll) matches.push(only ? emailMatchSql('i.customer_email', like, at, params) : `i.customer_email ILIKE $${at}`);
+      matches.push(phoneMatchSql('i.customer_phone_digits', search, params));
+    }
+    where += ` AND (${matches.join(' OR ')})`;
   }
   const total = (await query(`SELECT count(*)::int n FROM invoices i ${where}`, params)).rows[0].n;
+  const paged = searchPagination(req, total, page, limit);
   if (seesAll) {
     const { rows } = await query(
       `SELECT i.*, pb.*, ${CANCEL_LEFT_SQL} FROM invoices i ${PAYMENT_BADGE_JOIN} ${where} ORDER BY i.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       params,
     );
-    return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(await cancelFor(req)), pagination: pagination(total, page, limit) });
+    return ok(res, { invoices: (await atDefault(rows.map(listOut))).map(await cancelFor(req)), ...paged });
   }
   // Locked-out cashier: invoices they hold an open window for in full, the rest as number + customer only.
   params.push(req.user.id);
@@ -361,7 +378,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
     invoices: (await atDefault(rows.map((i) =>
       i.access_open ? { ...listOut(i), locked: false } : lockedOut(i, i.access_status === 'approved' ? null : i.access_status),
     ))).map(await cancelFor(req)),
-    pagination: pagination(total, page, limit),
+    ...paged,
   });
 }));
 
@@ -568,6 +585,9 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       await holdForApproval(client, req, { invoiceId }, {
         number, customerId, customerName: b.customerName, total, locationId: loc.id, problem: low, note: price.pending.note,
       });
+      // a credit limit or licence it was let past is logged, and its admin approval used up, now: the
+      // approver decides the price only
+      await recordPass(client, verdict.pass, { invoiceId, invoiceNumber: number, customerId, customerName: b.customerName, problems });
       return { invoice: rows[0], remembered, pendingAmount: 0 };
     }
 

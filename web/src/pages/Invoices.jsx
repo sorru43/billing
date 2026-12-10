@@ -13,7 +13,7 @@ import MarkPaidModal from '../components/MarkPaidModal.jsx';
 import { InvoicePaymentBadge } from '../components/PaymentMethods.jsx';
 import { useI18n } from '../i18n.jsx';
 import { CancelInvoiceModal, useCancelWindows } from '../components/CancelInvoice.jsx';
-import { SearchFirst, searchTooShort } from '../components/SearchFirst.jsx';
+import { NarrowSearch, SearchFirst, searchTooShort } from '../components/SearchFirst.jsx';
 
 const ACCESS_NOTE = { requested: 'Access requested', declined: 'Request declined' };
 
@@ -255,6 +255,7 @@ export default function Invoices() {
               ))}
             <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No records found" />
           </Table>
+          <NarrowSearch show={list.meta.narrow} />
           <Pagination pagination={list.pagination} onPage={list.setPage} />
         </>
       )}
