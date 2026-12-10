@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm } from '../auth.js';
 import { payVendor, useVendorCredit, recordVendorAllocations, unpayReceiving, vendorChequeStart, isCheque, localDay } from '../balance.js';
 import { moveStock, receiveLocation } from '../stock.js';
-import { ownLocation, seesPrices, withoutCosts } from '../locationScope.js';
+import { ownLocation, seesCost, withoutCosts } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isoDate, isIsoDate, BAD_DATE } from '../http.js';
 
 // Receiving inventory from a vendor: adds stock, updates cost, and (when the cost
@@ -51,7 +51,7 @@ const listOut = (x) => ({
 // the location's name, for the list and the view (REQ-8.06)
 const WITH_LOCATION = `*, (SELECT name FROM locations WHERE id = receivings.location_id) AS location_name`;
 // Paying a vendor (or taking a payment back) is money: not for a Location Manager given Receiving rights.
-export const NO_VENDOR_MONEY = 'Only staff who see prices can pay or unpay a vendor invoice';
+export const NO_VENDOR_MONEY = 'Only staff who see cost prices can pay or unpay a vendor invoice';
 
 const fullOut = (x) => ({ ...listOut(x), priceRule: x.price_rule, items: x.items, notes: x.notes });
 // For someone who doesn't see prices: no cost, and no paid status (unpaid, partial or paid is vendor money).
@@ -89,8 +89,8 @@ r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = (await query(`SELECT count(*)::int n FROM receivings ${where}`, params)).rows[0].n;
   const { rows } = await query(`SELECT ${WITH_LOCATION} FROM receivings ${where} ORDER BY received_date DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesPrices)
-  const shown = seesPrices(req) ? listOut : (x) => withoutMoney(listOut(x));
+  // a Location Manager given Receiving view sees what came in, not what it cost (locationScope.js seesCost)
+  const shown = seesCost(req) ? listOut : (x) => withoutMoney(listOut(x));
   ok(res, { receivings: rows.map(shown), pagination: pagination(total, page, limit) });
 }));
 
@@ -100,7 +100,7 @@ r.get('/:id', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { rows } = await query(`SELECT ${WITH_LOCATION} FROM receivings WHERE id=$1 ${own ? 'AND location_id = $2' : ''}`, own ? [req.params.id, own] : [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Receiving not found');
   const x = fullOut(rows[0]);
-  ok(res, seesPrices(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));
+  ok(res, seesCost(req) ? x : withoutMoney({ ...x, items: (x.items || []).map(withoutCosts) }));
 }));
 
 r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
@@ -109,9 +109,9 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
   // staff tied to a location receive there only, whatever the purchase order says
   const own = ownLocation(req);
   if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only receive stock at your own location');
-  // A Location Manager given Receiving create (locationScope.js seesPrices) neither sees nor sets cost:
+  // A Location Manager given Receiving create (locationScope.js seesCost) neither sees nor sets cost:
   // the cost sent is ignored, the stored one kept, and prices left as they are.
-  const seen = seesPrices(req);
+  const seen = seesCost(req);
   const priceRule = seen ? b.priceRule : 'none';
   // nor pays the vendor: their receiving is saved unpaid, for the office to pay
   if (!seen) b.status = 'unpaid';
@@ -207,7 +207,7 @@ r.post('/', requirePerm('receiving', 'create'), h(async (req, res) => {
 }));
 
 r.patch('/:id/status', requirePerm('receiving', 'edit'), h(async (req, res) => {
-  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
+  if (!seesCost(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Receiving not found');
   // staff tied to a location pay only for what came into it, as their list shows
   const own = ownLocation(req);

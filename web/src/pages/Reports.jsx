@@ -107,7 +107,7 @@ const DESCRIPTIONS = {
   'out-of-stock': 'Products with no stock left.',
   'price-list': 'Active products with their Selling, Top Customer and Jobber prices.',
   cheques: 'Every cheque received, with its bank, date and status: pending, cleared, bounced or cancelled.',
-  overrides: 'Invoices saved past a credit limit: after a warning or with an admin approval, who asked, who approved and why.',
+  overrides: 'Invoices saved past a credit limit or a licence check, and invoices and quotations sold below the minimum price: who asked, who approved and why.',
   expenses: 'Expenses paid, by category with Fixed and Variable totals and how they were paid (cash, bank...). Due ones are counted apart.',
   salaries: 'Each staff member week by week: salary paid or still due.',
   profit: 'Owner only: sales invoiced, minus refunds on returns, minus expenses paid, for a period. Stock bought is not taken off.',

@@ -9,7 +9,8 @@ import { config } from '../config.js';
 import { COOKIE, issueSession, clearSession, publicUser, requireAuth } from '../auth.js';
 import { h, ok, fail, validate } from '../http.js';
 import { getSetting } from '../settings.js';
-import { seesPrices, ownLocation } from '../locationScope.js';
+import { seesPrices, seesCost, ownLocation } from '../locationScope.js';
+import { PIN_FORMAT, hashPin } from '../minPrice.js';
 
 const r = Router();
 
@@ -68,12 +69,12 @@ r.post('/logout', h(async (req, res) => {
 r.get('/me', requireAuth, h(async (req, res) => {
   const company = await getSetting('company');
   // seesPrices: whether cost and the price levels are sent to this user (locationScope.js), so the
-  // screens can leave out the columns and inputs
+  // screens can leave out the columns and inputs; seesCost: the same for cost alone (REQ-11.10)
   // ownLocation: where the server holds this user (locationScope.js), the nil id for a Location
   // Manager with none, so the screens agree with it
   ok(res, {
     user: publicUser(req.user), permissions: req.permissions, company, logos: await logoVersions(), seesPrices: seesPrices(req),
-    ownLocation: ownLocation(req),
+    seesCost: seesCost(req), ownLocation: ownLocation(req),
   });
 }));
 
@@ -95,6 +96,23 @@ r.put('/password', requireAuth, h(async (req, res) => {
   );
   issueSession(res, rows[0], false); // other sessions are now invalid; keep this one
   ok(res, null, 'Password updated');
+}));
+
+// An approver's own PIN for approving a sale below the minimum on a staff member's screen (minPrice.js).
+// Blank removes it. Needs the current password, like a password change; only someone who may approve has one.
+const pinSchema = z.object({
+  pin: PIN_FORMAT.or(z.literal('')),
+  currentPassword: z.string().min(1, 'Current password is required'),
+});
+r.put('/approval-pin', requireAuth, h(async (req, res) => {
+  if (req.user.user_type !== 1 && !req.permissions.sell_below_minimum?.view) return fail(res, 403, 'You do not have permission to do this');
+  const body = validate(pinSchema, req.body, res);
+  if (!body) return;
+  if (!(await bcrypt.compare(body.currentPassword, req.user.password_hash))) {
+    return fail(res, 422, 'Current password is incorrect', { pinPassword: 'Current password is incorrect' });
+  }
+  await query(`UPDATE users SET approval_pin_hash = $1, updated_at = now() WHERE id = $2`, [body.pin ? await hashPin(body.pin) : null, req.user.id]);
+  ok(res, { hasApprovalPin: Boolean(body.pin) }, body.pin ? 'Approval PIN saved' : 'Approval PIN removed');
 }));
 
 const profileSchema = z.object({

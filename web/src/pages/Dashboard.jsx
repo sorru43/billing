@@ -139,9 +139,12 @@ export default function Dashboard() {
                   <Link to="/admin/expenses?status=due" className="contents">
                     <Stat icon={<HandCoins size={18} />} label="Pending expenses" value={`${money(data.money.pendingExpenses.amount)} · ${data.money.pendingExpenses.count}`} tone="yellow" />
                   </Link>
-                  <Link to="/admin/vendors" className="contents">
-                    <Stat icon={<Truck size={18} />} label="Owed to vendors" value={`${money(data.money.owedToVendors.amount)} · ${data.money.owedToVendors.vendors}`} tone="red" />
-                  </Link>
+                  {/* left out without "See cost prices" */}
+                  {data.money.owedToVendors && (
+                    <Link to="/admin/vendors" className="contents">
+                      <Stat icon={<Truck size={18} />} label="Owed to vendors" value={`${money(data.money.owedToVendors.amount)} · ${data.money.owedToVendors.vendors}`} tone="red" />
+                    </Link>
+                  )}
                   <Link to="/admin/payments/pending" className="contents">
                     <Stat icon={<FileCheck size={18} />} label="Customer cheques waiting" value={`${money(data.money.customerCheques.amount)} · ${data.money.customerCheques.count}`} tone="blue" />
                   </Link>

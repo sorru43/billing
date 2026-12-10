@@ -7,7 +7,9 @@ import { CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagi
 import { useList } from '../components/useList.js';
 
 export default function Categories() {
-  const { can } = useAuth();
+  const { can, user, seesCost } = useAuth();
+  // the minimum-price margin: set by the admin, shown to those who see cost prices
+  const setsMargin = user?.user_type === 1;
   const list = useList('/categories', 'categories');
   const [editing, setEditing] = useState(null); // {} for new, row for edit
   const [errors, setErrors] = useState({});
@@ -35,7 +37,7 @@ export default function Categories() {
       setNeeds(m);
     }).catch(() => setNeeds({}));
   }, []);
-  const headers = ['#', 'Category Name', 'Slug', 'Products', 'Created On', 'Status'];
+  const headers = ['#', 'Category Name', 'Slug', 'Products', ...(seesCost ? ['Minimum margin'] : []), 'Created On', 'Status'];
   if (actions.length) headers.push('Actions');
 
   const save = async (e) => {
@@ -44,6 +46,7 @@ export default function Categories() {
     setErrors({});
     try {
       const body = { name: editing.name || '', status: editing.status ?? true };
+      if (setsMargin) body.minMarginPercent = editing.minMarginPercent ?? '';
       if (editing.id) await api.put(`/categories/${editing.id}`, body);
       else await api.post('/categories', body);
       toast.success(editing.id ? 'Category updated successfully' : 'Category added successfully');
@@ -99,6 +102,7 @@ export default function Categories() {
                 </span>,
                 c.slug,
                 c.productCount,
+                ...(seesCost ? [c.minMarginPercent === null || c.minMarginPercent === undefined ? <span className="text-gray-400">Cost</span> : `Cost + ${Number(c.minMarginPercent)}%`] : []),
                 formatDate(c.createdAt),
                 <Toggle name={`cat-${c.id}`} checked={c.status} onChange={(v) => toggle(c, v)} disabled={!can('categories', 'edit')} />,
               ]}
@@ -122,6 +126,24 @@ export default function Categories() {
               className={inputCls}
             />
           </Field>
+          {setsMargin && (
+            <Field label="Minimum margin %" htmlFor="cat-margin" error={errors.minMarginPercent}>
+              <input
+                id="cat-margin"
+                type="number"
+                min="0"
+                max="1000"
+                step="0.01"
+                placeholder="Blank: the cost is the minimum"
+                value={editing?.minMarginPercent ?? ''}
+                onChange={(e) => setEditing((c) => ({ ...c, minMarginPercent: e.target.value }))}
+                className={inputCls}
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                The lowest price its products sell at without approval is their cost plus this percent. A sale below it needs "Sell below minimum price" or an approval.
+              </p>
+            </Field>
+          )}
           <div className="flex items-center gap-3">
             <span className="text-sm font-medium text-gray-600">Status</span>
             <Toggle name="cat-status" checked={editing?.status ?? true} onChange={(v) => setEditing((c) => ({ ...c, status: v }))} />

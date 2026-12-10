@@ -1,7 +1,7 @@
 // Stock count by location (REQ-15): the new count of a product at a location with the difference, the
 // reason from the list in Settings and the note, a stock take saved whole or not at all, counts checked
 // against the stock at save time (also two at once), and who may count where.
-// Own database billing_autotest_stock_count, port 3751.
+// Own database billing_autotest_stock_count, port 3737.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
@@ -49,7 +49,7 @@ const sell = (p, loc, quantity) => admin.post('/invoices', {
 const tie = (api, loc) => srv.db.query(`UPDATE users SET location_id = $1 WHERE username = $2`, [loc.id, api.username]);
 
 before(async () => {
-  srv = await startServer({ name: 'billing_autotest_stock_count', port: 3751 });
+  srv = await startServer({ name: 'billing_autotest_stock_count', port: 3737 });
   admin = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   adminId = (await srv.db.query(`SELECT id FROM users WHERE email = $1`, [ADMIN.email])).rows[0].id;
   cat = await fx.category(admin);

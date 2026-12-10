@@ -16,7 +16,8 @@ import { WAITING_SQL } from './balance.js';
 
 export const RULE_MODES = ['block', 'warn', 'approval'];
 export const CREDIT_LIMIT_TYPES = ['none', 'invoice_count', 'amount'];
-export const RULE_NAMES = { credit_limit: 'Credit limit', licence: 'Licence' };
+// min_price is checked apart (minPrice.js) and logged here with the others
+export const RULE_NAMES = { credit_limit: 'Credit limit', licence: 'Licence', min_price: 'Minimum price' };
 const round2 = (n) => Math.round(n * 100) / 100;
 const money = (n) => `$${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -274,7 +275,8 @@ export async function resolveProblems(client, req, b, problems, { customerId, ha
   return { pass };
 }
 
-// After the invoice is saved: log the pass-through and use up the approval.
+// After the invoice is saved: log the pass-through and use up the approval. A quotation let through below
+// the minimum price is logged the same way, under its own number, with no invoice id.
 export async function recordPass(client, pass, { invoiceId, invoiceNumber, customerId, customerName, problems }) {
   if (!pass) return;
   await client.query(

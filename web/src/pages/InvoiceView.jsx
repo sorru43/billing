@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowLeft, Ban, Download, KeyRound, Lock, Mail, Pencil, Printer, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, Download, Hourglass, KeyRound, Lock, Mail, Pencil, Printer, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { confirmUnpaidInvoice, localToday } from '../unpaid.js';
 import { useAuth, useMoney, formatDate, Logo } from '../auth.jsx';
@@ -202,6 +202,9 @@ export default function InvoiceView() {
   if (inv.locked) return <LockedInvoice inv={inv} onRequested={load} />;
   // kept for the record: it can be opened, printed and downloaded, nothing else
   const cancelled = inv.status === 'cancelled';
+  // saved below the minimum price and waiting for an approver: no payment, print, email or edit until then
+  const held = inv.status === 'pending_approval';
+  const approval = inv.approval;
 
   const print = async () => {
     if (restricted) {
@@ -221,7 +224,7 @@ export default function InvoiceView() {
         <button onClick={() => navigate('/admin/invoices')} className={`${btn} text-gray-600 hover:bg-gray-100`}>
           <ArrowLeft size={16} /> Invoices
         </button>
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2${held ? ' hidden' : ''}`}>
           <a
             href={`/api/invoices/${id}/pdf`}
             target="_blank"
@@ -280,6 +283,23 @@ export default function InvoiceView() {
         </div>
       </div>
 
+      {held && (
+        <div className="flex items-start gap-2 p-3 rounded-lg border text-sm bg-purple-50 border-purple-200 text-purple-900" data-testid="pending-approval-note">
+          <Hourglass size={16} className="mt-0.5 shrink-0" />
+          <p>
+            <b>Pending approval.</b> A line is below the minimum price{approval?.requestedByName ? `; ${approval.requestedByName} asked for approval` : ''}
+            {approval?.note ? `: "${approval.note}"` : ''}. Its stock is held. It takes no payment and is not printed or emailed until an approver decides.
+            {can('sell_below_minimum') && <> <Link to="/admin/price-approvals" className="font-semibold underline">Pending Approvals</Link></>}
+          </p>
+        </div>
+      )}
+      {!held && approval && approval.status !== 'requested' && (
+        <p className="no-print text-xs text-gray-500" data-testid="price-approval-note">
+          Sale below the minimum price {approval.status}{approval.decidedByName ? ` by ${approval.decidedByName}` : ''}
+          {approval.decisionNote ? `: "${approval.decisionNote}"` : ''}
+        </p>
+      )}
+
       {cancelled && (
         <div className="no-print flex items-start gap-2 p-3 rounded-lg border text-sm bg-red-50 border-red-200 text-red-800" data-testid="cancelled-note">
           <Ban size={16} className="mt-0.5 shrink-0" />
@@ -316,7 +336,7 @@ export default function InvoiceView() {
         <div className="flex justify-between items-start">
           <Logo kind="invoice" className="w-36" />
           <div className="text-right">
-            <h1 className="text-2xl font-bold text-gray-950">{cancelled ? 'CANCELLED INVOICE' : 'INVOICE'}</h1>
+            <h1 className="text-2xl font-bold text-gray-950">{cancelled ? 'CANCELLED INVOICE' : held ? 'INVOICE · PENDING APPROVAL' : 'INVOICE'}</h1>
             <p className="text-sm text-gray-600">{inv.invoiceNumber}</p>
             {inv.quotationNumber && (
               <p className="text-[11px] text-gray-500 no-print" data-testid="from-quotation">From quotation {inv.quotationNumber}</p>
@@ -408,7 +428,7 @@ export default function InvoiceView() {
                 <span className="font-semibold whitespace-nowrap shrink-0">{money(p.amount)}</span>
               </div>
             ))}
-            {Number(inv.total) > (Number(inv.paidAmount) || 0) && inv.status !== 'paid' && !cancelled && (
+            {Number(inv.total) > (Number(inv.paidAmount) || 0) && inv.status !== 'paid' && !cancelled && !held && (
               <div className="flex justify-between text-sm font-bold text-red-600 border-t border-gray-200 pt-1">
                 <span>Balance Due</span>
                 <span>{money(round2(Number(inv.total) - (Number(inv.paidAmount) || 0)))}</span>

@@ -47,17 +47,30 @@ export function seesPrices(req) {
   return req.user.user_type === 1 || req.user.is_location_manager !== true;
 }
 
+// Cost, the minimum selling price and anything valued at cost (purchase orders, receivings, what a vendor
+// is owed, stock value) need "See cost prices" (REQ-11.10). A Location Manager never holds it
+// (modules.js MONEY_MODULES), so whoever sees cost also sees prices.
+export const seesCost = (req) => can(req, 'product_cost', 'view');
+export const withoutCost = ({ cost, ...rest }) => rest;
+
 // The price fields of a product, matrix item or variant, left out for those who don't see prices.
 const PRICE_FIELDS = ['cost', 'selling_price', 'top_customer_price', 'jobber_price'];
-export const withoutPrices = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !PRICE_FIELDS.includes(k)));
+// `fields`: the ones this user doesn't see (hiddenPrices).
+export const withoutPrices = (o, fields = PRICE_FIELDS) => Object.fromEntries(Object.entries(o).filter(([k]) => !fields.includes(k)));
 // The price fields of a stored row, to keep them when its editor doesn't see prices; 0 without a row.
-export const storedPrices = (row) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, row ? row[k] : 0]));
+export const storedPrices = (row, fields = PRICE_FIELDS) => Object.fromEntries(fields.map((k) => [k, row ? row[k] : 0]));
+// The price fields this user is not sent and can't set: none, the cost alone (no "See cost prices"), or
+// all of them (a Location Manager).
+export function hiddenPrices(req) {
+  if (!seesPrices(req)) return PRICE_FIELDS;
+  return seesCost(req) ? [] : ['cost'];
+}
 // A purchase order's or receiving's money (its lines at cost, the prices a receiving set, totals and
 // payments), left out likewise.
 const COST_FIELDS = ['cost', 'oldCost', 'amount', 'oldPrices', 'newPrices', 'total', 'paidAmount', 'balance'];
 export const withoutCosts = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !COST_FIELDS.includes(k)));
-// For zod .omit(): a form schema without the price fields.
-export const OMIT_PRICES = Object.fromEntries(PRICE_FIELDS.map((k) => [k, true]));
+// For zod .omit(): a form schema without these price fields.
+export const omitPrices = (fields) => Object.fromEntries(fields.map((k) => [k, true]));
 
 // A product `p` is stocked at the location in bind parameter `param` when its row `s` there has a count
 // other than zero or stock has moved there; a row holding only an alert is not stock. Used by the

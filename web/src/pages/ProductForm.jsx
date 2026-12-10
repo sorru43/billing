@@ -3,8 +3,8 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { Loader2, Search, Sparkles } from 'lucide-react';
 import { api } from '../api.js';
-import { useAuth } from '../auth.jsx';
-import { withoutPriceKeys } from '../prices.js';
+import { useAuth, useMoney } from '../auth.jsx';
+import { hiddenPriceKeys, isBelowMinimum, minimumPrice, withoutPriceKeys } from '../prices.js';
 import { CancelButton, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 import ProductStock from '../components/ProductStock.jsx';
 
@@ -24,7 +24,8 @@ export default function ProductForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { can, seesPrices, ownLocation } = useAuth();
+  const { can, seesPrices, seesCost, ownLocation } = useAuth();
+  const showMoney = useMoney();
   // staff tied to a location set its alert on the stock block below, not the product's
   const ownAlertOnly = Boolean(id && ownLocation);
   const [form, setForm] = useState(EMPTY);
@@ -107,10 +108,10 @@ export default function ProductForm() {
     setErrors({});
     setSaving(true);
     try {
-      // An edit never sends the quantity: stock changes through Adjust, with a reason. Prices are left out
-      // for someone who doesn't see them; the server keeps the stored ones.
+      // An edit never sends the quantity: stock changes through Adjust, with a reason. The prices someone
+      // doesn't see are left out; the server keeps the stored ones.
       const { quantity, ...rest } = form;
-      const body = seesPrices ? rest : withoutPriceKeys(rest);
+      const body = withoutPriceKeys(rest, hiddenPriceKeys({ seesPrices, seesCost }));
       if (id) await api.put(`/products/${id}`, body);
       else await api.post('/products', { ...body, quantity });
       toast.success(id ? 'Product updated successfully' : 'Product created successfully');
@@ -125,11 +126,22 @@ export default function ProductForm() {
 
   if (loading) return <Loader className="h-64" />;
 
-  const money = (k, label) => (
-    <Field label={label} required htmlFor={k} error={errors[k]}>
-      <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={inputCls} />
-    </Field>
-  );
+  // A price level under cost + the category's margin still saves; selling at it needs approval.
+  const margin = Number(categories.find((c) => c.id === form.category_id)?.minMarginPercent) || 0;
+  const minimum = seesCost ? minimumPrice(form.cost, margin) : null;
+  const money = (k, label) => {
+    const low = k !== 'cost' && isBelowMinimum(form[k], minimum);
+    return (
+      <Field label={label} required htmlFor={k} error={errors[k]}>
+        <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={`${inputCls} ${low ? 'border-yellow-500 bg-yellow-50' : ''}`} />
+        {low && (
+          <p className="mt-1 text-xs text-yellow-800" data-testid={`below-minimum-${k}`}>
+            Below the minimum price {showMoney(minimum)} ({margin ? `cost + ${margin}%` : 'cost'}). Selling at it needs approval.
+          </p>
+        )}
+      </Field>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -222,7 +234,7 @@ export default function ProductForm() {
             </Field>
             {seesPrices && (
               <>
-                {money('cost', 'Cost')}
+                {seesCost && money('cost', 'Cost')}
                 {money('selling_price', 'Selling Price')}
                 {money('top_customer_price', 'Top Customer Price')}
                 {money('jobber_price', 'Jobber Price')}

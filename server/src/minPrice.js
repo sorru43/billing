@@ -1,0 +1,230 @@
+// Minimum selling price (REQ-11). A product's minimum is its cost plus its category's margin %; no margin,
+// or no category, leaves the cost itself. A matrix flavour uses its own cost and its own category.
+// A line of an invoice or quotation priced below it needs one of:
+//   the right   "Sell below minimum price" (or the admin): saves with a note
+//   on the spot an approver signs on the staff member's screen with their login or approval PIN, and a note
+//   later       the document is saved as Pending approval and waits for an approver (price_approvals)
+// It is not a Settings mode like the credit limit and licences (rules.js): it always needs one of the three.
+// Every sale let through is logged with the other sales rules (rules.js recordPass).
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { query, tx } from './db.js';
+import { can, loadPermissions } from './auth.js';
+import { seesCost } from './locationScope.js';
+
+// All that staff without the right are told: never the cost or the minimum (REQ-11.06).
+export const BELOW_MINIMUM = 'Below minimum price, needs approval';
+const NEEDS_NOTE = 'Below the minimum price: add a note to save it';
+const round2 = (n) => Math.round(n * 100) / 100;
+const cents = (n) => Math.round(n * 100);
+const amount = (n) => Number(n).toFixed(2);
+
+// What the save sends once the popup is answered (web BelowMinimum.jsx).
+export const belowMinimumField = z
+  .object({
+    note: z.string().trim().max(500).default(''),
+    // save it as Pending approval
+    pending: z.boolean().default(false),
+    // an approver on this screen: their login and password, or themselves and their approval PIN
+    approver: z
+      .object({
+        login: z.string().trim().toLowerCase().max(200).default(''),
+        password: z.string().max(200).default(''),
+        userId: z.string().uuid().optional().or(z.literal('')).or(z.null()).transform((v) => v || null),
+        pin: z.string().trim().max(12).default(''),
+      })
+      .optional(),
+  })
+  .optional();
+
+// What the customer pays for one unit of a line: its price less its discount.
+const lineNet = (it) => {
+  const gross = round2(Number(it.quantity) * Number(it.rate));
+  return gross - Math.min(round2(Number(it.discount) || 0), gross);
+};
+
+// The lines priced below their minimum, as a sales-rule problem (rules.js), or null.
+// `agreed`: lines already let through (the saved invoice being edited, the quotation being converted): a
+// product keeps a price it had there, or a higher one, without asking again.
+export async function checkMinimumPrice(client, items, agreed = []) {
+  const ids = [...new Set(items.map((it) => it.productId))];
+  const { rows } = await client.query(
+    `SELECT p.id, p.name, p.cost, round(p.cost * (1 + coalesce(c.min_margin_percent, 0) / 100), 2) AS minimum
+       FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ANY($1::uuid[])`,
+    [ids],
+  );
+  const byId = new Map(rows.map((p) => [p.id, p]));
+  const passed = new Map(); // productId -> the lowest unit price it had
+  for (const it of agreed || []) {
+    const qty = Number(it.quantity) || 0;
+    if (!qty) continue;
+    const unit = lineNet(it) / qty;
+    if (!passed.has(it.productId) || unit < passed.get(it.productId)) passed.set(it.productId, unit);
+  }
+  const lines = [];
+  items.forEach((it, i) => {
+    const p = byId.get(it.productId);
+    if (!p) return;
+    const net = lineNet(it);
+    if (cents(net) >= cents(Number(p.minimum) * it.quantity)) return;
+    if (passed.has(it.productId) && net / it.quantity >= passed.get(it.productId) - 1e-9) return;
+    lines.push({
+      line: i + 1, productId: p.id, product: p.name, quantity: it.quantity, price: round2(net / it.quantity),
+      minimum: Number(p.minimum), cost: Number(p.cost),
+    });
+  });
+  if (!lines.length) return null;
+  const problem = { rule: 'min_price', mode: 'approval', title: 'Below minimum price', details: { lines } };
+  return { ...problem, message: belowMinimumText(problem, true) };
+}
+
+// One line of text per problem, for the overrides report and the approvers' list.
+export const belowMinimumText = (problem, withMinimum) =>
+  (problem.details?.lines || [])
+    .map((l) => `Line ${l.line} "${l.product}" at ${amount(l.price)}${withMinimum ? ` (minimum ${amount(l.minimum)})` : ''}`)
+    .join(' · ');
+
+// The problem as this user may see it: without "See cost prices" only which lines, never the numbers.
+export function problemFor(req, problem) {
+  if (seesCost(req)) return problem;
+  return {
+    rule: problem.rule, mode: problem.mode, title: BELOW_MINIMUM, message: '',
+    details: { lines: problem.details.lines.map(({ line, productId, product }) => ({ line, productId, product })) },
+  };
+}
+
+// ---- approval on the spot ---------------------------------------------------------------------------
+
+// Guessing an approver's PIN or password from a staff screen: a few tries per approver and per staff
+// member, counted in the database so every server process and browser tab shares them.
+const WINDOW_MINUTES = 15;
+const TRIES_PER_APPROVER = 5;
+const TRIES_PER_STAFF = 10;
+const TOO_MANY = `Too many wrong tries. Wait ${WINDOW_MINUTES} minutes, or save it as Pending approval.`;
+// one answer for a wrong login, a wrong PIN and someone who may not approve: it tells a guesser nothing
+const NOT_APPROVED = "Wrong login or PIN, or that person can't approve a sale below the minimum";
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-secret', 10);
+
+// Counts this try. False when the approver or the staff member has used theirs up.
+async function countTry(approverId, staffId) {
+  return tx(async (client) => {
+    // one at a time per approver and per staff member, so tries sent together are each counted
+    for (const key of [approverId, staffId].filter(Boolean).sort()) await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
+    const { rows } = await client.query(
+      `SELECT count(*) FILTER (WHERE approver_id = $1)::int AS on_approver, count(*) FILTER (WHERE attempted_by = $2)::int AS by_staff
+         FROM approval_attempts
+        WHERE created_at > now() - make_interval(mins => $3) AND (approver_id = $1 OR attempted_by = $2)`,
+      [approverId, staffId, WINDOW_MINUTES],
+    );
+    if (rows[0].on_approver >= TRIES_PER_APPROVER || rows[0].by_staff >= TRIES_PER_STAFF) return false;
+    await client.query(`INSERT INTO approval_attempts (approver_id, attempted_by) VALUES ($1, $2)`, [approverId, staffId]);
+    return true;
+  });
+}
+
+const USER_SQL = `SELECT u.*, coalesce(u.role_id::text = (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role'), false) AS is_location_manager
+  FROM users u`;
+// Holds "Sell below minimum price" now: the admin, or an active role with it (never a Location Manager).
+const mayApprove = async (user) => user.user_type === 1 || Boolean((await loadPermissions(user)).sell_below_minimum?.view);
+
+// Who signed on the staff member's screen (`approver`: belowMinimumField's), checked before the save's
+// transaction: hashing a password must not hold row locks. Returns { approver: { id } } or { refuse }.
+// The staff member's own login passes only if they hold the right themselves.
+export async function verifyApprover(req, approver) {
+  const refuse = (status, message) => ({ refuse: { status, body: { success: false, message } } });
+  const byPin = Boolean(approver.pin);
+  let target = null;
+  if (byPin && approver.userId) target = (await query(`${USER_SQL} WHERE u.id = $1`, [approver.userId])).rows[0];
+  else if (!byPin && approver.login) {
+    target = (await query(`${USER_SQL} WHERE ${approver.login.includes('@') ? 'lower(u.email) = $1' : 'lower(u.username) = $1'}`, [approver.login])).rows[0];
+  }
+  if (!(await countTry(target?.id || null, req.user.id))) return refuse(429, TOO_MANY);
+  const hash = byPin ? target?.approval_pin_hash : target?.password_hash;
+  const good = await bcrypt.compare(byPin ? approver.pin : approver.password, hash || DUMMY_HASH);
+  if (!target || !hash || !good || !target.status || !(await mayApprove(target))) return refuse(403, NOT_APPROVED);
+  await query(`DELETE FROM approval_attempts WHERE approver_id = $1 AND attempted_by = $2`, [target.id, req.user.id]);
+  return { approver: { id: target.id } };
+}
+
+// Active approvers who have set a PIN, for the popup's "Approver" list.
+export async function pinApprovers() {
+  const { rows } = await query(
+    `SELECT u.id, trim(concat(u.first_name, ' ', u.last_name)) AS name FROM users u
+      WHERE u.status AND u.approval_pin_hash IS NOT NULL
+        AND (u.user_type = 1 OR (
+          EXISTS (SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+                   WHERE rp.role_id = u.role_id AND r.status AND rp.module_slug = 'sell_below_minimum' AND rp.can_view)
+          AND u.role_id::text IS DISTINCT FROM (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role')))
+      ORDER BY lower(u.first_name), lower(u.last_name)`,
+  );
+  return rows;
+}
+
+export const PIN_FORMAT = z.string().regex(/^\d{4,8}$/, 'Use 4 to 8 digits');
+export const hashPin = (pin) => bcrypt.hash(pin, 10);
+
+// ---- deciding a save --------------------------------------------------------------------------------
+
+// Whether a document with `problem` (checkMinimumPrice) may be saved by this request. `b.belowMinimum`
+// is what the popup sent; `approver` is verifyApprover's, when someone signed on the spot.
+// Returns { pass } (null without a problem; else what recordPass logs), { pending: { note } } to save it
+// as Pending approval, or { refuse: { status, body } }. `canHold`: false where it can't wait (an edit of a
+// saved invoice, a quotation being converted).
+export function resolveBelowMinimum(req, b, problem, { approver = null, canHold = true } = {}) {
+  if (!problem) return { pass: null };
+  const sent = b.belowMinimum || {};
+  const holds = can(req, 'sell_below_minimum', 'view');
+  const refuse = (message, extra = {}) => ({
+    refuse: {
+      status: 409,
+      body: {
+        success: false, message, problems: [problemFor(req, problem)],
+        belowMinimum: { canSave: holds, canApproveOnSpot: !holds, canHold: !holds && canHold, ...extra },
+      },
+    },
+  });
+  if (holds || approver) {
+    if (!sent.note) return refuse(holds ? NEEDS_NOTE : BELOW_MINIMUM, { needsNote: true });
+    return {
+      pass: { mode: 'approval', rules: ['min_price'], requestedBy: req.user.id, approvedBy: holds ? req.user.id : approver.id, approvalId: null, reason: sent.note },
+    };
+  }
+  if (sent.pending && canHold) {
+    if (!sent.note) return refuse(BELOW_MINIMUM, { needsNote: true });
+    return { pending: { note: sent.note } };
+  }
+  return refuse(BELOW_MINIMUM);
+}
+
+// The approver named in the request, verified, when there is one and the user needs one.
+export async function approverOf(req, b) {
+  const given = b.belowMinimum?.approver;
+  if (!given || can(req, 'sell_below_minimum', 'view')) return {};
+  return verifyApprover(req, given);
+}
+
+// A document saved as Pending approval joins the approvers' list. `doc`: { invoiceId } or { quotationId }.
+export async function holdForApproval(client, req, doc, { number, customerId, customerName, total, locationId = null, problem, note }) {
+  await client.query(
+    `INSERT INTO price_approvals (invoice_id, quotation_id, doc_number, customer_id, customer_name, total, location_id, problem, note, requested_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [doc.invoiceId || null, doc.quotationId || null, number, customerId, customerName || '', total, locationId, JSON.stringify(problem), note, req.user.id],
+  );
+}
+
+// The latest request on a document, for its page: where it stands, who asked and who decided.
+export async function approvalOf(db, doc) {
+  const { rows } = await db.query(
+    `SELECT a.status, a.note, a.requested_at, a.decided_at, a.decision_note,
+            trim(concat(u.first_name, ' ', u.last_name)) AS requested_by_name, trim(concat(d.first_name, ' ', d.last_name)) AS decided_by_name
+       FROM price_approvals a LEFT JOIN users u ON u.id = a.requested_by LEFT JOIN users d ON d.id = a.decided_by
+      WHERE ${doc.invoiceId ? 'a.invoice_id' : 'a.quotation_id'} = $1 ORDER BY a.requested_at DESC LIMIT 1`,
+    [doc.invoiceId || doc.quotationId],
+  );
+  const a = rows[0];
+  if (!a) return null;
+  return {
+    status: a.status, note: a.note, requestedAt: a.requested_at, requestedByName: a.requested_by_name || '',
+    decidedAt: a.decided_at, decidedByName: a.decided_by_name || '', decisionNote: a.decision_note,
+  };
+}

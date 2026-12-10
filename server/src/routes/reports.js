@@ -11,8 +11,10 @@ import { sendMail } from '../mailer.js';
 import { RETURN_SUMS } from '../returnMoney.js';
 import { localDay, WAITING_SQL } from '../balance.js';
 import { dayStart, storeDate } from '../storeDay.js';
-import { stockScope, ownLocation, seesPrices, stockedAtSql, NO_LOCATION } from '../locationScope.js';
+import { stockScope, ownLocation, seesPrices, seesCost, stockedAtSql, NO_LOCATION } from '../locationScope.js';
 import { seesSalaries, NOT_SALARY_SQL, METHOD_NAMES } from '../expenses.js';
+import { RULE_NAMES } from '../rules.js';
+import { belowMinimumText } from '../minPrice.js';
 import { activeUserOptions } from './users.js';
 
 // Reports are generated in memory, emailed as PDF + CSV, and discarded.
@@ -535,13 +537,16 @@ async function build(b, sym, req = null) {
         ${where} ORDER BY l.created_at DESC LIMIT 5000`,
       params,
     );
-    const names = { credit_limit: 'Credit limit', licence: 'Licence' };
+    const names = RULE_NAMES;
+    // a sale below the minimum is told with its price; the minimum only to those who see cost
+    const cost = !req || seesCost(req);
+    const detail = (p) => (p.rule === 'min_price' ? belowMinimumText(p, cost) : p.message);
     return {
-      subtitle: `Invoices saved past a sales rule (credit limit, licences)${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      subtitle: `Invoices and quotations saved past a sales rule (credit limit, licences, minimum price)${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
       summary: [
         { label: 'Invoices', value: rows.length },
         { label: 'Warnings accepted', value: rows.filter((x) => x.mode === 'warn').length },
-        { label: 'Admin approved', value: rows.filter((x) => x.mode === 'approval').length },
+        { label: 'Approved', value: rows.filter((x) => x.mode === 'approval').length },
       ],
       columns: [
         { key: 'date', label: 'Date', width: 10 },
@@ -559,8 +564,8 @@ async function build(b, sym, req = null) {
         invoice: l.invoice_number || '',
         customer: l.customer_name || '',
         rule: (l.rules || []).map((x) => names[x] || x).join(', '),
-        details: (Array.isArray(l.problems) ? l.problems : []).map((p) => p.message).join(' | '),
-        mode: l.mode === 'warn' ? 'Warning accepted' : 'Admin approved',
+        details: (Array.isArray(l.problems) ? l.problems : []).map(detail).join(' | '),
+        mode: l.mode === 'warn' ? 'Warning accepted' : (l.rules || []).includes('min_price') ? 'Approved' : 'Admin approved',
         approvedBy: l.approved_name || '',
         requestedBy: l.requested_name || '',
         reason: l.reason || '',
@@ -695,9 +700,11 @@ async function build(b, sym, req = null) {
 
   const stockValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.cost, 0);
   const retailValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.selling_price, 0);
-  // no cost, selling price or value for someone who doesn't see prices
+  // no cost, selling price or value for someone who doesn't see prices; cost and the value at cost
+  // also need "See cost prices"
   const prices = !req || seesPrices(req);
-  const money3 = new Set(['cost', 'selling', 'value']);
+  const cost = !req || seesCost(req);
+  const hidden = new Set(prices ? (cost ? [] : ['cost', 'value']) : ['cost', 'selling', 'value']);
   const report = {
     subtitle: {
       inventory: 'All products with stock on hand and valuation',
@@ -727,14 +734,15 @@ async function build(b, sym, req = null) {
     rows: rows.map((p) => ({
       name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.stock_qty,
       ...Object.fromEntries(locationColumns.map((l) => [`at_${l.id}`, perLocation.byProduct.get(p.id).stock[l.id]])),
-      ...(prices ? { cost: money(p.cost), selling: money(p.selling_price), value: money(Math.max(p.stock_qty, 0) * p.cost) } : {}),
+      ...(cost ? { cost: money(p.cost), value: money(Math.max(p.stock_qty, 0) * p.cost) } : {}),
+      ...(prices ? { selling: money(p.selling_price) } : {}),
     })),
   };
-  if (prices) return report;
+  if (!hidden.size) return report;
   return {
     ...report,
-    summary: report.summary.filter((x) => !x.label.startsWith('Stock Value')),
-    columns: report.columns.filter((c) => !money3.has(c.key)),
+    summary: report.summary.filter((x) => (prices ? x.label !== 'Stock Value (Cost)' : !x.label.startsWith('Stock Value'))),
+    columns: report.columns.filter((c) => !hidden.has(c.key)),
   };
 }
 

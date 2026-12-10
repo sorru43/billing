@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { X } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { PRICE_KEYS, withoutPriceKeys } from '../prices.js';
+import { PRICE_KEYS, hiddenPriceKeys, isBelowMinimum, minimumPrice, withoutPriceKeys } from '../prices.js';
 import { CancelButton, ConfirmModal, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 
 const OWN_ALERT_HINT = "Set your location's alert on each variant's stock page.";
@@ -77,7 +77,8 @@ function ValuesInput({ values, onChange, placeholder, error }) {
 export default function MatrixForm() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can, seesPrices, ownLocation } = useAuth();
+  const { can, seesPrices, seesCost, ownLocation } = useAuth();
+  const hidden = hiddenPriceKeys({ seesPrices, seesCost });
   // staff tied to a location set its alert on each variant's stock page, not the item's or a variant's own
   const ownAlertOnly = Boolean(id && ownLocation);
   const [form, setForm] = useState(EMPTY);
@@ -128,7 +129,7 @@ export default function MatrixForm() {
         const row = rowOf(c);
         // a tied user's existing variants keep their alert: the server refuses a change
         const alert = ownAlertOnly && row.id ? row.low_stock_alert : form.low_stock_alert;
-        next[c.key] = { ...row, ...Object.fromEntries(PRICE_KEYS.map((k) => [k, form[k] === '' ? 0 : form[k]])), low_stock_alert: alert };
+        next[c.key] = { ...row, ...Object.fromEntries(PRICE_KEYS.filter((k) => !hidden.includes(k)).map((k) => [k, form[k] === '' ? 0 : form[k]])), low_stock_alert: alert };
       }
       return next;
     });
@@ -154,8 +155,8 @@ export default function MatrixForm() {
     setConfirmRemove(null);
     setErrors({});
     setSaving(true);
-    // Prices are left out for someone who doesn't see them; the server keeps the stored ones.
-    const priced = (o) => (seesPrices ? o : withoutPriceKeys(o));
+    // The prices someone doesn't see are left out; the server keeps the stored ones.
+    const priced = (o) => withoutPriceKeys(o, hidden);
     const body = priced({
       ...form,
       attr2_name: two ? form.attr2_name : '',
@@ -197,11 +198,22 @@ export default function MatrixForm() {
     const i = included.indexOf(v);
     return i >= 0 ? errors[`variants.${i}.${field}`] : undefined;
   };
-  const money = (k, label) => (
-    <Field label={label} required htmlFor={k} error={errors[k]}>
-      <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={inputCls} />
-    </Field>
-  );
+  // A price level under cost + the category's margin still saves; selling at it needs approval.
+  const margin = Number(categories.find((c) => c.id === form.category_id)?.minMarginPercent) || 0;
+  const lowText = (minimum) => `Below the minimum price ${minimum.toFixed(2)} (${margin ? `cost + ${margin}%` : 'cost'}). Selling at it needs approval.`;
+  const lowFor = (o, k) => {
+    const minimum = seesCost && k !== 'cost' && PRICE_KEYS.includes(k) ? minimumPrice(o.cost, margin) : null;
+    return isBelowMinimum(o[k], minimum) ? lowText(minimum) : '';
+  };
+  const money = (k, label) => {
+    const low = lowFor(form, k);
+    return (
+      <Field label={label} required htmlFor={k} error={errors[k]}>
+        <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={`${inputCls} ${low ? 'border-yellow-500 bg-yellow-50' : ''}`} />
+        {low && <p className="mt-1 text-xs text-yellow-800" data-testid={`below-minimum-${k}`}>{low}</p>}
+      </Field>
+    );
+  };
   // lockedTitle: why the cell can't be changed, which also locks it
   const num = (v, k, step, placeholder, allowNegative, lockedTitle = '') => (
     <input
@@ -211,10 +223,10 @@ export default function MatrixForm() {
       placeholder={placeholder}
       value={v[k]}
       disabled={!v.include || Boolean(lockedTitle)}
-      title={lockedTitle || rowError(v, k)}
+      title={lockedTitle || rowError(v, k) || (v.include ? lowFor(v, k) : '')}
       aria-label={lockedTitle ? `${k === 'quantity' ? 'Quantity' : 'Low stock alert'} of ${[v.option1, v.option2].filter(Boolean).join(' ')} (read-only)` : undefined}
       onChange={(e) => setVariant(keyOf(v.option1, v.option2), { [k]: e.target.value })}
-      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : ''} ${lockedTitle ? 'bg-gray-50 text-gray-500' : ''}`}
+      className={`${cellCls} ${rowError(v, k) ? 'border-red-500' : v.include && lowFor(v, k) ? 'border-yellow-500 bg-yellow-50' : ''} ${lockedTitle ? 'bg-gray-50 text-gray-500' : ''}`}
     />
   );
 
@@ -297,7 +309,7 @@ export default function MatrixForm() {
             </div>
             <p className="text-xs text-gray-500">New variants start with these prices and alert level. You can still change any variant below.</p>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-              {money('cost', 'Cost')}
+              {seesCost && money('cost', 'Cost')}
               {money('selling_price', 'Selling Price')}
               {money('top_customer_price', 'Top Customer Price')}
               {money('jobber_price', 'Jobber Price')}
@@ -343,7 +355,7 @@ export default function MatrixForm() {
                     <th className="px-2 py-2 w-20">Qty</th>
                     {seesPrices && (
                       <>
-                        <th className="px-2 py-2 w-24">Cost</th>
+                        {seesCost && <th className="px-2 py-2 w-24">Cost</th>}
                         <th className="px-2 py-2 w-24">Selling</th>
                         <th className="px-2 py-2 w-24">Top Cust.</th>
                         <th className="px-2 py-2 w-24">Jobber</th>
@@ -399,7 +411,7 @@ export default function MatrixForm() {
                         </td>
                         {seesPrices && (
                           <>
-                            <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>
+                            {seesCost && <td className="px-2 py-1.5">{num(v, 'cost', '0.01')}</td>}
                             <td className="px-2 py-1.5">{num(v, 'selling_price', '0.01')}</td>
                             <td className="px-2 py-1.5">{num(v, 'top_customer_price', '0.01')}</td>
                             <td className="px-2 py-1.5">{num(v, 'jobber_price', '0.01')}</td>

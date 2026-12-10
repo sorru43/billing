@@ -8,7 +8,7 @@ import { toCsv } from '../pdf.js';
 import { receiveCustomerPayment, normalizeMethod, localDay, WAITING_SQL } from '../balance.js';
 import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
-import { seesPrices } from '../locationScope.js';
+import { seesPrices, seesCost } from '../locationScope.js';
 import { seesFullLists, mustSearchMore, phoneMatchSql, SEARCH_ONLY } from '../listSearch.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 
@@ -58,10 +58,10 @@ const out = (c) => ({
 // Combined invoice totals per customer. Credit returns reduce what the customer owes; a cancelled
 // invoice is not a sale and counts nowhere.
 const TOTALS_SQL = `
-  (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_count,
-  (SELECT coalesce(sum(total), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_total,
-  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN i.total ELSE coalesce(i.paid_amount, 0) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_paid,
-  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN 0 ELSE (i.total - coalesce(i.paid_amount, 0)) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'cancelled') AS inv_unpaid,
+  (SELECT count(*)::int FROM invoices i WHERE i.customer_id = c.id AND i.status NOT IN ('cancelled', 'pending_approval')) AS inv_count,
+  (SELECT coalesce(sum(total), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status NOT IN ('cancelled', 'pending_approval')) AS inv_total,
+  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN i.total ELSE coalesce(i.paid_amount, 0) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status NOT IN ('cancelled', 'pending_approval')) AS inv_paid,
+  (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN 0 ELSE (i.total - coalesce(i.paid_amount, 0)) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status NOT IN ('cancelled', 'pending_approval')) AS inv_unpaid,
   -- Only older credit returns: newer ones are already applied to invoices / credit_balance.
   (SELECT coalesce(sum(total), 0) FROM returns rt WHERE rt.customer_id = c.id AND rt.settlement = 'credit' AND NOT rt.applied) AS credits,
   -- Owed outside invoices (a bounced cheque whose invoice was archived, bounce charges).
@@ -263,12 +263,22 @@ const priceOut = (x) => ({
   givenPrice: Number(x.price),
   costBasis: Number(x.cost_basis || 0),
   cost: Number(x.item_cost || 0),
+  // how far the price went up with the cost since it was given, for those who don't see the cost itself
+  risePercent: Number(x.cost_basis) > 0 && Number(x.item_cost) > Number(x.cost_basis)
+    ? Math.round((Number(x.item_cost) / Number(x.cost_basis) - 1) * 1000) / 10 : 0,
   invoiceNumber: x.invoice_number || null,
   levelPrices: { selling: Number(x.selling_price), top_customer: Number(x.top_customer_price), jobber: Number(x.jobber_price) },
   updatedAt: x.updated_at,
 });
 
-const withoutCustomerPrices = ({ price, givenPrice, costBasis, cost, levelPrices, ...rest }) => rest;
+const withoutCustomerPrices = ({ price, givenPrice, costBasis, cost, risePercent, levelPrices, ...rest }) => rest;
+// a Location Manager given these rights gets which products have a price, not the prices or costs; the
+// costs also need "See cost prices"
+const priceOutFor = (req) => {
+  if (!seesPrices(req)) return (x) => withoutCustomerPrices(priceOut(x));
+  if (seesCost(req)) return priceOut;
+  return (x) => { const { costBasis, cost, ...rest } = priceOut(x); return rest; };
+};
 
 r.get('/:id/prices', h(async (req, res) => {
   if (!can(req, 'customers', 'view') && !can(req, 'invoices', 'create') && !can(req, 'invoices', 'edit') && !writesQuotes(req)) {
@@ -276,9 +286,7 @@ r.get('/:id/prices', h(async (req, res) => {
   }
   if (!isUuid(req.params.id)) return fail(res, 404, 'Customer not found');
   const { rows } = await query(`${PRICES_SQL} ORDER BY lower(coalesce(p.name, m.name))`, [req.params.id]);
-  // a Location Manager given these rights gets which products have a price, not the prices or costs
-  const shown = seesPrices(req) ? priceOut : (x) => withoutCustomerPrices(priceOut(x));
-  ok(res, rows.map(shown));
+  ok(res, rows.map(priceOutFor(req)));
 }));
 
 // Add or change one price (same product / matrix item again = update).
@@ -300,7 +308,7 @@ r.put('/:id/prices', requirePerm('customers', 'edit'), noMoney, h(async (req, re
     [req.params.id, b.productId, b.matrixId, b.price],
   );
   const saved = (await query(`${PRICES_SQL} AND cp.id = $2`, [req.params.id, rows[0].id])).rows[0];
-  ok(res, seesPrices(req) ? priceOut(saved) : withoutCustomerPrices(priceOut(saved)), 'Customer price saved');
+  ok(res, priceOutFor(req)(saved), 'Customer price saved');
 }));
 
 r.delete('/:id/prices/:priceId', requirePerm('customers', 'edit'), noMoney, h(async (req, res) => {

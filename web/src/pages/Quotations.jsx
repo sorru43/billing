@@ -98,7 +98,14 @@ export default function Quotations() {
                 <Avatar name={q.customerName} sub={q.customerEmail} />,
                 <span className="text-gray-950">{money(q.total)}</span>,
                 q.validUntil ? formatDate(q.validUntil) : <span className="text-gray-400">No expiry</span>,
-                <QuoteStatusBadge status={q.status} />,
+                <span className="flex flex-col items-start gap-1">
+                  <QuoteStatusBadge status={q.status} />
+                  {q.priceApproval && (
+                    <span className={`text-[11px] font-medium ${q.priceApproval === 'rejected' ? 'text-red-700' : 'text-purple-700'}`}>
+                      {q.priceApproval === 'pending' ? 'Pending approval' : 'Price not approved'}
+                    </span>
+                  )}
+                </span>,
                 <span className="text-gray-600">{q.createdByName || '—'}</span>,
               ]}
               actions={actions(q)}

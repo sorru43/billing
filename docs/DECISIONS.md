@@ -25,6 +25,47 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **One branch per point**, each with its own tests, stacked in the order the sections are numbered so each pull request shows only its own change.
 
+## 2026-12-08 · Minimum selling price (REQ-11)
+
+**Asked for** in client feedback point 1, answered by the owner on 7 December (1a–1i): a margin per category, a minimum of cost + margin, no sale below it without the right, an approval on the spot or a later one, and the cost kept from staff.
+
+**The minimum** is `round(cost × (1 + margin / 100), 2)`, worked out in the database on each save, never stored. A matrix flavour uses its own cost and its item's category. The margin (0 to 1000, two decimals, blank for none) is the admin's to set on the Categories screen; a role that edits categories keeps the margin it finds. It is sent only with "See cost prices", since a margin and a selling price give the cost away. Rejected: storing a minimum on each product, which goes stale when a cost or a margin changes.
+
+**What is compared** is what the customer pays per unit: quantity × price less the line discount, in whole cents, against minimum × quantity. A discount that takes a line under the minimum counts. Tax does not.
+
+**Not a Settings mode.** The credit limit and licences can be set to block, warn or approval; this rule is always "the right, an approver, or Pending approval". It shares the engine's parts all the same: the problem shape of a 409, the overrides log (`rule_overrides_log`, rule `min_price`) and the Sales rule overrides report, which now reads "Minimum price" and gives the price of each line (the minimum too, for a reader with "See cost prices").
+
+**A separate table, `price_approvals`.** A sales-rule approval (`rule_approvals`) is an admin's yes to an unsaved draft, good for some minutes. A sale below the minimum is a saved document waiting for someone, with a decision and a note either way, so it has its own table with one open request per document. Rejected: reusing `rule_approvals`, whose expiry, draft hash and admin-only decision all had to be bent.
+
+**With the right** (or the admin): the save needs a note and is logged with the same person as asker and approver. Without a note the server answers 409 "Below the minimum price: add a note to save it".
+
+**Without the right** the server answers 409 "Below minimum price, needs approval" and names the lines. The cost and the minimum are in the reply only for someone with "See cost prices"; for everyone else the reply holds the line number and the product name and nothing else (REQ-11.06). A holder of the right without "See cost prices" is not told the minimum either. A staff member's own note never saves it.
+
+**On the spot.** The approver types their login (email or username) and password, or picks their name and types their approval PIN, plus a note, on the staff member's screen. The check runs before the save's transaction; the approver must be active and hold the right at that moment, so a PIN stops working the day its owner's role loses the right. One answer for every failure ("Wrong login or PIN, or that person can't approve a sale below the minimum"), so a guess learns nothing. The staff member's own login or PIN never works unless they hold the right, and then they need neither. No session is opened for the approver.
+
+**The approval PIN** is optional, 4 to 8 digits, kept as a bcrypt hash (`users.approval_pin_hash`). The admin sets or removes anyone's on the Users screen; an approver sets their own under Profile with their current password. A hashed PIN can't say whose it is, so the approver is picked from a list first (names of approvers who have a PIN, shown to whoever writes invoices or quotations). Rejected: a PIN alone, which needs either plain storage or a compare against every approver's hash, and lets one guess try everyone at once.
+
+**Guessing is limited** in the database (`approval_attempts`), so every server process and browser tab shares the count: 5 tries on one approver and 10 by one staff member in 15 minutes, then 429 "Too many wrong tries. Wait 15 minutes, or save it as Pending approval." Tries sent together are each counted (an advisory lock per approver and per staff member). A good approval clears that pair's tries.
+
+**Pending approval, invoices.** As the shared entry above says: status `pending_approval`, stock taken at the save. Decided here:
+
+- It takes no payment at the save (422) or afterwards, is not printed, downloaded or emailed, and is not edited, cancelled, deleted or returned. A price to change means reject and make a new one.
+- The credit limit and licences are checked when it is saved, as for any invoice, and not again at approval. The customer's credit balance pays it at approval, as on a new invoice. Prices typed on it are not remembered as the customer's own.
+- Approve and Reject both need a note. Approve makes it `unpaid`, writes the sales record and logs the sale with both notes. Reject cancels it (`cancelled`, by the approver) and puts every line back with reason `invoice_cancel`, to the invoice's location or, if that is off now, the default receive location.
+- Two decisions at once: both lock the customer, then the invoice; the second finds the request decided (409).
+- An approver tied to a location lists and decides only invoices made there, since a rejection moves stock into it. Approval on the spot is not tied to a location: nothing moves beyond the sale itself.
+- The invoice list has a "Pending approval" tab for whoever sees unpaid invoices; the menu entry "Pending Approvals" carries the count for approvers.
+
+**An edit of a saved invoice** that puts a line below the minimum needs the right or an approver on the spot. It can't be left pending: the invoice already counts, and holding it would undo that. **A price already let through stays**: on an edit, and when a quotation becomes an invoice, a product keeps the unit price the saved document had, or a higher one, without asking again. So a cost that rose since, or an approved low price, never blocks a later edit of the same invoice.
+
+**Quotations.** The same three ways. Pending approval is a hold on the quotation (`quotations.price_approval` = `pending`), not a status: it keeps its draft or sent status and is not printed, emailed, marked sent, approved or converted meanwhile. Approve lifts the hold. Reject leaves `rejected`: the quotation stays, to be re-priced or deleted; an edit that puts every line at its minimum clears the hold, and one that is still low asks again (the old open request is withdrawn). A conversion can't be left pending, as the quotation would be gone by the time someone decided. A copy (Duplicate) with a low line is held for approval whoever makes it, with the note "Copy of QUO_n": Duplicate has no popup to take a note in.
+
+**"See cost prices" beyond the product screens** (REQ-11.10). Without it: no cost on products, matrix items, search, low stock, the export, the import preview or a customer's own prices ("cost up 12%" stays, without the two costs); purchase orders and receivings show and take quantities only, as they already did for a Location Manager, and a receiving keeps each product's stored cost; vendor balances, payments and statements are refused; the stock value is left off the inventory reports, the dashboard and the locations list. Roles that had those screens got the right once (settings key `perm_product_cost_2026_12_08`), beside the grant to product viewers. Rejected: refusing receivings outright without the right, which would stop a warehouse clerk booking deliveries in.
+
+**The product form** warns in yellow beside each price level under the minimum and still saves; the matrix form marks the cells and the default prices the same way. Only for someone with "See cost prices", who has both numbers anyway.
+
+**Tests' fixtures.** A fixture product now has no cost unless a test gives one, and a fixture staff role carries "See cost prices" unless the test passes `product_cost: {}`, as roles made before the right got it.
+
 ## 2026-12-08 · Staff pay (REQ-12)
 
 **Asked for** in client feedback point 2 (answers 2a–2j): hourly staff beside the weekly ones, a new monthly salary, daily marking as a switch, pay-out from the marked hours, overtime, a break deduction and rounding.
@@ -199,6 +240,20 @@ The closing line is "Credit balance $60.25." when the customer is in credit, and
 **Quotations** use the same screen and behave the same; a quotation never remembers customer prices, as before.
 
 **Who.** Only someone who may change prices on invoices (`invoice_prices`); for anyone else the price box is locked and neither the option nor the question is shown.
+
+## 2026-12-08 · The December sections together (REQ-11 to REQ-19)
+
+Each section was built on its own branch; these are the choices made where two of them meet.
+
+**A sale waiting for approval and the customer's balance email** (REQ-11.05, REQ-19.02). The customer is billed when the approver approves, so that is when "Today's bill" is queued, from the approval's own transaction. Saving the invoice as Pending approval queues nothing, and a rejection says nothing: the customer was never told of a bill, so there is nothing to take back. Rejected: an email on rejection ("a bill was cancelled"), which would tell the customer about a sale that never stood.
+
+**A matrix price set for all and the minimum price** (REQ-17.01, REQ-11.03). "Set price for all?" types the price on each flavour's line, so each line is compared with its own minimum when the invoice is saved: flavours of one matrix can cost differently, and the popup names only the lines below theirs. Nothing is checked while typing, as with any typed price.
+
+**A sale waiting for approval on the Invoices list** (REQ-11.05, REQ-14.02). It keeps its "Pending approval" tab, and staff who search instead of browsing find theirs like any other invoice: by typing the customer or the number. It counts in no total: dashboard sales, a customer's totals and balance, the pending-payment totals and the reminders all read billed invoices only.
+
+**Vendor money on the new payment screens needs "See cost prices"** (REQ-11.10, REQ-13.04, 13.06, 13.08). A cheque to a vendor is what a receiving cost, and what vendors are owed is at cost. So the Vendor Cheques list and its status buttons, the "our cheques can be deposited today" reminder and the dashboard's "Owed to vendors" total need "See cost prices" beside Payment clearance or the dashboard money right, as paying a vendor and the vendor statement already do. Pending expenses and customers' cheques are unchanged. Stock counts, low stock per location and staff pay send no cost.
+
+**The Location Manager role and the second cost grant.** The one-time grant of "See cost prices" to roles with receivings, the stock reports, locations or the export skips the Location Manager role, as the first grant does: an admin may have given that role Receiving, and it never sees money.
 
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 

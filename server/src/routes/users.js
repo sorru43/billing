@@ -2,11 +2,12 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { query, tx } from '../db.js';
-import { requirePerm, publicUser } from '../auth.js';
+import { requirePerm, requireSuperAdmin, publicUser } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { getSetting } from '../settings.js';
 import { ownLocation } from '../locationScope.js';
 import { assignableRoleIds } from './roles.js';
+import { PIN_FORMAT, hashPin } from '../minPrice.js';
 
 const r = Router();
 
@@ -262,6 +263,20 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   if (result.status) return fail(res, result.status, result.message);
   const u = result.user;
   ok(res, null, `Password changed for ${[u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || u.email}. They are signed out and need the new password.`);
+}));
+
+// The admin sets (or, with a blank, removes) a staff member's approval PIN (minPrice.js). Admin only:
+// whoever knows an approver's PIN can approve their own sales below the minimum.
+r.put('/:id/approval-pin', requireSuperAdmin, h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
+  const b = validate(z.object({ pin: PIN_FORMAT.or(z.literal('')) }), req.body, res);
+  if (!b) return;
+  const { rows } = await query(
+    `UPDATE users SET approval_pin_hash = $1, updated_at = now() WHERE id = $2 AND user_type = 2 RETURNING *`,
+    [b.pin ? await hashPin(b.pin) : null, req.params.id],
+  );
+  if (!rows.length) return fail(res, 404, 'User not found');
+  ok(res, { hasApprovalPin: Boolean(b.pin) }, b.pin ? 'Approval PIN saved' : 'Approval PIN removed');
 }));
 
 r.delete('/:id', requirePerm('users', 'delete'), h(async (req, res) => {

@@ -16,6 +16,7 @@ const day = (n = 0) => new Date(Date.now() + n * 86400000).toLocaleDateString('e
 let srv;
 let admin;
 let prod;
+let bought; // what receivings buy: a receiving sets its product's cost, and `prod` must stay sellable at any price
 let cats;
 let shopA;
 let shopB;
@@ -25,6 +26,7 @@ before(async () => {
   srv = await startServer({ name: 'billing_autotest_pending', port: 3731, env: { TZ } });
   admin = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   prod = await fx.product(admin, { price: 10, quantity: 100000 });
+  bought = await fx.product(admin, { price: 10, quantity: 0 });
   cats = Object.fromEntries((await admin.get('/expense-categories')).data.map((c) => [c.name, c]));
   shopA = expectStatus(await admin.post('/locations', { code: 'PPA', name: 'Pending Shop A', type: 'shop', canSell: true }), 201).data;
   shopB = expectStatus(await admin.post('/locations', { code: 'PPB', name: 'Pending Shop B', type: 'shop', canSell: true }), 201).data;
@@ -62,7 +64,7 @@ const statusLog = async (paymentId) => (await srv.db.query(
 // vendors
 const vendor = async () => expectStatus(await admin.post('/vendors', { name: `Cheque Vendor ${seq++}` }), 201, 'vendor').data;
 const receive = async (v, cost, loc = shopA) => expectStatus(await admin.post('/receivings', {
-  vendorId: v.id, vendorName: v.name, receivedDate: day(-3), priceRule: 'none', locationId: loc.id, items: [{ productId: prod.id, quantity: 1, cost }],
+  vendorId: v.id, vendorName: v.name, receivedDate: day(-3), priceRule: 'none', locationId: loc.id, items: [{ productId: bought.id, quantity: 1, cost }],
 }), 201, 'receiving').data;
 const statement = async (v, api = admin) => expectStatus(await api.get(`/vendors/${v.id}/statement`), 200, 'statement').data;
 // what a receiving shows paid and its status, as [paid, status]
@@ -653,6 +655,33 @@ describe('who may see and change cheque statuses', () => {
     expectStatus(await setStatus(editor, p.id, 'deposited'), 200);
     assert.deepEqual(await bill(v, a), [70, 'paid']);
     assert.equal((await new Api(srv.url).get('/vendor-cheques')).status, 401);
+  });
+
+  test('vendor money also needs "See cost prices": without it no Vendor Cheques, no vendor reminder and no "Owed to vendors"', async () => {
+    const v = await vendor();
+    const a = await receive(v, 55);
+    const p = await cheque(v, 55, { receivingId: a.id, chequeDate: day() });
+    await chequeInvoice(15, day());
+    const rights = { dashboard: { view: true }, dashboard_money: { view: true }, payment_clearance: { view: true, edit: true } };
+    const noCost = await fx.staff(admin, srv.url, { ...rights, product_cost: {} });
+    const refused = await noCost.get('/vendor-cheques');
+    assert.equal(refused.status, 403);
+    assert.equal(refused.message, 'Only staff who see cost prices can see cheques to vendors');
+    assert.equal((await noCost.get(`/vendor-cheques/${p.id}`)).status, 403);
+    assert.equal((await setStatus(noCost, p.id, 'deposited')).status, 403);
+    const theirs = await reminders(noCost);
+    assert.equal(theirs.vendor.count, 0, 'no reminder of our cheques');
+    assert.ok(theirs.customer.count > 0, "customers' cheques still remind");
+    const money = (await dashboard(noCost)).money;
+    assert.equal(money.owedToVendors, undefined);
+    assert.ok(money.customerCheques.count > 0);
+    assert.ok(money.pendingExpenses);
+
+    const withCost = await fx.staff(admin, srv.url, rights);
+    assert.ok(expectStatus(await withCost.get('/vendor-cheques', { vendorId: v.id }), 200).data.cheques.some((x) => x.id === p.id));
+    assert.ok((await reminders(withCost)).vendor.count > 0);
+    assert.deepEqual((await dashboard(withCost)).money.owedToVendors, (await dashboard(admin)).money.owedToVendors);
+    expectStatus(await setStatus(withCost, p.id, 'cleared'), 200);
   });
 
   test("a customer's cheque is marked deposited only with Payment clearance edit", async () => {

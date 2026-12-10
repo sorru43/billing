@@ -48,6 +48,7 @@ import Roles from './pages/Roles.jsx';
 import RolePermissions from './pages/RolePermissions.jsx';
 import Users from './pages/Users.jsx';
 import Reports from './pages/Reports.jsx';
+import PriceApprovals from './pages/PriceApprovals.jsx';
 import ImportExport from './pages/ImportExport.jsx';
 import { CompanySettings, Profile } from './pages/Settings.jsx';
 
@@ -169,6 +170,7 @@ export default function App() {
               <Route path="invoices/create-invoice" element={g('invoices', <InvoiceCreate />, 'create')} />
               <Route path="invoices/view/:id" element={g('invoices', <InvoiceView />)} />
               <Route path="invoices/edit/:id" element={g('invoices', <InvoiceCreate />, 'edit')} />
+              <Route path="price-approvals" element={g('sell_below_minimum', <PriceApprovals />)} />
               <Route path="quotations" element={g('quotations', <Quotations />)} />
               <Route path="quotations/create" element={g('quotations', <InvoiceCreate key="new-quote" kind="quote" />, 'create')} />
               <Route path="quotations/edit/:id" element={g('quotations', <InvoiceCreate key="edit-quote" kind="quote" />, 'edit')} />
@@ -181,7 +183,14 @@ export default function App() {
               <Route path="expenses/categories" element={g('expenses', <ExpenseCategories />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
               <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
-              <Route path="vendor-cheques" element={g('payment_clearance', <VendorCheques />)} />
+              <Route
+                path="vendor-cheques"
+                element={
+                  <Guard check={(can) => can('payment_clearance') && can('product_cost')}>
+                    <VendorCheques />
+                  </Guard>
+                }
+              />
               <Route
                 path="import-export"
                 element={

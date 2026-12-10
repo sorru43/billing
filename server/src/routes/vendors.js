@@ -5,7 +5,7 @@ import { payVendor, isCheque, localDay } from '../balance.js';
 import { waitingCheques } from '../vendorCheques.js';
 import { storeDate } from '../storeDay.js';
 import { requirePerm, can } from '../auth.js';
-import { seesPrices, ownLocation } from '../locationScope.js';
+import { seesCost, ownLocation } from '../locationScope.js';
 import { NO_VENDOR_MONEY } from './receivings.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape, isIsoDate, BAD_DATE } from '../http.js';
 
@@ -41,8 +41,8 @@ const out = (v) => ({
 });
 
 // What we bought from a vendor, paid and owe is money: a Location Manager given Receiving rights gets the
-// vendor without it (locationScope.js seesPrices).
-const outFor = (req) => (seesPrices(req) ? out : (v) => { const { totals, ...rest } = out(v); return rest; });
+// vendor without it (locationScope.js seesCost).
+const outFor = (req) => (seesCost(req) ? out : (v) => { const { totals, ...rest } = out(v); return rest; });
 
 r.get('/', requirePerm('receiving', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -113,7 +113,7 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
   )).rows[0];
   if (open && (open.n > 0 || Number(open.credit_balance) > 0)) {
     // someone who doesn't see prices, or sees one location's figures only, is told why without the amounts
-    if (!seesPrices(req) || ownLocation(req)) return fail(res, 409, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
+    if (!seesCost(req) || ownLocation(req)) return fail(res, 409, 'This vendor still has unpaid receivings or credit. Ask office staff, or turn the vendor off instead of deleting.');
     const parts = [];
     if (open.n > 0) parts.push(`is still owed ${Number(open.owed).toFixed(2)} on ${open.n} receiving${open.n === 1 ? '' : 's'}`);
     if (Number(open.credit_balance) > 0) parts.push(`holds ${Number(open.credit_balance).toFixed(2)} of our credit`);
@@ -128,7 +128,7 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
 // receivings; anything left over is kept as credit for the next receiving.
 const payDate = (v) => v || localDay();
 r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => {
-  if (!seesPrices(req)) return fail(res, 403, NO_VENDOR_MONEY);
+  if (!seesCost(req)) return fail(res, 403, NO_VENDOR_MONEY);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   if (req.body?.paymentDate && !isIsoDate(req.body.paymentDate)) return fail(res, 422, BAD_DATE, { paymentDate: BAD_DATE });
   if (req.body?.chequeDate && !isIsoDate(req.body.chequeDate)) return fail(res, 422, BAD_DATE, { chequeDate: BAD_DATE });
@@ -163,7 +163,7 @@ r.post('/:id/payments', requirePerm('receiving', 'edit'), h(async (req, res) => 
 
 // Vendor statement: returns vendor summary, receivings, and payment history
 r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => {
-  if (!seesPrices(req)) return fail(res, 403, 'Only staff who see prices can read a vendor statement');
+  if (!seesCost(req)) return fail(res, 403, 'Only staff who see cost prices can read a vendor statement');
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   // staff tied to a location get their location's figures and receivings only, as on the Receivings list
   const own = ownLocation(req);

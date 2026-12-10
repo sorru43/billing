@@ -5,7 +5,7 @@ import { query } from './db.js';
 import { can } from './auth.js';
 import { getSetting } from './settings.js';
 import { localDay, round2, chequeToDepositSql } from './balance.js';
-import { ownLocation } from './locationScope.js';
+import { ownLocation, seesCost } from './locationScope.js';
 import { chequesDue } from './vendorCheques.js';
 
 const cheques = (n) => `${n} cheque${n === 1 ? '' : 's'}`;
@@ -27,8 +27,9 @@ export async function remindersFor(req) {
         text: `${cheques(mine.count)} to deposit today (${money(mine.amount)})`, link: '/admin/payments/pending?toDeposit=1',
       });
     }
-    // our cheques to vendors whose date has come and that have not cleared: the money must be in the account
-    const theirs = await chequesDue(ownLocation(req));
+    // our cheques to vendors whose date has come and that have not cleared: the money must be in the
+    // account. Vendor money, so only with "See cost prices" (routes/vendorCheques.js).
+    const theirs = seesCost(req) ? await chequesDue(ownLocation(req)) : { count: 0 };
     if (theirs.count) {
       items.push({
         type: 'vendor_cheques', count: theirs.count, amount: theirs.amount,

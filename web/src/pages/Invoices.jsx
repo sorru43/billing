@@ -104,6 +104,8 @@ export default function Invoices() {
     can('invoices_unpaid') && { value: 'unpaid', label: t('status.unpaid', 'Unpaid') },
     can('invoices_unpaid') && { value: 'partial', label: t('status.partial', 'Partial') },
     can('invoices_paid') && { value: 'paid', label: t('status.paid', 'Paid') },
+    // saved below the minimum price, waiting for an approver
+    can('invoices_unpaid') && { value: 'pending_approval', label: 'Pending approval' },
     // kept for the record; they were unpaid when cancelled
     can('invoices_unpaid') && { value: 'cancelled', label: t('status.cancelled', 'Cancelled') },
     // cheques / wires not cleared yet
@@ -159,7 +161,7 @@ export default function Invoices() {
       return [{ label: inv.accessRequest === 'requested' ? 'Ask again' : 'Request access', icon: <KeyRound size={14} />, onClick: () => requestAccess(inv) }];
     }
     const view = { label: 'View', icon: <Eye size={14} />, onClick: () => navigate(`/admin/invoices/view/${inv.id}`) };
-    if (inv.status === 'cancelled') return [view];
+    if (inv.status === 'cancelled' || inv.status === 'pending_approval') return [view];
     return [
       view,
       { label: 'Email to Customer', icon: <Mail size={14} />, onClick: () => setEmailing(inv) },

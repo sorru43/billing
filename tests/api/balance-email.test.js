@@ -255,22 +255,31 @@ describe('a new bill (REQ-19.02, REQ-19.03)', () => {
     assert.deepEqual(mailsTo(smtp, second.email).map((m) => m.says), ["Today's bill $120.00."]);
   });
 
-  test('an invoice waiting for approval sends nothing and counts nowhere until it is approved', async () => {
-    await loadMailer();
+  test('an invoice waiting for approval sends nothing and counts nowhere until it is approved; a rejected one never does', async () => {
     const { c } = await owing(50);
-    const waiting = expectStatus(await admin.post('/invoices', bill(c, 500)), 201, 'invoice').data;
-    // saved before the approval status existed in the app: put there by hand
-    await srv.db.query(`UPDATE invoices SET status = 'pending_approval' WHERE id = $1`, [waiting.id]);
-    await deliver(srv.db, c);
-    assert.deepEqual((await emailRows(srv.db, c)).map((r) => [r.status, r.last_error]).at(-1), ['skipped', 'Nothing left to tell the customer']);
+    // costs 400, so 300 is below its minimum; the seller may not sell at that price and leaves it for an approver
+    const costly = await fx.product(admin, { name: 'Balance Email Costly', cost: 400, price: 500, quantity: 100 });
+    const seller = await fx.staff(admin, srv.url, { invoices: { create: true }, invoice_prices: { view: true }, customers: { view: true }, products: { view: true } });
+    const held = async () => expectStatus(await seller.post('/invoices', {
+      ...bill(c, 300), items: [{ productId: costly.id, quantity: 1, rate: 300 }], belowMinimum: { pending: true, note: 'Asked for a deal' },
+    }), 201, 'held').data;
+    const decide = async (inv, approve) => {
+      const request = expectStatus(await admin.get('/price-approvals'), 200, 'waiting').data.find((a) => a.documentId === inv.id);
+      expectStatus(await admin.post(`/price-approvals/${request.id}/decide`, { approve, note: approve ? 'Agreed' : 'Too low' }), 200, 'decide');
+    };
 
-    await silent(c, () => mailer.inTx((client) => mailer.queueBalanceEmail(client, c.id, { type: 'bill', invoiceId: waiting.id })));
+    let waiting;
+    await silent(c, async () => { waiting = await held(); });
+    assert.equal(waiting.status, 'pending_approval');
     const paid = await told(c, () => payOnAccount(c, 20));
     assert.equal(paid.says, 'Payment received $20.00. Balance owed $30.00.');
 
-    await srv.db.query(`UPDATE invoices SET status = 'unpaid' WHERE id = $1`, [waiting.id]);
-    const approved = await told(c, () => mailer.inTx((client) => mailer.queueBalanceEmail(client, c.id, { type: 'bill', invoiceId: waiting.id })));
-    assert.equal(approved.says, "Today's bill $500.00. Total owed $530.00.");
+    const approved = await told(c, () => decide(waiting, true));
+    assert.equal(approved.says, "Today's bill $300.00. Total owed $330.00.");
+    amountsOnly(approved, waiting.invoiceNumber);
+
+    await silent(c, async () => decide(await held(), false));
+    assert.equal((await fx.balance(admin, c.id)).balance, 330);
   });
 });
 

@@ -23,7 +23,7 @@ import BarcodeListCard from '../components/BarcodeListCard.jsx';
 import { fileToCsv, downloadProductsTemplate, downloadCustomersTemplate } from '../spreadsheet.js';
 
 export default function ImportExport() {
-  const { can } = useAuth();
+  const { can, seesCost } = useAuth();
   const money = useMoney();
 
   const canProductsView = can('products', 'view') && can('import_export', 'view');
@@ -459,7 +459,7 @@ export default function ImportExport() {
                         <table className="w-full text-xs">
                           <thead className="bg-gray-50 text-gray-600 font-semibold">
                             <tr>
-                              {['Product Name', 'Category', 'Barcode', 'Cost', 'Selling', 'Qty', 'Status'].map((h) => (
+                              {['Product Name', 'Category', 'Barcode', ...(seesCost ? ['Cost'] : []), 'Selling', 'Qty', 'Status'].map((h) => (
                                 <th key={h} className="text-left px-2.5 py-1.5">{h}</th>
                               ))}
                             </tr>
@@ -477,7 +477,7 @@ export default function ImportExport() {
                                 </td>
                                 <td className="px-2.5 py-1.5 text-gray-600">{p.category || 'General'}</td>
                                 <td className="px-2.5 py-1.5 text-gray-500 font-mono text-[11px]">{p.barcode || '—'}</td>
-                                <td className="px-2.5 py-1.5 text-gray-700">{money(p.cost)}</td>
+                                {seesCost && <td className="px-2.5 py-1.5 text-gray-700">{money(p.cost)}</td>}
                                 <td className="px-2.5 py-1.5 font-medium text-purple-700">{money(p.sellingPrice)}</td>
                                 <td className="px-2.5 py-1.5 text-gray-700">{p.quantity}</td>
                                 <td className="px-2.5 py-1.5">
