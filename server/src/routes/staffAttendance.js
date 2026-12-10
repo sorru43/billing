@@ -232,6 +232,19 @@ r.post('/payout', mayPayOut, h(async (req, res) => {
         message: `${s.name} was paid ${pay.overpaidOvertimePay.toFixed(2)} too much overtime on days already paid, and these dates come to no more than that. Pay out more days: it comes off them.`,
       };
     }
+    // a day whose first pay-out was deleted can still carry the overtime another pay-out put right on it;
+    // paying it afresh would lose that, so the correcting pay-out goes first
+    const held = (await client.query(
+      `SELECT e.expense_number, to_char(c.work_day, 'YYYY-MM-DD') AS day FROM staff_day_corrections c JOIN expenses e ON e.id = c.expense_id
+        WHERE c.staff_id = $1 AND c.work_day = ANY($2::date[]) ORDER BY c.work_day, e.expense_number LIMIT 1`,
+      [s.id, pay.days.map((d) => d.day)],
+    )).rows[0];
+    if (held) {
+      return {
+        status: 409,
+        message: `Pay-out ${held.expense_number} put right the overtime of ${held.day} when it was paid before. Delete that pay-out first, then pay these days again.`,
+      };
+    }
     if (pay.total !== b.computedTotal) return { status: 409, message: 'The hours changed since the total was worked out. Check the new total.' };
     const salaries = (await client.query(`SELECT id FROM expense_categories WHERE is_salary ORDER BY created_at LIMIT 1`)).rows[0];
     if (!salaries) return { status: 422, message: 'There is no Salaries category to save the pay-out in' };
@@ -254,8 +267,6 @@ r.post('/payout', mayPayOut, h(async (req, res) => {
       [rows[0].id, s.id, pay.days.map((d) => d.day), pay.days.map((d) => d.minutes), pay.days.map((d) => d.overtimeMinutes),
         Math.round(settings.overtimeAfterHours * 60)],
     );
-    // a day paid anew is paid as it counts now: what an earlier pay-out put right on it is settled
-    await client.query(`DELETE FROM staff_day_corrections WHERE staff_id = $1 AND work_day = ANY($2::date[])`, [s.id, pay.days.map((d) => d.day)]);
     if (pay.correctedDays.length) {
       // kept with the pay-out: deleting it would leave these days with overtime nobody paid for (expenses.js)
       await client.query(
