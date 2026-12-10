@@ -51,8 +51,9 @@ test('Stock by Location: filter the grid, start a pre-filled transfer from a ref
   await page.goto(`${srv.url}/admin/stock`);
   await page.getByRole('link', { name: 'Stock by Location' }).waitFor();
   await page.getByLabel('Category').selectOption({ label: catName });
+  // the grid hides its rows while a later load is under way, so wait for the filtered pair rather than count once
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="stock-row"]').length === 2);
   await row('UI Grid Stocked').waitFor();
-  assert.equal(await page.getByTestId('stock-row').count(), 2);
   assert.deepEqual(await row('UI Grid Stocked').getByTestId('stock-cell').allInnerTexts(), ['9', '2']);
   assert.equal(await row('UI Grid Stocked').getByTestId('stock-total').innerText(), '11');
   assert.match(await row('UI Grid Stocked').getByTestId('stock-cell').last().getAttribute('class'), /amber/, 'two at the warehouse is low');

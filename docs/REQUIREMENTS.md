@@ -205,6 +205,132 @@ Acceptance:
 - Delete on an unpaid or part-paid invoice: refused with "Only a paid invoice can be deleted. Cancel it within 5 minutes of creating it, or record a return."
 - Delete on a paid invoice: the invoice goes, no stock moves, and no stock movement is written.
 
+## 11. Minimum selling price
+
+Source: client feedback point 1 (answers of 7 December 2026, 1a–1i).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-11.01 | The admin sets a margin % per category in the app. A product's minimum selling price is its cost + that %. A category with no margin, or a product with no category, has the cost as its minimum. | M |
+| REQ-11.02 | Permission `sell_below_minimum` ("Sell below minimum price"). Off for every existing role. | M |
+| REQ-11.03 | An invoice line priced below the minimum, by someone without the permission, can't be saved as an ordinary invoice. The screen warns "Below minimum price, needs approval" and offers two ways on: approval on the spot, or saving it as Pending approval. | M |
+| REQ-11.04 | On the spot: a person with the permission (or the admin) signs in on the same screen with their login or approval PIN and types a note; the invoice saves at once and records who approved it. | M |
+| REQ-11.05 | Later: the invoice is saved as **Pending approval** with the staff member's note and appears on the approver's Pending approvals list. Approve (with a note) turns it into an ordinary invoice; Reject (with a note) undoes it. Until approved it takes no payment, adds nothing to what the customer owes and counts in no sales figure. | M |
+| REQ-11.06 | Staff without the cost right see only the warning: the cost and the minimum are never sent to their screen. | M |
+| REQ-11.07 | Anyone with the permission, and the admin, may save below the minimum without asking, but must type a note. Every sale below the minimum is logged (who, when, line, price, minimum, note) and shows in the Sales rule overrides report. | M |
+| REQ-11.08 | Quotations follow the same rule: a quotation line below the minimum needs the permission and a note, an approval on the spot, or Pending approval. | M |
+| REQ-11.09 | The product form shows a yellow warning beside any price level below the minimum. It still saves. | M |
+| REQ-11.10 | Permission `product_cost` ("See cost prices"): cost, minimum and cost values are shown only with it. Existing roles that can view products get it once, so nothing they see today disappears. | M |
+
+## 12. Staff pay
+
+Source: client feedback point 2 (2a–2j).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-12.01 | Each staff member has a pay type, Hourly, Weekly or Monthly, and their own amount: hourly rate, weekly salary or monthly salary. Existing staff are Weekly with their current salary. | M |
+| REQ-12.02 | Pay type and amount are set by the admin or a role with Staff edit. | M |
+| REQ-12.03 | An hourly staff member can have preset daily hours (e.g. 09:00–17:00). | M |
+| REQ-12.04 | Settings → Staff pay: "Daily marking" on or off (off by default). Off: pay is recorded by hand as an expense. | M |
+| REQ-12.05 | With daily marking on, a person with permission `staff_attendance` edit (or the admin) marks each day: Present fills in the preset hours; From and To can be changed; Absent clears the day. | M |
+| REQ-12.06 | A shift whose To is earlier than its From ends the next day. | M |
+| REQ-12.07 | Pay out: pick From–To dates; the app adds up the marked hours × rate (with overtime, breaks and rounding) and shows the total, which can be changed before it is saved as one salary expense for that staff member. A day already paid out can't be paid again. | M |
+| REQ-12.08 | Weekly staff get a salary entry each week as today; Monthly staff get one each month. A switch per staff member ("Automatic salary entries", on by default) stops them. | M |
+| REQ-12.09 | Overtime (Settings): weekly hours before overtime starts and the multiplier. Hours over the threshold within a week are paid at rate × multiplier. | M |
+| REQ-12.10 | Breaks (Settings): on or off; deduct N minutes from a shift longer than H hours; a staff member can have their own break length. | M |
+| REQ-12.11 | Rounding (Settings): off (default), nearest 15 or nearest 30 minutes, applied to each shift. | M |
+
+## 13. Pending payments and post-dated cheques
+
+Source: client feedback point 3 (3a–3f).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-13.01 | An expense can be saved as Not paid with a due date. Not paid expenses show in a Pending tab and are marked paid later with the date and method. | M |
+| REQ-13.02 | Overdue expenses (due date before today, not paid) show on the dashboard. | M |
+| REQ-13.03 | A vendor's Pending tab lists their unpaid and part-paid bills and our cheques to them that have not cleared. | M |
+| REQ-13.04 | A cheque to a vendor carries a cheque date and a status: Pending, Deposited, Cleared or Bounced, each change with its date and who made it. A bounced cheque puts its amount back as owed to the vendor. | M |
+| REQ-13.05 | Customer cheques get the same statuses: Pending, then Deposited, then Cleared or Bounced. A deposited cheque still counts as not yet paid. Bounced puts the amount back as owed (as REQ-1.07). | M |
+| REQ-13.06 | Reminders: "N cheques to deposit today ($X)" for customer cheques dated today or earlier and still Pending; "N cheques ($X) can be deposited today" for our cheques to vendors dated today or earlier and not cleared. | M |
+| REQ-13.07 | The reminders show on the dashboard and as a count on a bell in the top bar, for the admin and roles with Payment clearance view. | M |
+| REQ-13.08 | Dashboard totals: pending expenses, amount owed to vendors, customer cheques waiting. Only the admin and roles with permission `dashboard_money` see them. | M |
+| REQ-13.09 | Cheque statuses are changed by the admin or a role with Payment clearance edit, for customer and vendor cheques alike. | M |
+
+## 14. Search-only invoices and customers for staff
+
+Source: client feedback points 4 and 5 (4a–4c, 5a).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-14.01 | Permission `full_lists` ("See full invoice and customer lists"). The admin and roles with it see both lists as today. Off for every existing role. | M |
+| REQ-14.02 | Without it, the Invoices and Customers pages show a search bar and no list until something is searched. | M |
+| REQ-14.03 | The search matches customer phone, name, address and invoice number, and shows results from 5 characters typed, as a list below the bar. | M |
+| REQ-14.04 | Phone search ignores spaces, brackets, dashes, dots and a leading +1 / 1: "+1 (555) 123-4567", "5551234567" and "15551234567" find the same customer. | M |
+| REQ-14.05 | Locked invoices (those the staff member can't open without approval) appear only through the search; from there they ask for access as today. | M |
+| REQ-14.06 | For staff without `full_lists` the Customers list leaves out the Invoices Total and Paid columns, on screen and in what the server sends. | M |
+
+## 15. Stock count by location
+
+Source: client feedback point 6 (6a–6d) and 10e.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-15.01 | Stock by Location: type the new count for a product at a location; the screen shows the difference before saving. | M |
+| REQ-15.02 | The reason comes from a list the admin edits in Settings (starting list: Count correction, Damaged, Expired, Theft, Other). "Other" needs a note; every count change needs a note. | M |
+| REQ-15.03 | Several products can be scanned or picked into one list and saved together with one Save (a stock take), in one transaction. | M |
+| REQ-15.04 | Only the admin or a role with Stock adjustments create may do it; staff tied to a location count only their own location. | M |
+
+## 16. Low stock per location
+
+Source: client feedback point 7 (7a–7b).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-16.01 | A product is low when it is low at any location (at or under that location's alert level, else the product's). | M |
+| REQ-16.02 | Low-stock lists (the purchase order picker, the Low stock report and the dashboard) show one column per location plus the total. | M |
+| REQ-16.03 | On a purchase order, "Fill up to alert level" fills for the order's deliver-to location. | M |
+
+## 17. Matrix prices on an invoice
+
+Source: client feedback point 8 (8a–8b).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-17.01 | Changing the price of one flavour of a matrix on an invoice offers "Set price for all?". Ticked: every line of that matrix on the invoice takes the price; not ticked: only that line. Product prices don't change. | M |
+| REQ-17.02 | When a different flavour of that matrix is added afterwards, the screen asks "Use the price set for this matrix?". Adding more of the same product doesn't ask. | M |
+
+## 18. Inventory page and two-step transfers
+
+Source: client feedback point 10 (10a–10k).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-18.01 | An Inventory item in the left menu, for the admin and roles with permission `inventory` view. | M |
+| REQ-18.02 | One card per location (plus All locations): number of products, total units, retail value (qty × selling price) and, with the cost right, cost value (qty × cost). Staff tied to a location see only their location's card. | M |
+| REQ-18.03 | A card opens its goods list, with filters: low or out of stock; sort by highest qty or highest value; category, brand or matrix; search by name or SKU, or scan a barcode. | M |
+| REQ-18.04 | From the list: change the qty (REQ-15 rules: right, reason and note), change the price (needs Products edit), and a transfer icon that opens a popup to pick a location and qty. | M |
+| REQ-18.05 | A location is Selling (store) or Warehouse. The admin chooses whether a warehouse may sell. | M |
+| REQ-18.06 | Settings → Inventory "Prices per location", off by default. On: a selling location may have its own price for a product (each price level), falling back to the product price. Invoices and quotations use the price of the location they sell from. Editing a price in a location's goods list edits the price that applies there. | M |
+| REQ-18.07 | Settings → Inventory "Transfers need Dispatched / Received", off by default. Off: transfers move stock at once, as today. | M |
+| REQ-18.08 | On: a transfer is built like a cart (many products and quantities), saved as a draft or straight away Dispatched. Dispatched takes the stock off the sender and notifies the receiving location. | M |
+| REQ-18.09 | The receiver checks the goods against the list and marks it Received with the qty that arrived per line; the stock arrives at the receiver. | M |
+| REQ-18.10 | A short receipt needs a note and is flagged as a discrepancy. The admin resolves it by sending the missing qty back to the sender or writing it off, with a note. | M |
+| REQ-18.11 | After dispatch and before receipt only the admin can cancel, with a note; the stock goes back to the sender. | M |
+| REQ-18.12 | Goods in transit show on the transfer and in the stock history; they count at neither location until received. | M |
+
+## 19. Customer balance email
+
+Source: client feedback point 11 (11a–11f).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| REQ-19.01 | Settings → Email "Send customers their balance by email", off by default; a customer can be opted out on their record. Customers without an email are skipped. | M |
+| REQ-19.02 | After an invoice is saved the customer gets an email after a short delay; a change within that delay sends one email, not two. | M |
+| REQ-19.03 | The email shows amounts only: today's bill, the total owed, a credit balance or a refund. Never an invoice number, products or a PDF. Old balance owed: today's bill and the total owed. No old balance: today's bill. Paid at once: the total, marked Paid. | M |
+| REQ-19.04 | Also sent when the balance changes otherwise: an invoice cancelled, a credit note or return, a refund paid back. | M |
+| REQ-19.05 | Payments: "Payment received $X. Balance owed $Y."; a bounced cheque: "Payment of $X returned. Balance owed $Y." | M |
+| REQ-19.06 | A server setting can send every customer email to one test address instead (demo and staging). Real customer emails on the live site start only on the owner's go. | M |
+
 ## Open questions
 
 From the plan, still to confirm with the client:
@@ -227,3 +353,4 @@ From the plan, still to confirm with the client:
 | 2026-12-04 | REQ-6.13 added at the client's request: approved and rejected quotations no longer stay on the Quotations page. REQ-6.04 changed to match. |
 | 2026-12-04 | REQ-8.10 wording: the one exception to "own stock only", New Transfer showing what the other end holds, written down (Module 8 review). |
 | 2026-12-05 | Section 10 added and REQ-8.05 reworded on the owner's instruction: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". Only a paid invoice is deleted, and that moves no stock; a new unpaid invoice can be cancelled for 5 minutes, which puts its stock back. This replaces "deleting an invoice puts its stock back", written here earlier the same day and never released. |
+| 2026-12-08 | Sections 11–19 added from the client feedback of 7–8 December (points 1–8, 10 and 11; point 9 was REQ-6.13). |

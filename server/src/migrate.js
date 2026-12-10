@@ -947,6 +947,22 @@ BEGIN
     INSERT INTO settings (key, value) VALUES ('location_manager_role', to_jsonb(mgr::text));
   END IF;
 END $$;
+
+-- 2026-12-08: the permission rows of the client changes (DECISIONS "shared choices"). Two of them keep what
+-- existing roles see today: cost prices for roles that view products (never the Location Manager role,
+-- which sees no money), the Inventory page for roles that see stock by location. The rest start off.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_dec8_2026_12_08') THEN
+    INSERT INTO role_permissions (role_id, module_slug, can_view)
+    SELECT role_id, 'product_cost', true FROM role_permissions WHERE module_slug = 'products' AND can_view
+      AND role_id::text IS DISTINCT FROM (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role')
+    ON CONFLICT DO NOTHING;
+    INSERT INTO role_permissions (role_id, module_slug, can_view)
+    SELECT role_id, 'inventory', true FROM role_permissions WHERE module_slug = 'stock_locations' AND can_view
+    ON CONFLICT DO NOTHING;
+    INSERT INTO settings (key, value) VALUES ('perm_dec8_2026_12_08', 'true');
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
