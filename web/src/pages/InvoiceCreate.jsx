@@ -1456,7 +1456,8 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       }
       setErrors(mapped);
       if (onItems && step !== 'items') goStep('items');
-      toast.error(err.message);
+      // with no "Sell from" box to mark (an edit, staff tied to a location) the location's refusal is the message
+      toast.error((!pickLocation && mapped.locationId) || err.message);
     } finally {
       setSaving(false);
     }

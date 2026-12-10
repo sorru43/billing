@@ -1,10 +1,14 @@
-import { Transform } from 'node:stream';
 import nodemailer from 'nodemailer';
 import { getSmtp, getSetting } from './settings.js';
 
 export async function sendMail({ to, subject, text, html, attachments }) {
   const smtp = getSmtp();
   if (!smtp.host || !smtp.user) throw new Error('Email is not configured on the server (SMTP_* in server/.env).');
+  // The server's 354 to DATA is where "was it sent?" stops having an answer. Before it no part of the
+  // message has left, so a lost connection is a plain failure and the email is tried again. After it the
+  // server may have accepted the message and its answer never arrived.
+  let handedOver = false;
+  const quiet = () => {};
   const transport = nodemailer.createTransport({
     host: smtp.host,
     port: smtp.port,
@@ -13,16 +17,18 @@ export async function sendMail({ to, subject, text, html, attachments }) {
     connectionTimeout: 15000,
     greetingTimeout: 15000,
     socketTimeout: 30000,
-  });
-  // Once the whole message has gone down the wire, a lost connection no longer says it was not taken:
-  // the server may have accepted it and its answer never arrived.
-  let handedOver = false;
-  transport.use('stream', (mail, done) => {
-    mail.message.transform(() => new Transform({
-      transform(chunk, encoding, next) { next(null, chunk); },
-      flush(next) { handedOver = true; next(); },
-    }));
-    done();
+    // the server's answers are read for that one line and kept nowhere
+    transactionLog: true,
+    logger: {
+      trace: quiet,
+      debug(entry, line) {
+        if (entry.tnx === 'server' && /^354[ -]/.test(line)) handedOver = true;
+      },
+      info: quiet,
+      warn: quiet,
+      error: quiet,
+      fatal: quiet,
+    },
   });
   const company = await getSetting('company');
   const from = company.companyName ? `"${company.companyName.replace(/"/g, '')}" <${smtp.from}>` : smtp.from;

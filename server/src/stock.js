@@ -176,6 +176,9 @@ export async function setTotalStock(client, { productId, locationId, quantity, r
 // The product and matrix forms never change an existing product's stock: that takes a count with a
 // reason and a note (REQ-8.13, REQ-15.02).
 export const FORM_CHANGE_REFUSED = "Change stock with Adjust stock on the product's stock page";
+// The forms take a quantity below zero only to send back what an edit showed (a product sold before its
+// stock was received). Opening stock is a count of what is on the shelf.
+export const OPENING_BELOW_ZERO = "Opening stock can't be below zero";
 
 // ---- which location ---------------------------------------------------------------------------------
 export async function defaultLocationId(client) {

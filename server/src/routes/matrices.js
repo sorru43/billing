@@ -4,7 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
-import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, unitsElsewhere, elsewhereMessage, onTheWayRefusal } from '../stock.js';
+import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, OPENING_BELOW_ZERO, unitsElsewhere, elsewhereMessage, onTheWayRefusal } from '../stock.js';
 import { stockScope, ownLocation, OWN_ALERT, ownQtySql, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
 // Matrix items: a parent with one or two attributes (e.g. Flavor x Size). Each
@@ -319,6 +319,7 @@ async function handleSave(req, res, id) {
   const hidden = hiddenPrices(req);
   const b = validate(schemaWithout(hidden), req.body, res);
   if (!b) return;
+  if (b.variants.some((v) => !v.id && v.quantity < 0)) return fail(res, 422, OPENING_BELOW_ZERO, { variants: OPENING_BELOW_ZERO });
   if (!(await query(`SELECT 1 FROM categories WHERE id=$1`, [b.category_id])).rowCount)
     return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (b.brand_id && !(await query(`SELECT 1 FROM brands WHERE id=$1`, [b.brand_id])).rowCount)

@@ -5,7 +5,7 @@ import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { toCsv } from '../pdf.js';
 import {
-  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, reorderAnywhereSql, stockPerLocation, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage, onTheWayRefusal,
+  ALERT_SQL, LOCATION_ALERT_SQL, DEFAULT_ALERT, FORM_CHANGE_REFUSED, OPENING_BELOW_ZERO, reorderAnywhereSql, stockPerLocation, setStockAt, setTotalStock, stockAt, receiveLocation, defaultLocationId, unitsElsewhere, elsewhereMessage, onTheWayRefusal,
 } from '../stock.js';
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
@@ -843,6 +843,7 @@ r.post('/', requirePerm('products', 'create'), h(async (req, res) => {
   const hidden = hiddenPrices(req);
   const b = validate(schemaWithout(hidden).extend(openingAt), req.body, res);
   if (!b) return;
+  if (b.quantity < 0) return fail(res, 422, OPENING_BELOW_ZERO, { quantity: OPENING_BELOW_ZERO });
   Object.assign(b, storedPrices(null, hidden));
   if (!(await categoryExists(b.category_id))) return fail(res, 422, 'Invalid category', { category_id: 'Category not found' });
   if (!(await brandExists(b.brand_id))) return fail(res, 422, 'Invalid brand', { brand_id: 'Brand not found' });

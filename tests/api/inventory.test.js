@@ -69,6 +69,27 @@ describe('cards', () => {
     assert.equal(now.ownLocation, null);
   });
 
+  test('the Locations list gives a location the products, units and stock value of its card, also with a count below zero there', async () => {
+    const spot = await location({ name: `Inv Same Figures ${seq}`, type: 'shop' });
+    await product({ price: 10, cost: 2 }, [spot, 5]);
+    const sold = await product({ price: 10, cost: 2 }, [spot, 1]);
+    await settings({ allowOutOfStockSales: true });
+    try {
+      expectStatus(await admin.post('/invoices', {
+        invoiceDate: today(), customerName: 'Inv Walk-in', customerId: null, priceLevel: 'selling', locationId: spot.id,
+        items: [{ productId: sold.id, quantity: 4, rate: 10 }], payment: { isNotPaid: true },
+      }), 201, 'sold below zero');
+    } finally {
+      await settings({ allowOutOfStockSales: false });
+    }
+    const card = (await cards()).of(spot);
+    assert.deepEqual([card.products, card.units, card.costValue], [1, 5, 10], '5 on the shelf; the other is 3 below zero');
+    const listed = expectStatus(await admin.get('/locations', { search: spot.name }), 200, 'locations').data.locations[0];
+    assert.deepEqual([listed.productCount, listed.unitCount, listed.stockValue], [card.products, card.units, card.costValue]);
+    const one = expectStatus(await admin.get(`/locations/${spot.id}`), 200, 'location').data;
+    assert.deepEqual([one.productCount, one.unitCount, one.stockValue], [1, 5, 10]);
+  });
+
   test('a count below zero adds no units and no value', async () => {
     const p = await product({ price: 10, cost: 4 });
     const was = await cards();

@@ -354,6 +354,34 @@ describe('with "Transfers need Dispatched / Received" on', () => {
       assert.match(r.message, /is a draft: discard it instead/);
       assert.deepEqual(await stock(p), [8, 2, 10]);
     });
+
+    test('while the sender is turned off the cancel and the send-back of a short receipt are refused; a write-off still goes through', async () => {
+      const src = await location({ name: `Off Sender ${seq}` });
+      const p = await product(10, src);
+      const onTheWay = await dispatched([[p, 3]], src);
+      const short = await dispatched([[p, 4]], src);
+      expectStatus(await receive(admin, short, [[p, 1]], 'three missing'), 200, 'short receipt');
+      const lost = await dispatched([[p, 2]], src);
+      expectStatus(await receive(admin, lost, [[p, 1]], 'one missing'), 200, 'short receipt');
+      const OFF = `${src.name} is turned off: turn it back on first, so the stock can go back there`;
+      expectStatus(await admin.patch(`/locations/${src.id}/status`, { status: false }), 200, 'turn the sender off');
+      try {
+        const cancel = await admin.post(`/transfers/${onTheWay.id}/cancel`, { reason: 'Sender closed' });
+        assert.deepEqual([cancel.status, cancel.message], [422, OFF]);
+        const back = await admin.post(`/transfers/${short.id}/resolve`, { action: 'return', note: 'Found in the van' });
+        assert.deepEqual([back.status, back.message], [422, OFF]);
+        assert.equal(await statusOf(onTheWay), 'dispatched');
+        assert.equal((await admin.get(`/transfers/${short.id}`)).data.discrepancy, 'open');
+        assert.equal(await at(p, src), 1, 'nothing went back');
+        expectStatus(await admin.post(`/transfers/${lost.id}/resolve`, { action: 'write_off', note: 'Broken' }), 200, 'a write-off moves nothing');
+        assert.equal(await at(p, src), 1);
+      } finally {
+        expectStatus(await admin.patch(`/locations/${src.id}/status`, { status: true }), 200, 'turn the sender on');
+      }
+      expectStatus(await admin.post(`/transfers/${onTheWay.id}/cancel`, { reason: 'Sender closed' }), 200, 'cancel, turned on again');
+      expectStatus(await admin.post(`/transfers/${short.id}/resolve`, { action: 'return', note: 'Found in the van' }), 200, 'send back, turned on again');
+      assert.equal(await at(p, src), 7, '1 + the 3 cancelled + the 3 sent back');
+    });
   });
 
   describe('a product with units on the way', () => {

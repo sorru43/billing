@@ -186,6 +186,66 @@ test('Pay out: the hours and total of the dates picked, a changed amount, then t
   noProblems();
 });
 
+test('Pay out: overtime paid too much on a day already paid shows as its own line and comes off the total', async () => {
+  const ora = expectStatus(await api.post('/staff', {
+    name: 'Ora UI', payType: 'hourly', hourlyRate: 20, shiftFrom: '08:00', shiftTo: '18:00', startDate: '2026-01-01',
+  }), 201, 'hourly staff').data;
+  // Monday to Friday of 6 April, 10 hours each; the Friday is paid as 10 hours of overtime, then Monday becomes Absent
+  for (const day of ['2026-04-06', '2026-04-07', '2026-04-08', '2026-04-09', '2026-04-10']) {
+    expectStatus(await api.put(`/staff-attendance/${ora.id}/${day}`, { present: true }), 200, `mark ${day}`);
+  }
+  expectStatus(await api.post('/staff-attendance/payout', { staffId: ora.id, from: '2026-04-10', to: '2026-04-10', computedTotal: 300, amount: 300, payMethod: 'cash' }), 201, 'pay the Friday');
+  expectStatus(await api.put(`/staff-attendance/${ora.id}/2026-04-06`, { present: false }), 200, 'Monday absent');
+
+  await go('/admin/expenses/hours?day=2026-04-10');
+  await dayRow(page, 'Ora UI').getByRole('button', { name: 'Pay out' }).click();
+  const form = page.getByTestId('pay-out');
+  await form.getByTestId('pay-out-days').waitFor();
+  const line = form.getByTestId('pay-out-overpaid-overtime');
+  assert.match(await line.innerText(), /Overtime premium paid too much on 10\.00 h of days already paid\s+-\$100\.00/);
+  assert.match(await form.getByTestId('pay-out-total').innerText(), /30\.00 h × \$20\.00\s+\$600\.00[\s\S]*Total\s+\$500\.00/);
+  assert.equal(await form.getByLabel('Amount to pay').inputValue(), '500.00');
+  await shot(page, 'staff-pay-06-overtime-paid-too-much');
+  // the Friday alone has nothing left to pay: the deduction waits for a pay-out of that week
+  await form.locator('#po-from').fill('2026-04-10');
+  await form.getByTestId('pay-out-empty').waitFor();
+  assert.match(await form.getByTestId('pay-out-overpaid-later').innerText(), /\$100\.00 of overtime premium was paid too much on days already paid\. It comes off the next pay-out of that week\./);
+  assert.equal(await form.getByRole('button', { name: /^Pay / }).isDisabled(), true);
+  await form.locator('#po-from').fill('2026-04-06');
+  await form.getByTestId('pay-out-days').waitFor();
+  await form.getByRole('button', { name: 'Pay $500.00' }).click();
+  await toast(page, /Ora UI paid out for 3 days \(EXP_\d{6}\)/);
+  await form.waitFor({ state: 'detached' });
+  const e = (await api.get('/expenses', { staff: ora.id })).data.expenses.find((x) => x.amount === 500);
+  assert.equal(e.notes, '30.00 h at 20.00 − overtime premium paid too much on 10.00 h of days already paid = 500.00');
+  noProblems();
+});
+
+test('Pay out: dates that come to no more than the overtime paid too much can not be paid', async () => {
+  const ned = expectStatus(await api.post('/staff', {
+    name: 'Ned UI', payType: 'hourly', hourlyRate: 20, shiftFrom: '08:00', shiftTo: '18:00', startDate: '2026-01-01',
+  }), 201, 'hourly staff').data;
+  for (const day of ['2026-04-06', '2026-04-07', '2026-04-08', '2026-04-09', '2026-04-10']) {
+    expectStatus(await api.put(`/staff-attendance/${ned.id}/${day}`, { present: true }), 200, `mark ${day}`);
+  }
+  expectStatus(await api.post('/staff-attendance/payout', { staffId: ned.id, from: '2026-04-10', to: '2026-04-10', computedTotal: 300, amount: 300, payMethod: 'cash' }), 201, 'pay the Friday');
+  expectStatus(await api.put(`/staff-attendance/${ned.id}/2026-04-06`, { present: false }), 200, 'Monday absent');
+  expectStatus(await api.put(`/staff-attendance/${ned.id}/2026-04-07`, { present: true, from: '08:00', to: '12:00' }), 200, 'a short Tuesday');
+
+  await go('/admin/expenses/hours?day=2026-04-07');
+  await dayRow(page, 'Ned UI').getByRole('button', { name: 'Pay out' }).click();
+  const form = page.getByTestId('pay-out');
+  await form.getByTestId('pay-out-too-little').waitFor();
+  assert.match(await form.getByTestId('pay-out-total').innerText(), /4\.00 h × \$20\.00\s+\$80\.00[\s\S]*-\$100\.00[\s\S]*Total\s+-\$20\.00/);
+  assert.equal(await form.getByLabel('Amount to pay').inputValue(), '');
+  assert.equal(await form.getByRole('button', { name: /^Pay / }).isDisabled(), true);
+  await form.locator('#po-to').fill('2026-04-09');
+  await form.getByTestId('pay-out-too-little').waitFor({ state: 'detached' });
+  assert.match(await form.getByTestId('pay-out-total').innerText(), /Total\s+\$380\.00/);
+  assert.equal(await form.getByRole('button', { name: 'Pay $380.00' }).isDisabled(), false);
+  noProblems();
+});
+
 test('a role that marks hours without Staff view: no rate, no Pay out; without the right: no page', async () => {
   const marker = await fx.staff(api, srv.url, { staff_attendance: { view: true, edit: true } });
   const other = await fx.staff(api, srv.url, { expenses: { view: true } });

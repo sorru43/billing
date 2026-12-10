@@ -408,6 +408,41 @@ describe('who may cancel', () => {
       expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: true }), 200);
     }
   });
+
+  test('an edit that changes a quantity is refused while the invoice\'s location is turned off, as a new invoice is there; other changes save', async () => {
+    const shopB = await location({ name: `Edit Off ${seq++}`, type: 'shop' });
+    const p = await product([[shopB, 10]]);
+    const other = await product([[shopB, 10]]);
+    const cashier = await tied(shopB, BILLING);
+    const inv = await make(sale(p, 4, { locationId: shopB.id }));
+    const edit = (body, api = admin) => api.put(`/invoices/${inv.id}`, body);
+    const editMoves = async () => (await srv.db.query(`SELECT delta FROM stock_movements WHERE reason = 'invoice_edit' AND ref_id = $1`, [inv.id])).rows;
+    expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: false }), 200);
+    try {
+      const fresh = await cashier.post('/invoices', sale(p, 1));
+      assert.deepEqual([fresh.status, fresh.body.errors?.locationId], [422, 'Choose a location that is turned on'], 'a new invoice there');
+      const tries = [
+        ['tied staff, more', sale(p, 9), cashier],
+        ['office staff, more', sale(p, 9), admin],
+        ['office staff, fewer', sale(p, 1), admin],
+        ['another product for the same number', sale(other, 4), admin],
+      ];
+      for (const [what, body, api] of tries) {
+        const r = await edit(body, api);
+        assert.deepEqual([r.status, r.message, r.body.errors], [422, fresh.message, { locationId: 'Choose a location that is turned on' }], what);
+      }
+      assert.deepEqual([await stock(p.id), await stock(other.id)], [{ [shopB.id]: 6 }, { [shopB.id]: 10 }]);
+      assert.deepEqual(await editMoves(), []);
+      const priced = expectStatus(await edit({ ...sale(p, 4), items: [{ productId: p.id, quantity: 4, rate: 12 }], notes: 'New price' }), 200, 'a price and a note').data;
+      assert.deepEqual([priced.total, priced.notes], [48, 'New price']);
+      assert.deepEqual(await stock(p.id), { [shopB.id]: 6 });
+    } finally {
+      expectStatus(await admin.patch(`/locations/${shopB.id}/status`, { status: true }), 200);
+    }
+    expectStatus(await edit(sale(p, 9), cashier), 200, 'turned on again');
+    assert.deepEqual(await stock(p.id), { [shopB.id]: 1 });
+    assert.deepEqual(await mismatches(), []);
+  });
 });
 
 describe('deleting an invoice', () => {

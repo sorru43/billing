@@ -451,6 +451,25 @@ describe('one email for changes close together (REQ-19.02)', () => {
     await deliver(srv.db, c);
   });
 
+  test('a new bill waits the whole delay even when the email was already held to its limit; a later payment does not bring it forward', async () => {
+    const c = (await customer()).data;
+    expectStatus(await admin.post('/invoices', bill(c, 40)), 201, 'invoice');
+    // as if the first change was an hour ago and the email is about to go
+    await srv.db.query(
+      `UPDATE customer_balance_emails SET created_at = now() - interval '1 hour', send_after = now() + interval '700 milliseconds' WHERE customer_id = $1`, [c.id],
+    );
+    const saved = Date.now();
+    expectStatus(await admin.post('/invoices', bill(c, 120)), 201, 'a second bill');
+    const [row] = await emailRows(srv.db, c);
+    assert.ok(row.send_after - saved >= DELAY_SECONDS * 1000 - 100, `the whole delay from the new bill (${row.send_after - saved} ms)`);
+    await payOnAccount(c, 10);
+    const [after] = await emailRows(srv.db, c);
+    assert.equal(after.send_after.getTime(), row.send_after.getTime(), 'the payment leaves the time alone');
+    assert.equal(mailsTo(smtp, c.email).length, 0, 'nothing went meanwhile');
+    await deliver(srv.db, c);
+    assert.deepEqual(mailsTo(smtp, c.email).map((m) => m.says), ["Today's bill $40.00. Today's bill $120.00. Payment received $10.00. Total owed $150.00."]);
+  });
+
   test('a bill and a payment within the delay read as one email, in the order they happened', async () => {
     const { c } = await owing(250);
     const mail = await told(c, async () => {
@@ -570,6 +589,67 @@ describe('sending (REQ-19.02)', () => {
     const next = await told(c, () => payOnAccount(c, 20));
     assert.equal(next.says, 'Payment received $20.00. Balance owed $50.00.');
     assert.match(srv.log(), new RegExp(`balance email ${row.id}: not confirmed by the mail server, not sent again`));
+  });
+
+  test('a connection lost before the mail server asked for the message is an ordinary failure: the email is tried again and arrives once', async () => {
+    for (const command of ['MAIL', 'RCPT', 'DATA']) {
+      const { c } = await owing(120);
+      smtp.dropOn = command;
+      let row;
+      try {
+        await payOnAccount(c, 50);
+        row = await attempt(c, 1);
+      } finally {
+        smtp.dropOn = null;
+      }
+      assert.equal(row.status, 'pending', `lost on ${command}: waits for another try`);
+      assert.doesNotMatch(row.last_error, /may have gone out/);
+      assert.equal(mailsTo(smtp, c.email).length, 1, 'only the first bill reached the mail server');
+      const second = await attempt(c, 2);
+      assert.deepEqual([second.id, second.status, second.last_error], [row.id, 'sent', '']);
+      assert.deepEqual(mailsTo(smtp, c.email).map((m) => m.says).slice(1), ['Payment received $50.00. Balance owed $70.00.']);
+    }
+  });
+
+  test('a new bill joining an email that waits for a retry is not sent with the retry: it waits its own delay, so a cancel sends nothing', async () => {
+    const { c } = await owing(40);
+    smtp.reject = true;
+    let failed;
+    try {
+      await payOnAccount(c, 10);
+      failed = await attempt(c, 1);
+    } finally {
+      smtp.reject = false;
+    }
+    assert.equal(failed.status, 'pending');
+    // the retry is half a second away when the bill is saved
+    await srv.db.query(`UPDATE customer_balance_emails SET send_after = now() + interval '500 milliseconds' WHERE id = $1`, [failed.id]);
+    const saved = Date.now();
+    const inv = expectStatus(await admin.post('/invoices', bill(c, 120)), 201, 'a new bill').data;
+    const joined = (await emailRows(srv.db, c)).at(-1);
+    assert.deepEqual([joined.id, joined.attempts, joined.events.map((x) => x.type)], [failed.id, 1, ['payment', 'bill']]);
+    assert.ok(joined.send_after - saved >= DELAY_SECONDS * 1000 - 100, `the whole delay from the new bill (${joined.send_after - saved} ms)`);
+    await sleep(1000);
+    assert.equal(mailsTo(smtp, c.email).length, 1, 'the retry time passed and nothing went');
+    expectStatus(await admin.post(`/invoices/${inv.id}/cancel`), 200, 'cancel inside its 5 minutes');
+    await deliver(srv.db, c);
+    assert.deepEqual(mailsTo(smtp, c.email).map((m) => m.says), ["Today's bill $40.00.", 'Payment received $10.00. Balance owed $30.00.'], 'the cancelled bill was never mentioned');
+  });
+
+  test('a retry that is further off than the delay keeps its time when a new bill joins it', async () => {
+    const { c } = await owing(40);
+    smtp.reject = true;
+    let failed;
+    try {
+      await payOnAccount(c, 10);
+      failed = await attempt(c, 1);
+    } finally {
+      smtp.reject = false;
+    }
+    expectStatus(await admin.post('/invoices', bill(c, 120)), 201, 'a new bill');
+    const joined = (await emailRows(srv.db, c)).at(-1);
+    assert.equal(joined.send_after.getTime(), failed.send_after.getTime(), 'still 5 minutes after the failed try');
+    await deliver(srv.db, c);
   });
 
   test('a change while a send is failing: its lines join the next email', async () => {

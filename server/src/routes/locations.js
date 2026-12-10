@@ -66,8 +66,8 @@ async function outFor(req) {
 
 const SELECT = `
   SELECT l.*, trim(u.first_name || ' ' || u.last_name) AS manager_name,
-         (SELECT count(*) FROM product_stock s WHERE s.location_id = l.id AND s.quantity <> 0)::int AS product_count,
-         (SELECT coalesce(sum(s.quantity), 0) FROM product_stock s WHERE s.location_id = l.id)::int AS unit_count,
+         (SELECT count(*) FROM product_stock s WHERE s.location_id = l.id AND s.quantity > 0)::int AS product_count,
+         (SELECT coalesce(sum(GREATEST(s.quantity, 0)), 0) FROM product_stock s WHERE s.location_id = l.id)::int AS unit_count,
          (SELECT coalesce(sum(GREATEST(s.quantity, 0) * p.cost), 0) FROM product_stock s JOIN products p ON p.id = s.product_id
            WHERE s.location_id = l.id) AS stock_value
     FROM locations l LEFT JOIN users u ON u.id = l.manager_user_id`;

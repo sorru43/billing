@@ -244,6 +244,23 @@ describe('cancel', () => {
     assert.equal(await at(p, shop), 3);
   });
 
+  test('refused while the sender is turned off: the stock stays where it was moved to', async () => {
+    const src = await location({ name: `Trf Off Sender ${seq}` });
+    const p = await product(10, src);
+    const t = expectStatus(await move(admin, src, shop, [[p, 6]]), 201).data;
+    expectStatus(await admin.patch(`/locations/${src.id}/status`, { status: false }), 200, 'turn the sender off');
+    try {
+      const r = await admin.post(`/transfers/${t.id}/cancel`, { reason: 'Wrong shop' });
+      assert.deepEqual([r.status, r.message], [422, `${src.name} is turned off: turn it back on first, so the stock can go back there`]);
+      assert.deepEqual([await at(p, src), await at(p, shop)], [4, 6]);
+      assert.equal((await admin.get(`/transfers/${t.id}`)).data.status, 'completed');
+    } finally {
+      expectStatus(await admin.patch(`/locations/${src.id}/status`, { status: true }), 200, 'turn the sender on');
+    }
+    expectStatus(await admin.post(`/transfers/${t.id}/cancel`, { reason: 'Wrong shop' }), 200, 'cancel, turned on again');
+    assert.deepEqual([await at(p, src), await at(p, shop)], [10, 0]);
+  });
+
   test('a product deleted since does not block the cancel; the other lines go back', async () => {
     const keep = await product(4, wh);
     const gone = await product(3, wh);

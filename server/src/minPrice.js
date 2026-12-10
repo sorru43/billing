@@ -124,7 +124,10 @@ const TOO_MANY = `Too many wrong tries. Wait ${WINDOW_MINUTES} minutes, or save 
 const TOO_MANY_TODAY = 'Too many wrong tries on this approver today. Save it as Pending approval, or ask another approver.';
 // one answer for a wrong login, a wrong PIN and someone who may not approve: it tells a guesser nothing
 const NOT_APPROVED = "Wrong login or PIN, or that person can't approve a sale below the minimum";
-const DUMMY_HASH = bcrypt.hashSync('not-a-real-secret', 10);
+// Compared for a login or PIN that is not there, at the cost of the real hash on that path (a password 12,
+// a PIN 10), so the answer takes as long either way and its time does not tell whether a login exists.
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('not-a-real-secret', 12);
+const DUMMY_PIN_HASH = bcrypt.hashSync('not-a-real-secret', 10);
 
 // Who a try was aimed at: the approver, or for a login that does not exist what was typed (hashed).
 const targetKey = (target, typed) => (target ? target.id : `?${crypto.createHash('sha256').update(String(typed || '')).digest('hex')}`);
@@ -170,7 +173,7 @@ export async function verifyApprover(req, approver) {
   const tooMany = await countTry(target, byPin ? approver.userId : approver.login, req.user.id);
   if (tooMany) return refuse(429, tooMany);
   const hash = byPin ? target?.approval_pin_hash : target?.password_hash;
-  const good = await bcrypt.compare(byPin ? approver.pin : approver.password, hash || DUMMY_HASH);
+  const good = await bcrypt.compare(byPin ? approver.pin : approver.password, hash || (byPin ? DUMMY_PIN_HASH : DUMMY_PASSWORD_HASH));
   if (!target || !hash || !good || !target.status || !(await mayApprove(target))) return refuse(403, NOT_APPROVED);
   await query(`DELETE FROM approval_attempts WHERE approver_id = $1 AND attempted_by = $2`, [target.id, req.user.id]);
   return { approver: { id: target.id } };

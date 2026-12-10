@@ -459,6 +459,33 @@ describe('pay out', () => {
   });
 });
 
+describe('deleting a staff member with marked days', () => {
+  test('is refused while present days are not paid out; absent days and an empty sheet do not stop it', async () => {
+    await settings();
+    const s = await hourly({ name: 'Owed Hours' });
+    for (const day of ['2026-03-02', '2026-03-03', '2026-03-04']) await present(s, day, '08:00', '16:00');
+    assert.equal((await worked(s, '2026-03-02', '2026-03-08')).total, 480);
+    const r = await admin.del(`/staff/${s.id}`);
+    assert.equal(r.status, 409);
+    assert.equal(r.message, 'Owed Hours has 3 marked days not paid out yet. Pay them out or mark them absent first, or set an end date instead.');
+    assert.equal((await worked(s, '2026-03-02', '2026-03-08')).total, 480, 'the hours are still there');
+    for (const day of ['2026-03-02', '2026-03-03']) expectStatus(await mark(admin, s, day, { present: false }), 200);
+    assert.match((await admin.del(`/staff/${s.id}`)).message, /has 1 marked day not paid out yet/);
+    expectStatus(await mark(admin, s, '2026-03-04', { present: false }), 200);
+    expectStatus(await admin.del(`/staff/${s.id}`), 200, 'only absent days left');
+  });
+
+  test('once the days are paid out the salary entry keeps them from being deleted', async () => {
+    await settings();
+    const s = await hourly({ name: 'Paid Hours' });
+    await present(s, '2026-03-02', '08:00', '16:00');
+    await pay(s, '2026-03-02', '2026-03-02');
+    const r = await admin.del(`/staff/${s.id}`);
+    assert.equal(r.status, 409);
+    assert.match(r.message, /has 1 salary entry/);
+  });
+});
+
 describe('who may mark and pay out', () => {
   let s;
   before(async () => {
@@ -679,6 +706,43 @@ describe('automatic salary entries', () => {
     await runJob();
     assert.deepEqual((await all(s)).map((x) => x.id), [paid.id]);
   });
+
+  test("a pay-out made this week for last week's day does not hold back this week's salary", async () => {
+    await settings();
+    const s = await hourly({ name: 'Late Paid Weekly', startDate: daysAgo(400) });
+    await present(s, daysAgo(7), '09:00', '17:00');
+    const paid = await pay(s, daysAgo(7), daysAgo(7));
+    assert.equal(paid.expenseDate, today(), 'paid today, for a day of last week');
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'weekly', weeklySalary: 700 }), 200, 'to weekly');
+    await runJob();
+    const rows = await all(s);
+    assert.deepEqual(rows.map((x) => x.amount).sort((a, b) => a - b), [160, 700]);
+    assert.equal(rows.find((x) => x.id !== paid.id).status, 'due');
+  });
+
+  test("a pay-out made this month for last month's day does not hold back this month's salary", async () => {
+    await settings();
+    const s = await hourly({ name: 'Late Paid Monthly', startDate: daysAgo(400) });
+    const lastMonth = addDays(monthStart(), -3);
+    await present(s, lastMonth, '09:00', '17:00');
+    const paid = await pay(s, lastMonth, lastMonth);
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'monthly', monthlySalary: 3000 }), 200, 'to monthly');
+    await runJob();
+    const monthly = (await all(s)).filter((x) => x.id !== paid.id);
+    assert.deepEqual(monthly.map((x) => [x.amount, x.periodStart, x.periodEnd]), [[3000, monthStart(), monthEnd()]]);
+  });
+
+  test('a pay-out made earlier for a day of this month still holds the monthly entry back', async () => {
+    await settings();
+    const s = await hourly({ name: 'Paid Before', startDate: daysAgo(400) });
+    await present(s, today(), '09:00', '17:00');
+    const paid = await pay(s, today(), today());
+    // as if it had been paid out last month, ahead of the day
+    await srv.db.query(`UPDATE expenses SET expense_date = $2, paid_date = $2 WHERE id = $1`, [paid.id, addDays(monthStart(), -3)]);
+    expectStatus(await admin.put(`/staff/${s.id}`, { name: s.name, payType: 'monthly', monthlySalary: 3000 }), 200, 'to monthly');
+    await runJob();
+    assert.deepEqual((await all(s)).map((x) => x.id), [paid.id]);
+  });
 });
 
 describe('existing data', () => {
@@ -722,7 +786,7 @@ describe('a week paid out of day order', () => {
     const p = await worked(parts, '2026-03-02', '2026-03-03');
     assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.regularPay], [1440, 0, 480], 'Monday and Tuesday are the first 24 h of the week');
     assert.deepEqual([p.owedOvertimeMinutes, p.owedOvertimePay, p.total], [1200, 200, 680], '20 h of the paid days are overtime now: $10 more an hour');
-    assert.equal(p.owedDays, undefined);
+    assert.equal(p.correctedDays, undefined);
     const second = await pay(parts, '2026-03-02', '2026-03-03');
     assert.equal(first.amount + second.amount, one.amount);
     assert.match(second.notes, /overtime premium on 20\.00 h of days already paid/);
@@ -744,6 +808,157 @@ describe('a week paid out of day order', () => {
     assert.equal(e.amount, 200);
     const rest = await worked(s, '2026-03-02', '2026-03-03');
     assert.deepEqual([rest.owedOvertimeMinutes, rest.total], [0, 480], 'Monday and Tuesday are paid at the plain rate');
+  });
+
+  test('an earlier day changed to Absent after the Friday was paid as overtime: the premium paid too much comes off the next pay-out', async () => {
+    await settings();
+    const s = await hourly();
+    await week(s, '2026-03-02', '08:00', '18:00');
+    const friday = await pay(s, '2026-03-06', '2026-03-06');
+    assert.equal(friday.amount, 300, 'the last 10 of 50 hours, all overtime');
+    expectStatus(await mark(admin, s, '2026-03-02', { present: false }), 200, 'Monday absent');
+    const p = await worked(s, '2026-03-03', '2026-03-05');
+    assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.regularPay], [1800, 0, 600]);
+    assert.deepEqual([p.overpaidOvertimeMinutes, p.overpaidOvertimePay, p.owedOvertimeMinutes, p.total], [600, 100, 0, 500],
+      'the week is 40 h now: the Friday was paid $10 an hour too much');
+    assert.equal((await payOut(admin, s, '2026-03-03', '2026-03-05', { computedTotal: 600, amount: 600 })).status, 409, 'the total without the deduction is refused');
+    const rest = await pay(s, '2026-03-03', '2026-03-05');
+    assert.equal(friday.amount + rest.amount, 800, '40 h × $20');
+    assert.match(rest.notes, /− overtime premium paid too much on 10\.00 h of days already paid = 500\.00/);
+    // it comes off once
+    const after = await worked(s, '2026-03-02', '2026-03-08');
+    assert.deepEqual([after.days.length, after.overpaidOvertimeMinutes, after.total], [0, 0, 0]);
+    const { rows } = await srv.db.query(`SELECT regular_minutes, overtime_minutes FROM staff_days WHERE staff_id = $1 AND work_day = '2026-03-06'`, [s.id]);
+    assert.deepEqual(rows, [{ regular_minutes: 600, overtime_minutes: 0 }], 'the Friday is kept as paid at the plain rate');
+  });
+
+  test('an earlier day made shorter takes back only the overtime that is gone', async () => {
+    await settings();
+    const s = await hourly();
+    await week(s, '2026-03-02', '08:00', '18:00');
+    await pay(s, '2026-03-06', '2026-03-06');
+    await present(s, '2026-03-02', '08:00', '13:00');
+    const p = await worked(s, '2026-03-02', '2026-03-05');
+    assert.deepEqual([p.regularMinutes, p.overpaidOvertimeMinutes, p.overpaidOvertimePay, p.total], [2100, 300, 50, 650], '45 h in the week: 5 of the 10 paid as overtime are plain');
+  });
+
+  test('overtime paid too much is not paid out on its own, and is refused while the dates come to no more than it', async () => {
+    await settings();
+    const s = await hourly();
+    await week(s, '2026-03-02', '08:00', '18:00');
+    await pay(s, '2026-03-06', '2026-03-06');
+    expectStatus(await mark(admin, s, '2026-03-02', { present: false }), 200, 'Monday absent');
+    await present(s, '2026-03-03', '08:00', '12:00');
+    const none = await worked(s, '2026-03-06', '2026-03-06');
+    assert.deepEqual([none.days.length, none.overpaidOvertimePay, none.total], [0, 100, -100]);
+    const empty = await payOut(admin, s, '2026-03-06', '2026-03-06', { computedTotal: -100, amount: 1 });
+    assert.equal(empty.status, 422);
+    assert.match(empty.message, /has no unpaid hours between these dates/);
+    const tuesday = await worked(s, '2026-03-03', '2026-03-03');
+    assert.deepEqual([tuesday.regularPay, tuesday.overpaidOvertimePay, tuesday.total], [80, 100, -20]);
+    const short = await payOut(admin, s, '2026-03-03', '2026-03-03', { computedTotal: -20, amount: 1 });
+    assert.equal(short.status, 422);
+    assert.match(short.message, /was paid 100\.00 too much overtime on days already paid, and these dates come to no more than that\. Pay out more days/);
+    assert.deepEqual(await entries(s).then((x) => x.length), 1, 'nothing saved');
+    const rest = await pay(s, '2026-03-03', '2026-03-05');
+    assert.equal(rest.amount, 380, '24 h × $20 less the $100');
+  });
+});
+
+describe('Settings changed after a pay-out', () => {
+  // Monday to Thursday, 10 hours each, paid with overtime after 40 hours: $800, no overtime
+  const fourDaysPaid = async () => {
+    await settings();
+    const s = await hourly();
+    for (let i = 0; i < 4; i++) await present(s, addDays('2026-03-02', i), '08:00', '18:00');
+    assert.equal((await pay(s, '2026-03-02', '2026-03-05')).amount, 800);
+    return s;
+  };
+
+  test('each paid day keeps its plain and overtime minutes and the overtime line it was paid under; migrating again keeps them', async () => {
+    const s = await hourly();
+    await settings({ roundTo: 30, breakDeduction: true });
+    try {
+      await week(s, '2026-03-02', '08:00', '18:10');
+      await pay(s, '2026-03-02', '2026-03-08');
+    } finally {
+      await settings();
+    }
+    srv.migrate();
+    const { rows } = await srv.db.query(
+      `SELECT regular_minutes, overtime_minutes, overtime_after_minutes FROM staff_days WHERE staff_id = $1 ORDER BY work_day`, [s.id]);
+    // 10 h 10 rounds to 10 h, less the 30-minute break: 9 h 30 a day, 47 h 30 in the week
+    assert.deepEqual(rows.map((d) => [d.regular_minutes, d.overtime_minutes]), [[570, 0], [570, 0], [570, 0], [570, 0], [120, 450]]);
+    assert.deepEqual([...new Set(rows.map((d) => d.overtime_after_minutes))], [2400]);
+  });
+
+  test('overtime lowered to 30 hours bills no premium on the days already paid; the Friday is all overtime', async () => {
+    const s = await fourDaysPaid();
+    await settings({ overtimeAfterHours: 30 });
+    try {
+      await present(s, '2026-03-06', '08:00', '18:00');
+      const p = await worked(s, '2026-03-06', '2026-03-06');
+      assert.deepEqual([p.owedOvertimeMinutes, p.overpaidOvertimeMinutes], [0, 0]);
+      assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.total], [0, 600, 300]);
+      assert.equal((await pay(s, '2026-03-06', '2026-03-06')).amount, 300);
+    } finally {
+      await settings();
+    }
+  });
+
+  test('overtime raised to 45 hours takes nothing back from a Friday paid as overtime', async () => {
+    await settings();
+    const s = await hourly();
+    await week(s, '2026-03-02', '08:00', '18:00');
+    await pay(s, '2026-03-06', '2026-03-06');
+    await settings({ overtimeAfterHours: 45 });
+    try {
+      const p = await worked(s, '2026-03-02', '2026-03-05');
+      assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.overpaidOvertimeMinutes, p.owedOvertimeMinutes, p.total], [2400, 0, 0, 0, 800]);
+    } finally {
+      await settings();
+    }
+  });
+
+  test('a break rule added later leaves the paid days at the hours they were paid for', async () => {
+    const s = await fourDaysPaid();
+    await settings({ breakDeduction: true });
+    try {
+      await present(s, '2026-03-06', '08:00', '18:00');
+      const p = await worked(s, '2026-03-06', '2026-03-06');
+      assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.overtimePay, p.owedOvertimeMinutes, p.total], [0, 570, 285, 0, 285],
+        'the 40 h paid still fill the week: all 9 h 30 of the Friday are overtime');
+    } finally {
+      await settings();
+    }
+  });
+
+  test('a day marked later still brings the premium on the paid days, counted with the line they were paid under', async () => {
+    await settings();
+    const s = await hourly();
+    for (const day of ['2026-03-05', '2026-03-06', '2026-03-07']) await present(s, day, '08:00', '20:00');
+    await pay(s, '2026-03-05', '2026-03-07');
+    await settings({ overtimeAfterHours: 30 });
+    try {
+      for (const day of ['2026-03-02', '2026-03-03']) await present(s, day, '08:00', '20:00');
+      const p = await worked(s, '2026-03-02', '2026-03-03');
+      assert.deepEqual([p.regularMinutes, p.overtimeMinutes, p.owedOvertimeMinutes, p.owedOvertimePay, p.total], [1440, 0, 1200, 200, 680],
+        'the 24 h marked since push 20 h of the paid days past the 40 they were paid under');
+    } finally {
+      await settings();
+    }
+  });
+
+  test('a day paid before its minutes were kept counts as the Settings count it now', async () => {
+    const s = await fourDaysPaid();
+    await srv.db.query(`UPDATE staff_days SET regular_minutes = NULL, overtime_after_minutes = NULL WHERE staff_id = $1`, [s.id]);
+    await settings({ overtimeAfterHours: 30 });
+    try {
+      const p = await worked(s, '2026-03-02', '2026-03-05');
+      assert.deepEqual([p.days.length, p.owedOvertimeMinutes, p.total], [0, 600, 100]);
+    } finally {
+      await settings();
+    }
   });
 });
 

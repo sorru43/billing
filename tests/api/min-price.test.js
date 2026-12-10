@@ -311,6 +311,25 @@ describe('approval on the spot', () => {
     assert.equal((await srv.db.query(`SELECT count(*)::int n FROM invoices WHERE created_by = $1`, [await idOf(fresh)])).rows[0].n, 0, 'nothing was saved');
   });
 
+  test('a login that does not exist takes as long to refuse as a wrong password', async () => {
+    const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const timed = async (a) => {
+      const start = process.hrtime.bigint();
+      const r = await fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Try', approver: a } }));
+      assert.deepEqual([r.status, r.message], [403, NOT_APPROVED], a.login);
+      return Number(process.hrtime.bigint() - start) / 1e6;
+    };
+    const median = (xs) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
+    const wrong = [];
+    const unknown = [];
+    for (let i = 0; i < 3; i++) {
+      wrong.push(await timed({ login: approver.username, password: 'Not-The-Password-1' }));
+      unknown.push(await timed({ login: `nobody-${i}-by-that-name`, password: 'Not-The-Password-1' }));
+    }
+    // a password hash is four times the work of the dummy this once compared: far below 0.6
+    assert.ok(median(unknown) >= median(wrong) * 0.6, `unknown ${median(unknown).toFixed(0)} ms, wrong password ${median(wrong).toFixed(0)} ms`);
+  });
+
   test('an approval PIN: set by the admin or by the approver, kept hashed, 6 to 8 digits; the approvers list gives names only', async () => {
     for (const bad of ['12345', '123456789', '12a456']) assert.equal((await admin.put(`/users/${await idOf(approver)}/approval-pin`, { pin: bad })).status, 422, bad);
     await setPin(approver, '482100');
