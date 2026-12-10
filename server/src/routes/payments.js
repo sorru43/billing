@@ -3,12 +3,12 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, likeEscape, isIsoDate, isoDate, isUuid, BAD_DATE } from '../http.js';
-import { clearPayment, reversePayment, CUSTOMER_METHODS, PAYMENT_STATUSES, round2, localDay } from '../balance.js';
+import { clearPayment, depositPayment, reversePayment, CUSTOMER_METHODS, PAYMENT_STATUSES, WAITING_SQL, isWaiting, chequeToDepositSql, round2, localDay } from '../balance.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
 
 // Payment History: every payment received from customers (customer_payments), newest first, with its
-// clearance status (pending / cleared / bounced / cancelled). View with "Payment History".
-// Pending Payments: cheques / wires waiting for the bank, with Mark Cleared / Mark Bounced
+// clearance status (pending / deposited / cleared / bounced / cancelled). View with "Payment History".
+// Pending Payments: cheques / wires waiting for the bank, with Mark Deposited / Mark Cleared / Mark Bounced
 // ("Payment clearance" view / edit). Taking back a payment that already cleared is admin only.
 const r = Router();
 
@@ -33,7 +33,7 @@ const out = (p) => ({
   bounceReason: p.bounce_reason || '',
   invoiceId: p.invoice_id,
   invoiceNumber: p.invoice_number || null, // null when the invoice is archived / deleted
-  daysPending: p.status === 'pending' ? Math.max(0, Number(p.days_pending) || 0) : null,
+  daysPending: isWaiting(p.status) ? Math.max(0, Number(p.days_pending) || 0) : null,
   recordedBy: [p.first_name, p.last_name].filter(Boolean).join(' ') || p.username || p.email || '',
   createdAt: p.created_at,
 });
@@ -92,9 +92,10 @@ r.get('/', requirePerm('payment_history', 'view'), h(async (req, res) => {
     params,
   )).rows[0];
   const { rows } = await query(`${SELECT} ${where} ORDER BY p.payment_date DESC, p.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  const byStatus = Object.fromEntries(PAYMENT_STATUSES.map((s) => {
-    const x = split.find((t) => t.status === s);
-    return [s, { count: x?.n || 0, amount: round2(x?.amount || 0) }];
+  // deposited cheques count with the pending ones: neither is paid yet
+  const byStatus = Object.fromEntries(['pending', 'cleared', 'bounced', 'cancelled'].map((s) => {
+    const of = split.filter((t) => t.status === s || (s === 'pending' && isWaiting(t.status)));
+    return [s, { count: of.reduce((a, t) => a + t.n, 0), amount: round2(of.reduce((a, t) => a + Number(t.amount), 0)) }];
   }));
   // With no status picked, the total is the money that counts or may count: bounced / cancelled stay out.
   const statusPicked = PAYMENT_STATUSES.includes(req.query.status);
@@ -108,13 +109,18 @@ r.get('/', requirePerm('payment_history', 'view'), h(async (req, res) => {
   });
 }));
 
-// Cheques / wires waiting for the bank, oldest first. ?olderThan=N = pending at least N days.
+// Cheques / wires waiting for the bank (pending or deposited), oldest first. ?olderThan=N = waiting at
+// least N days. ?toDeposit=1 = the cheques of the reminder: still pending and dated today or earlier.
 r.get('/pending', requirePerm('payment_clearance', 'view'), h(async (req, res) => {
   const { limit, page, offset } = paging(req);
   const f = filters(req);
   if (f.error) return fail(res, 422, f.error);
   const { conds, params } = f;
-  conds.push(`p.status = 'pending'`);
+  conds.push(`p.status ${WAITING_SQL}`);
+  if (req.query.toDeposit === '1') {
+    params.push(today());
+    conds.push(chequeToDepositSql('p', `$${params.length}`));
+  }
   const older = parseInt(req.query.olderThan, 10);
   if (Number.isFinite(older) && older > 0) {
     params.push(Math.min(older, 3650));
@@ -170,31 +176,18 @@ const cancelSchema = z.object({ cancelledAt: dateField, reason: z.string().trim(
 
 const fmt = (n) => round2(n).toFixed(2);
 
-// The day a pending cheque was taken to the bank ("Pending (deposited …)"). Blank takes it off again.
-// It changes nothing about what is paid: only Mark Cleared does that.
+// The day a pending cheque was taken to the bank: its status becomes Deposited. Blank takes it back to
+// Pending. It changes nothing about what is paid: only Mark Cleared does that.
 const depositSchema = z.object({ depositedAt: isoDate.or(z.literal('')).or(z.null()).transform((v) => v || null) });
 
 r.post('/:id/deposited', requirePerm('payment_clearance', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Payment not found');
   const b = validate(depositSchema, req.body, res);
   if (!b) return;
-  const result = await tx(async (client) => {
-    const p = (await client.query(`SELECT * FROM customer_payments WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
-    if (!p) return { status: 404, message: 'Payment not found' };
-    if (p.status !== 'pending') return { status: 409, message: `${p.payment_number} is already ${p.status}` };
-    if (b.depositedAt && b.depositedAt > today()) return { status: 422, message: 'The deposit date cannot be in the future', field: true };
-    if (b.depositedAt && b.depositedAt < String(p.payment_date).slice(0, 10)) {
-      return { status: 422, message: 'The deposit date cannot be before the payment was received', field: true };
-    }
-    await client.query(`UPDATE customer_payments SET deposited_at = $1 WHERE id = $2`, [b.depositedAt, p.id]);
-    await client.query(
-      `INSERT INTO payment_status_log (payment_id, from_status, to_status, note, changed_by) VALUES ($1, 'pending', 'pending', $2, $3)`,
-      [p.id, b.depositedAt ? `Deposited ${b.depositedAt}` : 'Deposit date removed', req.user.id],
-    );
-    return { number: p.payment_number };
-  });
-  if (result.status) return fail(res, result.status, result.message, result.field ? { depositedAt: result.message } : undefined);
-  ok(res, { depositedAt: b.depositedAt }, b.depositedAt ? `${result.number}: deposited ${b.depositedAt}` : `${result.number}: deposit date removed`);
+  const r = await tx((client) => depositPayment(client, req.params.id, { depositedAt: b.depositedAt, userId: req.user.id }));
+  if (r.error) return fail(res, r.status, r.error, r.field ? { depositedAt: r.error } : undefined);
+  const number = r.payment.payment_number;
+  ok(res, { depositedAt: b.depositedAt, status: r.payment.status }, b.depositedAt ? `${number}: deposited ${b.depositedAt}` : `${number}: deposit date removed`);
 }));
 
 // What clearing did, in words for the toast.

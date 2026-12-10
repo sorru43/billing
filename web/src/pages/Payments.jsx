@@ -7,7 +7,7 @@ import { MethodOptions, PaymentStatusBadge, methodLabel } from '../components/Pa
 import { usePaymentActions } from '../components/PaymentActions.jsx';
 
 const filterCls = 'border border-gray-300 rounded-md px-3 py-2 bg-white text-gray-950 text-sm focus:outline-none focus:ring-2 focus:ring-purple-600';
-export const STATUS_OPTIONS = ['pending', 'cleared', 'bounced', 'cancelled'];
+export const STATUS_OPTIONS = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'];
 
 // Who paid, linked to the customer when the role may open customers.
 export function PayerCell({ p, canOpenCustomers }) {

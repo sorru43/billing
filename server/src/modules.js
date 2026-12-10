@@ -59,7 +59,7 @@ export const MODULE_GROUPS = [
         slug: 'payment_clearance',
         moduleName: 'Payment clearance (cheque / wire / ACH)',
         actions: ['view', 'edit'],
-        note: 'View: the Pending Payments list. Edit: Mark Cleared / Mark Bounced / Cancel on pending payments.',
+        note: 'View: Pending Payments, Vendor Cheques and the cheque reminders. Edit: Mark Deposited / Cleared / Bounced / Cancel, for customers and vendors.',
       },
       // Without this, staff can open an invoice only right after creating it (until the first print,
       // or 30 minutes) or after an admin approves their request. Only "view" applies.

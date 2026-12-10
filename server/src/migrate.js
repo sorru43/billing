@@ -1032,6 +1032,57 @@ CREATE TABLE IF NOT EXISTS customer_balance_emails (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS customer_balance_emails_pending_idx ON customer_balance_emails(customer_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS customer_balance_emails_due_idx ON customer_balance_emails(send_after) WHERE status = 'pending';
+
+-- 2026-12-08: pending payments and post-dated cheques (REQ-13). An expense saved as not paid carries the
+-- day it is due; the ones already due take their expense date (the pay day of a salary, the due day of a
+-- recurring expense), so nothing turns overdue that was not already past its day.
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS due_date date;
+UPDATE expenses SET due_date = expense_date WHERE status = 'due' AND due_date IS NULL;
+CREATE INDEX IF NOT EXISTS expenses_due_date_idx ON expenses(due_date) WHERE status = 'due';
+
+-- A customer's cheque taken to the bank is 'deposited': a status of its own between pending and cleared
+-- (it was a date noted on a pending payment). It still pays nothing until it clears.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'customer_payments_status_ck' AND pg_get_constraintdef(oid) LIKE '%deposited%') THEN
+    ALTER TABLE customer_payments DROP CONSTRAINT IF EXISTS customer_payments_status_ck;
+    ALTER TABLE customer_payments ADD CONSTRAINT customer_payments_status_ck
+      CHECK (status IN ('pending', 'deposited', 'cleared', 'bounced', 'cancelled'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'deposited_status_2026_12_08') THEN
+    UPDATE customer_payments SET status = 'deposited' WHERE status = 'pending' AND deposited_at IS NOT NULL;
+    INSERT INTO settings (key, value) VALUES ('deposited_status_2026_12_08', 'true');
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS cp_waiting_idx ON customer_payments(status) WHERE status IN ('pending', 'deposited');
+
+-- A cheque we give a vendor has the same statuses: pending, deposited, then cleared or bounced (or
+-- cancelled). It pays its receivings when it is handed over; a bounce takes that back through
+-- vendor_payment_allocations (vendorCheques.js). Every payment saved before this, and every payment that
+-- is not a cheque, counts as cleared.
+ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'cleared';
+ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS cheque_date date;               -- date written on the cheque (post-dated)
+ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS deposited_at date;
+ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS cleared_at date;                -- null on a payment that never waited
+ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS bounced_at date;                -- bounced or cancelled on
+ALTER TABLE vendor_payments ADD COLUMN IF NOT EXISTS bounce_reason text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_payments_status_ck') THEN
+    ALTER TABLE vendor_payments ADD CONSTRAINT vendor_payments_status_ck
+      CHECK (status IN ('pending', 'deposited', 'cleared', 'bounced', 'cancelled'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS vp_waiting_idx ON vendor_payments(status) WHERE status IN ('pending', 'deposited');
+CREATE TABLE IF NOT EXISTS vendor_payment_status_log (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id  uuid NOT NULL REFERENCES vendor_payments(id) ON DELETE CASCADE,
+  from_status text NOT NULL,
+  to_status   text NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  changed_on  date,                                     -- the day typed for the change
+  changed_by  uuid REFERENCES users(id) ON DELETE SET NULL,
+  changed_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS vpsl_payment_idx ON vendor_payment_status_log(payment_id);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

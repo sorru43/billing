@@ -21,6 +21,7 @@ import PurchaseOrders from './pages/PurchaseOrders.jsx';
 import PurchaseOrderCreate from './pages/PurchaseOrderCreate.jsx';
 import PurchaseOrderView from './pages/PurchaseOrderView.jsx';
 import Vendors from './pages/Vendors.jsx';
+import VendorCheques from './pages/VendorCheques.jsx';
 import Receivings from './pages/Receivings.jsx';
 import ReceivingCreate from './pages/ReceivingCreate.jsx';
 import ReceivingView from './pages/ReceivingView.jsx';
@@ -178,6 +179,7 @@ export default function App() {
               <Route path="expenses/categories" element={g('expenses', <ExpenseCategories />)} />
               <Route path="payments" element={g('payment_history', <Payments />)} />
               <Route path="payments/pending" element={g('payment_clearance', <PendingPayments />)} />
+              <Route path="vendor-cheques" element={g('payment_clearance', <VendorCheques />)} />
               <Route
                 path="import-export"
                 element={

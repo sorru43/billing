@@ -5,9 +5,11 @@ import { visibleStatuses } from '../invoiceAccess.js';
 import { h, ok } from '../http.js';
 import { ALERT_SQL, LOCATION_ALERT_SQL } from '../stock.js';
 import { salesRules } from '../rules.js';
-import { localDay } from '../balance.js';
+import { localDay, WAITING_SQL } from '../balance.js';
 import { stockScope, seesPrices, ownLocation, stockedAtSql } from '../locationScope.js';
 import { seesFullLists } from '../listSearch.js';
+import { seesSalaries, NOT_SALARY_SQL } from '../expenses.js';
+import { remindersFor } from '../reminders.js';
 
 const r = Router();
 
@@ -75,7 +77,43 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
   if (can(req, 'payment_clearance', 'view')) {
     data.pendingPayments = await one(`SELECT count(*)::int count, coalesce(sum(amount), 0) AS amount,
         count(*) FILTER (WHERE payment_method IN ('check', 'cheque'))::int cheques
-      FROM customer_payments WHERE status = 'pending'`);
+      FROM customer_payments WHERE status ${WAITING_SQL}`);
+  }
+  // Cheques to take to the bank today and our cheques vendors may bank today (also on the bell).
+  data.reminders = await remindersFor(req);
+  // Expenses not paid by their due date (REQ-13.02). Salary entries only with Staff view, as in the list.
+  const salaries = seesSalaries(req) ? '' : ` AND ${NOT_SALARY_SQL}`;
+  if (can(req, 'expenses', 'view')) {
+    const o = (await query(
+      `SELECT count(*)::int AS count, coalesce(sum(e.amount), 0) AS amount FROM expenses e WHERE e.status = 'due' AND e.due_date < $1::date${salaries}`,
+      [localDay()],
+    )).rows[0];
+    data.overdueExpenses = { count: o.count, amount: Number(o.amount) };
+  }
+  // The money totals (REQ-13.08): what is waiting to go out and to come in. Staff tied to a location get
+  // what their location owes vendors, as on the Vendors page (no credit: that is the office's).
+  if (can(req, 'dashboard_money', 'view')) {
+    const own = ownLocation(req);
+    const e = (await query(
+      `SELECT count(*)::int AS count, coalesce(sum(e.amount), 0) AS amount FROM expenses e WHERE e.status = 'due'${salaries}`,
+    )).rows[0];
+    const v = (await query(
+      `SELECT count(*) FILTER (WHERE t.owed > 0)::int AS vendors, coalesce(sum(t.owed), 0) AS amount
+         FROM (SELECT greatest(0, sum(greatest(0, x.total - coalesce(x.paid_amount, 0))) - ${own ? '0' : 'coalesce(max(v.credit_balance), 0)'}) AS owed
+                 FROM receivings x LEFT JOIN vendors v ON v.id = x.vendor_id
+                WHERE x.status <> 'paid' ${own ? 'AND x.location_id = $1' : ''}
+                GROUP BY coalesce(x.vendor_id, x.id)) t`,
+      own ? [own] : [],
+    )).rows[0];
+    const c = (await query(
+      `SELECT count(*)::int AS count, coalesce(sum(amount), 0) AS amount FROM customer_payments
+        WHERE status ${WAITING_SQL} AND payment_method IN ('check', 'cheque')`,
+    )).rows[0];
+    data.money = {
+      pendingExpenses: { count: e.count, amount: Number(e.amount) },
+      owedToVendors: { vendors: v.vendors, amount: Number(v.amount) },
+      customerCheques: { count: c.count, amount: Number(c.amount) },
+    };
   }
   // Customer licences running out (or already out) within Settings → Sales Rules → expiry warning days.
   // One row per customer and licence type, judged by the newest licence of that type the customer holds

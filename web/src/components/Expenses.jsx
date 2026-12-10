@@ -6,8 +6,9 @@ import { LocationSelect, useLocationOptions } from './Locations.jsx';
 import { BANK_ACCOUNT, BANK_TYPE_ERROR, VENDOR_METHODS, MethodButtons } from './PaymentMethods.jsx';
 import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls } from './ui.jsx';
 
-// Expenses (Module 2, server routes/expenses.js): money going out, Fixed or Variable, paid or due, with how
-// it was paid (the Pay Vendor methods) and an optional bill / receipt.
+// Expenses (Module 2, server routes/expenses.js): money going out, Fixed or Variable, paid or not paid yet
+// (due, with the day it should be paid by), with how it was paid (the Pay Vendor methods) and an optional
+// bill / receipt.
 
 export const today = () => new Date().toLocaleDateString('en-CA');
 export const methodName = (id) => VENDOR_METHODS.find((m) => m.id === id)?.label || (id ? id : '');
@@ -26,8 +27,10 @@ const STATUS = {
   paid: 'bg-green-100 text-green-800',
   cancelled: 'bg-gray-100 text-gray-500 line-through',
 };
-export function ExpenseStatus({ status }) {
-  return <span className={`inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium capitalize ${STATUS[status] || ''}`} data-testid="expense-status">{status}</span>;
+// A due expense past its due date reads "overdue".
+export function ExpenseStatus({ status, overdue = false }) {
+  const cls = overdue ? 'bg-red-100 text-red-700' : STATUS[status] || '';
+  return <span className={`inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium capitalize ${cls}`} data-testid="expense-status">{overdue ? 'overdue' : status}</span>;
 }
 
 // The expense categories (for forms and filters).
@@ -55,7 +58,10 @@ export async function uploadReceipt(expenseId, file) {
   return json;
 }
 
-const EMPTY = { categoryId: '', title: '', payee: '', amount: '', expenseDate: '', status: 'paid', paidDate: '', payMethod: 'cash', reference: '', notes: '', staffId: '', locationId: '' };
+const EMPTY = {
+  categoryId: '', title: '', payee: '', amount: '', expenseDate: '', status: 'paid', dueDate: '', paidDate: '', payMethod: 'cash', reference: '', notes: '', staffId: '',
+  locationId: '',
+};
 
 // Add or edit an expense. `expense`: null (closed), {} (new) or the expense to edit. `onSaved(expense)`.
 export function ExpenseFormModal({ expense, onClose, onSaved }) {
@@ -75,7 +81,7 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
     setF(editing
       ? {
         categoryId: expense.categoryId, title: expense.title, payee: expense.payee, amount: String(expense.amount), expenseDate: expense.expenseDate,
-        status: expense.status === 'paid' ? 'paid' : 'due', paidDate: expense.paidDate || '', payMethod: expense.payMethod || 'cash',
+        status: expense.status === 'paid' ? 'paid' : 'due', dueDate: expense.dueDate || '', paidDate: expense.paidDate || '', payMethod: expense.payMethod || 'cash',
         reference: expense.reference, notes: expense.notes, staffId: expense.staffId || '', locationId: expense.locationId || '',
       }
       : { ...EMPTY, expenseDate: today(), paidDate: today() });
@@ -96,7 +102,8 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
     setSaving(true);
     setErrors({});
     try {
-      const body = { ...f, payMethod: f.status === 'paid' ? f.payMethod : f.payMethod === BANK_ACCOUNT ? '' : f.payMethod, staffId: cat?.isSalary ? f.staffId || null : null };
+      // a not-paid expense with no due date typed is due on its own date
+      const body = { ...f, dueDate: f.status === 'due' ? f.dueDate || f.expenseDate : '', payMethod: f.status === 'paid' ? f.payMethod : f.payMethod === BANK_ACCOUNT ? '' : f.payMethod, staffId: cat?.isSalary ? f.staffId || null : null };
       const r = editing ? await api.put(`/expenses/${expense.id}`, body) : await api.post('/expenses', body);
       if (file) {
         try {
@@ -167,13 +174,21 @@ export function ExpenseFormModal({ expense, onClose, onSaved }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-4" role="radiogroup" aria-label="Expense status">
-          {[['paid', 'Paid'], ['due', 'Due (not paid yet)']].map(([v, l]) => (
+          {[['paid', 'Paid'], ['due', 'Not paid']].map(([v, l]) => (
             <label key={v} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
               <input type="radio" name="ex-status" checked={f.status === v} onChange={() => setF((x) => ({ ...x, status: v }))} className="h-4 w-4 accent-purple-600" />
               {l}
             </label>
           ))}
         </div>
+        {f.status === 'due' && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 sm:w-1/2">
+            <Field label="Due date" htmlFor="ex-due" error={errors.dueDate}>
+              <DateInput id="ex-due" value={f.dueDate || f.expenseDate} onChange={setDay('dueDate')} className={inputCls} />
+            </Field>
+            <p className="mt-1 text-[11px] text-gray-500">It stays under Pending until it is paid, and shows as overdue after this day.</p>
+          </div>
+        )}
         {f.status === 'paid' && (
           <div className="space-y-3 rounded-lg border border-gray-200 p-3">
             <MethodButtons methods={VENDOR_METHODS} value={f.payMethod} onChange={(m) => setF((x) => ({ ...x, payMethod: m }))} />
