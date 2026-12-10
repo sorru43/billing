@@ -9,6 +9,7 @@ import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMet
 import { resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
 import { WatermarkArt, resetWatermarkSettings, watermarkCapped } from '../components/Watermark.jsx';
 import { LicenceTypesSettings } from '../components/Licences.jsx';
+import { StaffPaySettings } from '../components/StaffPay.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -101,6 +102,7 @@ export function CompanySettings() {
       <LicenceTypesSettings editable={editable} />
       <QuotationSettings editable={editable} />
       <ExpenseSettings editable={editable} />
+      <StaffPaySettings editable={editable} />
       <PrintSettings editable={editable} />
       <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
@@ -405,7 +407,7 @@ function ExpenseSettings({ editable }) {
   return (
     <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="expense-settings">
       <h3 className="text-xl font-bold text-gray-950 mb-1">Expenses</h3>
-      <p className="text-sm text-gray-500 mb-4">Each active staff member's weekly salary becomes a Due expense once a week, on the pay day.</p>
+      <p className="text-sm text-gray-500 mb-4">Each active weekly staff member's salary becomes a Due expense once a week, on the pay day; a monthly one's on the last day of the month.</p>
       {s === null ? (
         <Loader className="h-16" />
       ) : (

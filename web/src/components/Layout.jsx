@@ -67,6 +67,7 @@ const MENU = [
     children: [
       { to: '/admin/expenses', end: true, key: 'nav.expense_list', title: 'Expenses', slug: 'expenses' },
       { to: '/admin/expenses/staff', key: 'nav.staff', title: 'Staff & Salaries', slug: 'staff' },
+      { to: '/admin/expenses/hours', key: 'nav.staff_hours', title: 'Staff Hours', slug: 'staff_attendance' },
       { to: '/admin/expenses/recurring', key: 'nav.recurring', title: 'Recurring', slug: 'expenses' },
       { to: '/admin/expenses/categories', key: 'nav.expense_categories', title: 'Categories', slug: 'expenses' },
     ],
