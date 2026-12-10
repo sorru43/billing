@@ -1,9 +1,12 @@
 // A tiny SMTP server for tests that read the mail the app sends: it accepts everything and keeps each
 // raw message. Start the app with smtpEnv(smtp) so it sends here.
+// For a send that fails: set `reject` on what fakeSmtp() returns and every message is refused (451) until
+// it is cleared. `gate`: a promise the server waits for before it answers a message, to hold a send open.
 import net from 'node:net';
 
 export function fakeSmtp() {
   const mails = [];
+  const box = { mails, reject: false, gate: null };
   const server = net.createServer((sock) => {
     sock.setEncoding('utf8');
     let buf = '';
@@ -29,6 +32,7 @@ export function fakeSmtp() {
         if (cmd === 'EHLO') sock.write('250-qa\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n');
         else if (cmd === 'HELO') sock.write('250 qa\r\n');
         else if (cmd === 'AUTH') sock.write('235 2.7.0 OK\r\n');
+        else if (cmd === 'MAIL') Promise.resolve(box.gate).then(() => sock.write(box.reject ? '451 4.3.0 try again later\r\n' : '250 OK\r\n'));
         else if (cmd === 'DATA') { inData = true; sock.write('354 go\r\n'); }
         else if (cmd === 'QUIT') { sock.write('221 bye\r\n'); sock.end(); }
         else sock.write('250 OK\r\n');
@@ -36,7 +40,7 @@ export function fakeSmtp() {
     });
     sock.on('error', () => {});
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, mails, port: server.address().port })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(Object.assign(box, { server, port: server.address().port }))));
 }
 
 export const smtpEnv = (smtp) => ({

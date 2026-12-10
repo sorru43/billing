@@ -10,6 +10,7 @@ import { ITEM_COST_SQL, basisSql, followCost } from '../customerPrices.js';
 import { visibleStatuses } from '../invoiceAccess.js';
 import { seesPrices } from '../locationScope.js';
 import { seesFullLists, mustSearchMore, phoneMatchSql, SEARCH_ONLY } from '../listSearch.js';
+import { queueBalanceEmail } from '../balanceEmail.js';
 
 const r = Router();
 
@@ -29,6 +30,8 @@ const fields = {
   // Credit limit (rules.js): set only by admins and roles with "Customer credit limit" edit.
   creditLimitType: z.enum(CREDIT_LIMIT_TYPES, { message: 'Credit limit must be none, invoice count or amount' }).optional(),
   creditLimitValue: z.coerce.number().min(0).max(1e11).optional().or(z.null()),
+  // false: opted out of balance emails (balanceEmail.js). Left as it is when not sent.
+  balanceEmails: z.boolean().optional(),
 };
 const schema = z.object(fields);
 
@@ -49,6 +52,7 @@ const out = (c) => ({
   id: c.id, name: c.name, company: c.company, email: c.email, phone: c.phone, address: c.address,
   taxNumber: c.tax_number, priceLevel: c.price_level, notes: c.notes, status: c.status, createdAt: c.created_at,
   creditLimitType: c.credit_limit_type || 'none', creditLimitValue: c.credit_limit_value == null ? null : Number(c.credit_limit_value),
+  balanceEmails: c.balance_emails !== false,
 });
 
 // Combined invoice totals per customer. Credit returns reduce what the customer owes; a cancelled
@@ -453,10 +457,14 @@ r.post('/:id/payments', noMoney, h(async (req, res) => {
   const b = validate(paymentSchema, req.body, res);
   if (!b) return;
   // A cheque / wire is saved as pending and settles nothing until it is marked cleared.
-  const result = await tx((client) => receiveCustomerPayment(client, {
-    customerId: req.params.id, amount: b.amount, method: normalizeMethod(b.paymentMethod), date: b.paymentDate,
-    reference: b.reference, notes: b.notes, userId: req.user?.id, invoiceId: b.invoiceId, bankName: b.bankName, chequeDate: b.chequeDate,
-  }));
+  const result = await tx(async (client) => {
+    const paid = await receiveCustomerPayment(client, {
+      customerId: req.params.id, amount: b.amount, method: normalizeMethod(b.paymentMethod), date: b.paymentDate,
+      reference: b.reference, notes: b.notes, userId: req.user?.id, invoiceId: b.invoiceId, bankName: b.bankName, chequeDate: b.chequeDate,
+    });
+    if (!paid.error) await queueBalanceEmail(client, req.params.id, { type: 'payment', paymentId: paid.payment.id, amount: b.amount });
+    return paid;
+  });
   if (result.error) return fail(res, result.status || 400, result.error);
   ok(res, {
     payment: result.payment,
@@ -474,9 +482,10 @@ r.post('/', requirePerm('customers', 'create'), h(async (req, res) => {
   if (limit.error) return fail(res, 422, limit.error, { creditLimitValue: limit.error });
   try {
     const { rows } = await query(
-      `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status, credit_limit_type, credit_limit_value)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, limit.type, limit.value],
+      `INSERT INTO customers (name, company, email, phone, address, tax_number, price_level, notes, status, credit_limit_type, credit_limit_value,
+                              balance_emails)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, limit.type, limit.value, b.balanceEmails !== false],
     );
     ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])), 'Customer created', 201);
   } catch (e) {
@@ -496,9 +505,11 @@ r.put('/:id', requirePerm('customers', 'edit'), h(async (req, res) => {
     const { rows } = await query(
       `UPDATE customers SET name=$1, company=$2, email=$3, phone=$4, address=$5, tax_number=$6, price_level=$7, notes=$8, status=$9, updated_at=now(),
               credit_limit_type = COALESCE($11, credit_limit_type),
-              credit_limit_value = CASE WHEN $11::text IS NULL THEN credit_limit_value ELSE $12::numeric END
+              credit_limit_value = CASE WHEN $11::text IS NULL THEN credit_limit_value ELSE $12::numeric END,
+              balance_emails = COALESCE($13, balance_emails)
         WHERE id=$10 RETURNING *`,
-      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id, limit ? limit.type : null, limit ? limit.value : null],
+      [b.name, b.company, b.email, b.phone, b.address, b.taxNumber, b.priceLevel, b.notes, b.status, req.params.id, limit ? limit.type : null, limit ? limit.value : null,
+        b.balanceEmails ?? null],
     );
     if (!rows.length) return fail(res, 404, 'Customer not found');
     ok(res, seesPrices(req) ? out(rows[0]) : withoutCredit(out(rows[0])), 'Customer updated');

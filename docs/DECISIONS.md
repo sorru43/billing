@@ -83,6 +83,49 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **Existing roles** start without the right (REQ-14.01), so after the deploy every staff role is search-only until the admin ticks it.
 
+## 2026-12-08 · Customer balance email (REQ-19.01 to 19.06)
+
+**Asked for** in the client's point 11: an automatic email to the customer when they are billed, when their balance changes (a cancel, a credit note or return, a refund) and for payments ("Payment received $X. Balance owed $Y.", "Payment of $X returned. Balance owed $Y."), amounts only, after a short delay, with a switch for the shop and an opt-out per customer.
+
+**Off until turned on.** Settings → Email, "Send customers their balance by email" (`settings.email.customerBalanceEmails`), read with Settings view and changed with Settings edit; staff tied to a location never change settings. The opt-out is the "Balance emails" switch on the customer form (`customers.balance_emails`, on by default), saved by whoever may add or edit customers; a save that does not send the field leaves it as it is, so the import and older screens change nothing. No new permission. A customer without an email, an opted-out one and a walk-in get nothing: no row is written for them.
+
+**The delay is 2 minutes** (`BALANCE_EMAIL_DELAY_SECONDS`, 120 by default). Each change puts the send off by the delay again, so a bill fixed at 1:50 does not go at 2:00 with a second email at 3:50; but never more than five delays (10 minutes) after the first change, so changes that keep coming cannot hold an email back for ever. The job looks every 30 seconds, so an email goes 2 to 2½ minutes after the last change. Rejected: a delay set in Settings, since nobody asked to change it and a wrong value sends two emails per fix.
+
+**An outbox, not a send in the request.** The change writes a row in `customer_balance_emails` in its own transaction (`queueBalanceEmail(db, customerId, event)` in `balanceEmail.js`, one call per hook), so the row exists exactly when the change does and saving never waits for the mail server. One row per customer waits at a time (a unique index on waiting rows). A failure to write the row is logged and the sale, payment or return still saves: an email is never a reason to refuse a bill.
+
+**What is worked out when.** The amounts owed, and a bill's own total and whether it is paid, are read when the email is sent, so a fix within the delay shows as the fixed amount. A payment's, return's or cancelled bill's own amount is kept from the moment it happened.
+
+**Changes close together read as one email**, one short sentence per change in the order they happened, then one closing line with the balance: "Today's bill $120.00. Payment received $50.00. Total owed $320.00." A mistake undone within the delay says nothing at all: a new bill cancelled before its email went, or a payment entered and cancelled, takes its line out again, and a row left with no lines is removed. A bill edited before its email went shows only as the bill at its new amount.
+
+**The wording.**
+
+| Change | Email |
+|---|---|
+| New bill, nothing else owed | "Today's bill $120.00." |
+| New bill, an old balance owed (or part paid, or part covered by credit) | "Today's bill $120.00. Total owed $370.00." |
+| New bill paid at once | "Today's bill $120.00. Paid." and nothing else, as asked ("just say the invoice total, marked Paid"), even when an older balance is still owed |
+| Bill edited after its email went, total changed | "Your bill was changed to $80.00. Total owed $80.00." |
+| Bill cancelled after its email went | "A bill of $120.00 was cancelled. Balance owed $250.00." |
+| Credit note / return taken off what is owed | "Credit for returned goods $30.00. Balance owed $70.00." |
+| Refund paid back | "Refund paid back $30.00. Balance owed $0.00." |
+| Payment recorded | "Payment received $50.00. Balance owed $70.00." |
+| Bounced cheque | "Payment of $50.00 returned. Balance owed $120.00.", with "A charge of $25.00 was added." before the balance when a bounce charge was added |
+| Payment cancelled, or an invoice marked unpaid | "Payment of $50.00 reversed. Balance owed $120.00." |
+
+The closing line is "Credit balance $60.25." when the customer is in credit, and says "Total owed" in an email that carries a bill, "Balance owed" otherwise. The subject is "Your balance with <company name>" for every email, the sender is the company name from Settings, and the body is "Hello <customer name>," the sentences, and the company name, as plain text and as simple HTML. No invoice, return or payment number, no product, no attachment. An edit that leaves the total alone (notes, a date) sends nothing. An invoice moved to another customer by an edit reads as cancelled for the first and as a new bill for the second.
+
+**A cheque waiting to clear counts as received in the email.** The customer handed it over, so "Payment received $50.00. Balance owed $70.00." takes it off, and a bill paid at once by cheque says "Paid."; the bounce then reads "Payment of $50.00 returned. Balance owed $120.00.", as the client wrote it. Clearing the cheque sends nothing, since nothing the customer was told has changed. The app's own balance still counts the cheque only once it clears (REQ-1.01), so between the two the email is lower than the customer page by the cheques waiting. Rejected: the app's figure in the email, which would say "Payment received $50.00. Balance owed $120.00." and need a third email when the cheque clears. A cheque for more than is owed reads "Balance owed $0.00." while it waits; the credit it leaves shows in the customer's next email. Any payment status other than cleared, bounced or cancelled counts as waiting, so the Deposited status (REQ-13.05) needs no change here.
+
+**"Cancelled with or without credit on the account."** An invoice can be cancelled only while nothing is paid on it (REQ-10.04), and credit on the account pays an open invoice at once, so a cancel never leaves credit today. The closing line handles both anyway: it says the credit balance whenever the customer is in credit.
+
+**Pending approval.** An invoice with status `pending_approval` (REQ-11.05) queues nothing, is left out of an email already waiting, and counts in no balance, since the balance reads only unpaid and part-paid invoices. The approval calls `queueBalanceEmail(client, customerId, { type: 'bill', invoiceId })`, and the customer then gets it as a new bill. The guard is inside `balanceEmail.js`, so the invoice routes need no change for it.
+
+**Sending.** The job takes one due row at a time with `FOR UPDATE SKIP LOCKED` and marks it `sending` before it speaks to the mail server, so two server processes never send the same row and no lock is held while the mail goes; a change saved meanwhile starts the customer's next row. A send that fails is tried again after 5 minutes and after 30, then marked `failed` (three tries in all); if a newer row for the customer is already waiting, the failed one's lines join it instead of going back in the queue. A row found `sending` for more than 10 minutes was cut off by a server stop: it may have gone out, so it is marked failed and not sent again. Rejected: sending it again, since a customer told twice about a payment reads it as two payments. If the switch is turned off, or the customer opted out, while a row waits, it is marked `skipped`. Rows are kept after sending (status, tries, the address, subject and text sent) as the record of what each customer was told.
+
+**The test address (REQ-19.06).** With `CUSTOMER_EMAIL_TO` set in the server's environment every balance email goes to that address; the customer's own address is kept in the row (`recipient`, beside `sent_to`) and appears neither in the email nor in the server log, which names only the row's id and the try. Settings → Email says so on such a server ("On this server every customer email goes to … instead of the customer."). The manual "Email" button on an invoice is not covered: staff type that address themselves.
+
+**Not built.** A screen listing the emails sent or failed (they are in `customer_balance_emails` and failures in the server log), and a clean-up of old rows.
+
 ## 2026-12-05 · Invoice delete and cancel (REQ-10.01 to 10.08)
 
 **Asked for** by the owner: "paid invoice (only can return) not cancel, cancel option only for new invoices for 5 minutes (by mistake in case)" and "only paid deleted will not return any inventory". This replaces "Deleting an invoice puts its stock back", decided earlier at Module 8 close-out and never released.

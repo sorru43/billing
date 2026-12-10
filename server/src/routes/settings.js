@@ -19,6 +19,8 @@ import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../pri
 import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
 import { staffPaySettings, ROUND_TO } from '../staffPay.js';
+import { balanceEmailSettings } from '../balanceEmail.js';
+import { config } from '../config.js';
 
 const r = Router();
 // Settings decide what everyone may see or do (the see-every-location switch among them): staff tied to a
@@ -215,6 +217,21 @@ r.put('/staff-pay', requirePerm('settings', 'edit'), h(async (req, res) => {
   const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
   await setSetting('staff_pay', { ...(await staffPaySettings()), ...given });
   ok(res, await staffPaySettings(), 'Staff pay settings saved');
+}));
+
+// Email (REQ-19): whether customers are sent their balance when it changes (balanceEmail.js). Off until
+// turned on. testAddress: where every customer email goes instead on this server (CUSTOMER_EMAIL_TO), if set.
+const emailOut = async () => ({ ...(await balanceEmailSettings()), testAddress: config.customerEmailTo || null });
+
+r.get('/email', requirePerm('settings', 'view'), h(async (req, res) => {
+  ok(res, await emailOut());
+}));
+
+r.put('/email', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({ customerBalanceEmails: z.boolean({ message: 'Choose on or off' }) }), req.body, res);
+  if (!b) return;
+  await setSetting('email', { ...(await getSetting('email')), customerBalanceEmails: b.customerBalanceEmails });
+  ok(res, await emailOut(), b.customerBalanceEmails ? 'Customer balance emails turned ON' : 'Customer balance emails turned OFF');
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may
