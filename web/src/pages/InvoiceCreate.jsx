@@ -191,6 +191,8 @@ function CustomerPicker({ onPick }) {
   const [results, setResults] = useState([]);
   const debounced = useDebounced(q, 200);
   const ref = useRef(null);
+  // without "See full invoice and customer lists" the server offers no customers before a search
+  const typeFirst = !useAuth().can('full_lists') && !q.trim();
 
   useEffect(() => {
     if (!open) return;
@@ -213,7 +215,11 @@ function CustomerPicker({ onPick }) {
       />
       {open && (
         <div className="absolute z-30 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-64 overflow-y-auto">
-          {results.length === 0 && <p className="px-3 py-2 text-sm text-gray-500">No saved customers found — type the details below</p>}
+          {results.length === 0 && (
+            <p className="px-3 py-2 text-sm text-gray-500">
+              {typeFirst ? 'Type a name or phone to find a saved customer' : 'No saved customers found — type the details below'}
+            </p>
+          )}
           {results.map((c) => (
             <button
               type="button"

@@ -633,7 +633,10 @@ describe('staff tied to a location', () => {
     const c = await fx.customer(admin, { name: `Mgr Export Customer ${seq++}` });
     await srv.db.query(`UPDATE customers SET credit_limit_type = 'amount', credit_limit_value = 4321.98 WHERE id = $1`, [c.id]);
     expectStatus(await admin.post('/invoices', { ...sale(p, 3), customerId: c.id, customerName: c.name, locationId: shop.id }), 201);
-    const mgr = await fx.locationManager(admin, srv.url, shop, { import_export: { view: true, create: true }, customers: { view: true }, products: { view: true } });
+    // the export is the whole list, so it also takes "See full invoice and customer lists" (REQ-14)
+    const mgr = await fx.locationManager(admin, srv.url, shop, {
+      import_export: { view: true, create: true }, customers: { view: true }, products: { view: true }, full_lists: { view: true },
+    });
     try {
       const res = await mgr.get('/customers/export');
       assert.equal(res.status, 200);
