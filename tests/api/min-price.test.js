@@ -1066,3 +1066,124 @@ describe('moving a product to a category with a lower minimum margin', () => {
     assert.equal((await srv.db.query(`SELECT name FROM products WHERE id = $1`, [flavour.id])).rows[0].name, `${tag} juice - Mint`);
   });
 });
+
+describe("lowering a product's cost", () => {
+  // edits products and imports them, sells, types prices and sees the cost; no "Sell below minimum price"
+  const EDITS = { ...SELLS, products: { view: true, create: true, edit: true }, import_export: { view: true, create: true } };
+  const REFUSED = 'Only the admin or someone with "Sell below minimum price" can lower a product\'s cost';
+  let editor;
+  let lowerer; // the same, with "Sell below minimum price"
+  const form = (p, cost) => ({ name: p.name, cost, selling_price: 15, top_customer_price: 15, jobber_price: 15, category_id: cat.id });
+  const costOf = async (id) => Number((await srv.db.query(`SELECT cost FROM products WHERE id = $1`, [id])).rows[0].cost);
+  const importAs = async (api, csv, mode = 'update') => {
+    const res = await fetch(`${srv.url}/api/products/import?mode=${mode}`, {
+      method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: api.cookie }, body: csv,
+    });
+    return { status: res.status, ...(await res.json()) };
+  };
+
+  before(async () => {
+    editor = await fx.staff(admin, srv.url, EDITS);
+    lowerer = await fx.staff(admin, srv.url, { ...EDITS, sell_below_minimum: { view: true } });
+  });
+
+  test('the product form: staff without the right are refused a lower cost and the minimum stays; the same cost or a higher one saves', async () => {
+    const p = await product(10, 15);
+    assert.equal((await editor.post('/invoices', draft([line(p, 11)]))).status, 409, '12.00 at the least');
+    for (const cost of [1, 9.99, 0]) {
+      const r = await editor.put(`/products/${p.id}`, form(p, cost));
+      assert.deepEqual([r.status, r.message, r.body.errors], [403, REFUSED, { cost: REFUSED }], `cost ${cost}`);
+    }
+    assert.equal(await costOf(p.id), 10);
+    assert.equal((await editor.post('/invoices', draft([line(p, 11)]))).status, 409, 'still 12.00 at the least');
+    expectStatus(await editor.put(`/products/${p.id}`, { ...form(p, 10), name: `${p.name} renamed` }), 200, 'the same cost');
+    expectStatus(await editor.put(`/products/${p.id}`, form(p, 12.5)), 200, 'a higher cost');
+    assert.equal(await costOf(p.id), 12.5);
+    assert.equal((await editor.put(`/products/${p.id}`, form(p, 10))).status, 403, 'and not back down');
+    // without "See cost prices" the form's cost is not taken at all, so nothing is lowered and nothing refused
+    const blind = await fx.staff(admin, srv.url, { ...EDITS, product_cost: {} });
+    expectStatus(await blind.put(`/products/${p.id}`, form(p, 1)), 200, 'the cost they sent is ignored');
+    assert.equal(await costOf(p.id), 12.5);
+  });
+
+  test('the product form: a holder of "Sell below minimum price" and the admin lower it, and the minimum follows', async () => {
+    const p = await product(10, 15);
+    expectStatus(await lowerer.put(`/products/${p.id}`, form(p, 5)), 200, 'the holder');
+    assert.equal(await costOf(p.id), 5);
+    expectStatus(await editor.post('/invoices', draft([line(p, 6)])), 201, '6.00 is the minimum now');
+    expectStatus(await admin.put(`/products/${p.id}`, form(p, 1)), 200, 'the admin');
+    assert.equal(await costOf(p.id), 1);
+  });
+
+  test('the matrix form: a lower cost on a flavour is refused for staff without the right and nothing is saved; a higher one saves; the holder lowers it', async () => {
+    const prices = { cost: 10, selling_price: 15, top_customer_price: 15, jobber_price: 15 };
+    const item = { name: `Min Price Cost Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], ...prices };
+    const m = expectStatus(await admin.post('/matrices', { ...item, variants: [{ option1: 'Mint', quantity: 50, ...prices }, { option1: 'Lime', quantity: 50, ...prices }] }), 201, 'matrix').data;
+    const variants = expectStatus(await admin.get(`/matrices/${m.id}`), 200, 'matrix').data.variants;
+    const [mint, lime] = ['Mint', 'Lime'].map((o) => variants.find((v) => v.option1 === o));
+    // `costs`: Mint's and Lime's
+    const save = (api, costs, extra = {}) => api.put(`/matrices/${m.id}`, {
+      ...item, ...extra, variants: [mint, lime].map((v, i) => ({ id: v.id, option1: v.option1, ...prices, cost: costs[i] })),
+    });
+    const stored = async () => [await costOf(mint.id), await costOf(lime.id)];
+    const r = await save(editor, [12, 9], { description: 'cheaper lime' });
+    assert.deepEqual([r.status, r.message, r.body.errors], [403, REFUSED, { variants: REFUSED }]);
+    assert.deepEqual(await stored(), [10, 10], 'the raise sent with it is not saved either');
+    assert.equal((await admin.get(`/matrices/${m.id}`)).data.description, '');
+    assert.equal((await editor.post('/invoices', draft([line(lime, 11)]))).status, 409);
+    expectStatus(await save(editor, [12, 10]), 200, 'a raise and the same cost');
+    // the item's own cost only fills in flavours added later: it lowers no minimum
+    expectStatus(await save(editor, [12, 10], { cost: 4 }), 200, "the item's own cost");
+    assert.deepEqual(await stored(), [12, 10]);
+    expectStatus(await save(lowerer, [12, 6]), 200, 'the holder');
+    expectStatus(await save(admin, [3, 6]), 200, 'the admin');
+    assert.deepEqual(await stored(), [3, 6]);
+  });
+
+  test('the import: a row that lowers the cost of a product or flavour is refused for staff without the right; the rest of the file is imported', async () => {
+    const tag = `Min Price Cost Import ${seq++}`;
+    const p = await product(10, 15, { name: `${tag} plain` });
+    const other = await product(10, 15, { name: `${tag} other` });
+    const joins = await product(10, 15, { name: `${tag} juice (Mint)` });
+    const prices = { cost: 10, selling_price: 15, top_customer_price: 15, jobber_price: 15 };
+    const m = expectStatus(await admin.post('/matrices', {
+      name: `${tag} juice`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Lime'], ...prices, variants: [{ option1: 'Lime', ...prices }],
+    }), 201, 'matrix').data;
+    const lime = expectStatus(await admin.get(`/matrices/${m.id}`), 200, 'matrix').data.variants[0];
+    const csv = [
+      'name,cost,description',
+      `${p.name},4,cheaper`,
+      `${other.name},12.5,dearer`,
+      `${tag} juice (Lime),3,cheaper flavour`,
+      `${joins.name},2,joins the matrix item cheaper`,
+      `${tag} new,1,a new product`,
+    ].join('\n');
+    const costs = async () => Promise.all([p, other, lime, joins].map((x) => costOf(x.id)));
+
+    const refused = await importAs(editor, csv);
+    assert.equal(refused.status, 200, refused.message);
+    assert.deepEqual(refused.data.errors.map((e) => [e.name, e.message]), [[`${tag} juice (Lime)`, REFUSED], [joins.name, REFUSED], [p.name, REFUSED]]);
+    assert.deepEqual([refused.data.created, refused.data.updated], [1, 1], 'the raise and the new product are imported');
+    assert.deepEqual(await costs(), [10, 12.5, 10, 10]);
+    const kept = (await srv.db.query(`SELECT description, matrix_id FROM products WHERE id = ANY($1::uuid[]) ORDER BY name`, [[p.id, joins.id]])).rows;
+    assert.deepEqual(kept, [{ description: '', matrix_id: null }, { description: '', matrix_id: null }], 'a refused row changes nothing');
+    // a file without a cost column, or with the cost as it is, lowers nothing
+    const plain = await importAs(editor, ['name,cost,description', `${p.name},10,the same cost`, `${other.name},,no cost given`].join('\n'));
+    assert.deepEqual([plain.data.errors, plain.data.updated], [[], 2]);
+
+    const lowered = await importAs(lowerer, csv);
+    assert.equal(lowered.status, 200, lowered.message);
+    assert.deepEqual(lowered.data.errors, []);
+    assert.deepEqual(await costs(), [4, 12.5, 3, 2]);
+  });
+
+  test("a receiving saves the vendor's price as the cost, lower or not, without the right", async () => {
+    const p = await product(10, 15);
+    const receiver = await fx.staff(admin, srv.url, { ...EDITS, receiving: { view: true, create: true } });
+    const v = expectStatus(await admin.post('/vendors', { name: `Min Price Cost Vendor ${seq++}` }), 201, 'vendor').data;
+    const r = await receiver.post('/receivings', { vendorId: v.id, vendorName: v.name, receivedDate: today(), priceRule: 'none', items: [{ productId: p.id, quantity: 1, cost: 7 }] });
+    assert.equal(r.status, 201, r.message);
+    assert.equal(await costOf(p.id), 7);
+    assert.equal((await editor.put(`/products/${p.id}`, form(p, 6))).status, 403, 'the form still refuses them a lower one');
+  });
+});

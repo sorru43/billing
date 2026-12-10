@@ -162,9 +162,11 @@ const pushValue = (list, v) => {
  * ctx: { matrices: Map lower(name) → saved matrix row, byBarcode, byName (Map → { id, name, matrix_id }),
  *        categoryOf(item), brandOf(item), defaultCategoryId, errors, canMove (false: leave flat products alone),
  *        moveRefusal(fromCategoryId, toCategoryId) → message | null: a flat product moving in takes the
- *        matrix item's category, which the caller may refuse }
+ *        matrix item's category, which the caller may refuse;
+ *        costRefusal(storedCost, givenCost | null) → message | null: the same for a row's cost on a
+ *        product that exists }
  */
-export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null, stock = null, moveRefusal = null }) {
+export async function saveMatrixGroups(db, groups, { mode, canMove = true, matrices, byBarcode, byName, categoryOf, brandOf, defaultCategoryId, errors, userId = null, stock = null, moveRefusal = null, costRefusal = null }) {
   // stock: the caller's { check(productId | null, quantity) → message | null, apply(productId, quantity, reason) }.
   // Without it, quantities are product totals and the difference goes to the default receive location.
   let stockLoc;
@@ -198,7 +200,7 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
     }
     const values1 = [...(m.attr1_values || [])];
     const values2 = [...(m.attr2_values || [])];
-    const { rows: current } = await db.query(`SELECT id, option1, option2 FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [m.id]);
+    const { rows: current } = await db.query(`SELECT id, option1, option2, cost FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [m.id]);
     const variantByKey = new Map(current.map((p) => [pairKey(p.option1, p.option2), p]));
     let variantCount = current.length;
     let touched = false;
@@ -224,7 +226,7 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
           out.skipped++;
           continue;
         }
-        const refused = await stockError(variant.id, quantity);
+        const refused = (await stockError(variant.id, quantity)) || (costRefusal ? costRefusal(variant.cost, changes[0]) : null);
         if (refused) {
           fail(item, refused);
           continue;
@@ -264,7 +266,8 @@ export async function saveMatrixGroups(db, groups, { mode, canMove = true, matri
         fail(item, refused);
         continue;
       }
-      const moveError = flat && moveRefusal ? moveRefusal(flat.category_id, m.category_id) : null;
+      const moveError = (flat && moveRefusal ? moveRefusal(flat.category_id, m.category_id) : null)
+        || (flat && costRefusal && mode === 'update' ? costRefusal(flat.cost, changes[0]) : null);
       if (moveError) {
         fail(item, moveError);
         continue;

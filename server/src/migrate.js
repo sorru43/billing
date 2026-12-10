@@ -1203,6 +1203,17 @@ ALTER TABLE staff_days ADD COLUMN IF NOT EXISTS overtime_after_minutes integer;
 -- the approver's daily cap and took the tries off the bell. It marks them cleared: a cleared try is out of
 -- the 15 minute lock and still counts towards the day (minPrice.js).
 ALTER TABLE approval_attempts ADD COLUMN IF NOT EXISTS cleared_at timestamptz;
+
+-- 2026-12-08: the days paid earlier whose overtime a pay-out put right. That pay-out paid, or took back,
+-- the premium those days now carry, so it is not deleted while they are still paid (expenses.js).
+CREATE TABLE IF NOT EXISTS staff_day_corrections (
+  expense_id  uuid NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+  staff_id    uuid NOT NULL,
+  work_day    date NOT NULL,
+  PRIMARY KEY (expense_id, staff_id, work_day),
+  FOREIGN KEY (staff_id, work_day) REFERENCES staff_days(staff_id, work_day) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS staff_day_corrections_day_idx ON staff_day_corrections(staff_id, work_day);
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

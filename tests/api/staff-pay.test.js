@@ -430,6 +430,47 @@ describe('pay out', () => {
     assert.equal(again.amount, 180);
   });
 
+  test('a pay-out that put right the overtime of days paid earlier is not deleted while they are paid; one that changed no earlier day is', async () => {
+    await settings();
+    // premium owed: Tuesday to Friday paid, then Monday marked, so Friday's 10 h are overtime after all
+    const owed = await hourly({ name: 'Owed Premium' });
+    for (let i = 1; i < 5; i++) await present(owed, addDays('2026-03-02', i), '08:00', '18:00');
+    const first = await pay(owed, '2026-03-03', '2026-03-06');
+    assert.equal(first.amount, 800);
+    await present(owed, '2026-03-02', '08:00', '18:00');
+    const monday = await pay(owed, '2026-03-02', '2026-03-02');
+    assert.equal(monday.amount, 300, 'Monday and the premium owed on Friday');
+    const r = await admin.del(`/expenses/${monday.id}`);
+    assert.equal(r.status, 409);
+    assert.equal(r.message, `Pay-out ${monday.expenseNumber} also corrected the overtime of a day paid earlier (2026-03-06), so it can't be deleted. Correct it with a new pay-out instead.`);
+    assert.equal((await entries(owed)).length, 2, 'both pay-outs stand');
+    assert.equal((await markedOn(owed, '2026-03-02')).paid, true, 'and Monday stays paid');
+    const settled = await worked(owed, '2026-03-02', '2026-03-08');
+    assert.deepEqual([settled.days.length, settled.owedOvertimeMinutes, settled.total], [0, 0, 0], 'the week is settled at 1,100');
+
+    // premium paid too much: Friday paid with overtime, then Monday turns Absent and it comes off Tuesday to Thursday
+    const over = await hourly({ name: 'Overpaid Premium' });
+    await week(over, '2026-03-02', '08:00', '18:00');
+    const friday = await pay(over, '2026-03-06', '2026-03-06');
+    assert.equal(friday.amount, 300);
+    expectStatus(await mark(admin, over, '2026-03-02', { present: false }), 200);
+    const rest = await pay(over, '2026-03-03', '2026-03-05');
+    assert.equal(rest.amount, 500, '600 less the 100 paid too much on Friday');
+    const refused = await admin.del(`/expenses/${rest.id}`);
+    assert.equal(refused.status, 409);
+    assert.match(refused.message, /corrected the overtime of a day paid earlier \(2026-03-06\)/);
+    assert.equal((await worked(over, '2026-03-02', '2026-03-08')).total, 0, 'nothing is owed either way');
+
+    // the earlier pay-out changed no other day: it deletes, and its days are paid again as they count now
+    expectStatus(await admin.del(`/expenses/${first.id}`), 200, 'the pay-out that corrected nothing');
+    const again = await pay(owed, '2026-03-03', '2026-03-06');
+    assert.equal(again.amount, 900, 'Friday is paid as overtime this time');
+    // Friday no longer stands on what Monday's pay-out put right, so that one deletes too
+    expectStatus(await admin.del(`/expenses/${monday.id}`), 200, 'nothing rests on it now');
+    const left = await worked(owed, '2026-03-02', '2026-03-08');
+    assert.deepEqual([left.days.map((d) => d.day), left.owedOvertimeMinutes, left.overpaidOvertimeMinutes, left.total], [['2026-03-02'], 0, 0, 200]);
+  });
+
   test('refuses dates the wrong way round, more than a year, no amount, no method, staff not hourly or without a rate', async () => {
     const s = await hourly();
     await present(s, '2026-03-02', '09:00', '17:00');
@@ -499,6 +540,27 @@ describe('deleting a staff member with marked days', () => {
     assert.equal(changed.payType, 'weekly');
     // staff who are not hourly have no such days and change freely
     expectStatus(await to({ payType: 'monthly', monthlySalary: 3000, autoSalary: false }), 200, 'weekly to monthly');
+  });
+
+  test('hourly staff are not turned off while present days are not paid out; once they are paid or absent they are', async () => {
+    await settings();
+    const s = await hourly({ name: 'Owed Then Off' });
+    for (const day of ['2026-03-02', '2026-03-03']) await present(s, day, '08:00', '16:00');
+    const save = (body) => admin.put(`/staff/${s.id}`, { name: s.name, payType: 'hourly', hourlyRate: 20, ...body });
+    const r = await save({ status: false });
+    assert.equal(r.status, 409);
+    assert.equal(r.message, 'Owed Then Off has 2 marked days not paid out yet. Pay them out or mark them absent first, then turn them off.');
+    assert.equal((await srv.db.query(`SELECT status FROM staff WHERE id = $1`, [s.id])).rows[0].status, true, 'still on');
+    assert.ok((await dayView(admin, '2026-03-02')).staff.some((x) => x.id === s.id), 'and still on Staff Hours, where the days are paid out');
+    expectStatus(await save({ status: true, notes: 'Leaving soon' }), 200, 'staying on, everything else saves');
+    expectStatus(await mark(admin, s, '2026-03-02', { present: false }), 200, 'absent');
+    assert.match((await save({ status: false })).message, /has 1 marked day not paid out yet/);
+    await pay(s, '2026-03-03', '2026-03-03');
+    assert.equal(expectStatus(await save({ status: false }), 200, 'all paid or absent').data.status, false);
+    expectStatus(await save({ status: false, notes: 'Left' }), 200, 'someone already off is still edited');
+    // weekly and monthly staff have no such days and are turned off freely
+    const weekly = expectStatus(await admin.post('/staff', { name: 'Weekly Then Off', weeklySalary: 500, autoSalary: false }), 201).data;
+    expectStatus(await admin.put(`/staff/${weekly.id}`, { name: weekly.name, weeklySalary: 500, autoSalary: false, status: false }), 200);
   });
 
   test('once the days are paid out the salary entry keeps them from being deleted', async () => {

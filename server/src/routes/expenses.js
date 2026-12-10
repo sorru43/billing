@@ -192,7 +192,24 @@ r.delete('/:id', requirePerm('expenses', 'delete'), h(async (req, res) => {
     await query(`UPDATE expenses SET status = 'cancelled', updated_at = now() WHERE id = $1`, [e.id]);
     return ok(res, { cancelled: true }, `Expense ${e.expense_number} cancelled (an automatic entry stays as cancelled, so it isn't made again)`);
   }
-  await query(`DELETE FROM expenses WHERE id = $1`, [e.id]);
+  const corrected = await tx(async (client) => {
+    // the staff row is the pay-out's lock (staffAttendance.js)
+    if (e.staff_id) await client.query(`SELECT id FROM staff WHERE id = $1 FOR UPDATE`, [e.staff_id]);
+    const { rows } = await client.query(
+      `SELECT to_char(c.work_day, 'YYYY-MM-DD') AS day FROM staff_day_corrections c
+         JOIN staff_days d ON d.staff_id = c.staff_id AND d.work_day = c.work_day
+        WHERE c.expense_id = $1 AND d.expense_id IS NOT NULL ORDER BY c.work_day`,
+      [e.id],
+    );
+    if (!rows.length) await client.query(`DELETE FROM expenses WHERE id = $1`, [e.id]);
+    return rows.map((d) => d.day);
+  });
+  // A pay-out that put right the overtime of days paid earlier paid, or took back, their premium. Those
+  // days keep the corrected minutes, so with the pay-out gone the premium would never be worked out again.
+  if (corrected.length) {
+    return fail(res, 409, `Pay-out ${e.expense_number} also corrected the overtime of ${corrected.length === 1 ? 'a day' : 'days'} paid earlier (${corrected.join(', ')}), `
+      + `so it can't be deleted. Correct it with a new pay-out instead.`);
+  }
   ok(res, { deleted: true }, `Expense ${e.expense_number} deleted`);
 }));
 

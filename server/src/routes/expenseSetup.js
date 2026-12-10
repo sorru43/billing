@@ -202,14 +202,20 @@ staffRoutes.put('/:id', requirePerm('staff', 'edit'), h(async (req, res) => {
     }
   }
   const out = await tx(async (client) => {
-    const s = (await client.query(`SELECT name, pay_type FROM staff WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+    const s = (await client.query(`SELECT name, pay_type, status FROM staff WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!s) return { status: 404, message: 'Staff member not found' };
-    // Days marked Present and not paid out are hours owed, and only someone paid by the hour can be paid
-    // them, be marked absent or be seen on Staff Hours: they are settled before the pay type changes.
-    if (s.pay_type === 'hourly' && b.payType !== 'hourly') {
+    // Days marked Present and not paid out are hours owed, and only someone paid by the hour who is turned
+    // on can be paid them, be marked absent or be seen on Staff Hours: they are settled before the pay type
+    // changes or the person is turned off.
+    const changesType = s.pay_type === 'hourly' && b.payType !== 'hourly';
+    const turnsOff = s.pay_type === 'hourly' && s.status && !b.status;
+    if (changesType || turnsOff) {
       const owed = (await client.query(`SELECT count(*)::int AS n FROM staff_days WHERE staff_id = $1 AND present AND expense_id IS NULL`, [req.params.id])).rows[0].n;
       if (owed) {
-        return { status: 409, message: `${s.name} has ${owed} marked day${owed === 1 ? '' : 's'} not paid out yet. Pay them out or mark them absent first, then change the pay type.` };
+        return {
+          status: 409,
+          message: `${s.name} has ${owed} marked day${owed === 1 ? '' : 's'} not paid out yet. Pay them out or mark them absent first, then ${changesType ? 'change the pay type' : 'turn them off'}.`,
+        };
       }
     }
     await client.query(
