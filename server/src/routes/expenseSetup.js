@@ -201,16 +201,29 @@ staffRoutes.put('/:id', requirePerm('staff', 'edit'), h(async (req, res) => {
       return fail(res, 422, 'Please fix the highlighted fields', { endDate: "The end date can't be before the start date" });
     }
   }
-  const { rows } = await query(
-    `UPDATE staff SET name=$1, phone=$2, email=$3, job_title=$4, weekly_salary=coalesce($5, weekly_salary), pay_method=$6,
-            start_date=coalesce($7, start_date), end_date=$8, notes=$9, status=$10, location_id=$11, pay_type=$13,
-            hourly_rate=coalesce($14, hourly_rate), monthly_salary=coalesce($15, monthly_salary), auto_salary=$16, shift_from=$17, shift_to=$18,
-            break_minutes=$19, updated_at=now()
-      WHERE id=$12 RETURNING id`,
-    [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary ?? null, b.payMethod, b.startDate, b.endDate, b.notes, b.status, b.locationId, req.params.id,
-      b.payType, b.hourlyRate ?? null, b.monthlySalary ?? null, b.autoSalary, b.shiftFrom, b.shiftTo, b.breakMinutes],
-  );
-  if (!rows.length) return fail(res, 404, 'Staff member not found');
+  const out = await tx(async (client) => {
+    const s = (await client.query(`SELECT name, pay_type FROM staff WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
+    if (!s) return { status: 404, message: 'Staff member not found' };
+    // Days marked Present and not paid out are hours owed, and only someone paid by the hour can be paid
+    // them, be marked absent or be seen on Staff Hours: they are settled before the pay type changes.
+    if (s.pay_type === 'hourly' && b.payType !== 'hourly') {
+      const owed = (await client.query(`SELECT count(*)::int AS n FROM staff_days WHERE staff_id = $1 AND present AND expense_id IS NULL`, [req.params.id])).rows[0].n;
+      if (owed) {
+        return { status: 409, message: `${s.name} has ${owed} marked day${owed === 1 ? '' : 's'} not paid out yet. Pay them out or mark them absent first, then change the pay type.` };
+      }
+    }
+    await client.query(
+      `UPDATE staff SET name=$1, phone=$2, email=$3, job_title=$4, weekly_salary=coalesce($5, weekly_salary), pay_method=$6,
+              start_date=coalesce($7, start_date), end_date=$8, notes=$9, status=$10, location_id=$11, pay_type=$13,
+              hourly_rate=coalesce($14, hourly_rate), monthly_salary=coalesce($15, monthly_salary), auto_salary=$16, shift_from=$17, shift_to=$18,
+              break_minutes=$19, updated_at=now()
+        WHERE id=$12`,
+      [b.name, b.phone, b.email, b.jobTitle, b.weeklySalary ?? null, b.payMethod, b.startDate, b.endDate, b.notes, b.status, b.locationId, req.params.id,
+        b.payType, b.hourlyRate ?? null, b.monthlySalary ?? null, b.autoSalary, b.shiftFrom, b.shiftTo, b.breakMinutes],
+    );
+    return {};
+  });
+  if (out.status) return fail(res, out.status, out.message);
   await generateDueExpenses();
   ok(res, staffOut(await staffWithLocation(req.params.id)), `${b.name} updated`);
 }));

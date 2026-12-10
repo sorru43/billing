@@ -10,6 +10,7 @@ import {
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
+import { LOWER_MARGIN_REFUSED, mayLowerMargin, lowersMargin } from '../minPrice.js';
 import { stockScope, ownLocation, OWN_ALERT, ownQtySql, stockedAtSql, seesCost, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
 const r = Router();
@@ -528,8 +529,12 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     matrixItems = groups.map((g) => ({ name: g.name, variants: g.variants.length, strength: Boolean(g.attr2_name), existing: g.existing }));
 
     // 1. Categories
-    const { rows: catRows } = await client.query(`SELECT id, lower(name) AS lname, slug FROM categories`);
+    const { rows: catRows } = await client.query(`SELECT id, lower(name) AS lname, slug, min_margin_percent FROM categories`);
     const catByName = new Map(catRows.map((c) => [c.lname, c.id]));
+    // A row that moves an existing product to a category with a lower minimum margin is refused as the
+    // product form refuses it (minPrice.js). A category the file creates has no margin.
+    const marginOf = new Map(catRows.map((c) => [c.id, Number(c.min_margin_percent) || 0]));
+    const moveRefusal = (from, to) => (!mayLowerMargin(req) && (marginOf.get(to) || 0) < (marginOf.get(from) || 0) ? LOWER_MARGIN_REFUSED : null);
     const catSlugs = new Set(catRows.map((c) => c.slug));
 
     let defaultCatId = catRows[0]?.id;
@@ -597,6 +602,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
       byBarcode,
       byName,
       categoryOf: (i) => (i.categoryName ? catByName.get(i.categoryName.toLowerCase()) : null),
+      moveRefusal,
       brandOf: (i) => (i.brandName ? brandByName.get(i.brandName.toLowerCase()) : null),
       defaultCategoryId: defaultCatId,
       errors,
@@ -633,6 +639,12 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
         const stockError = item.given.quantity ? await stock.check(match.id, item.quantity) : null;
         if (stockError) {
           errors.push({ row: item.row, name: item.name, message: stockError });
+          continue;
+        }
+        // a matrix variant keeps its category whatever the file says
+        const moveError = match.matrix_id ? null : moveRefusal(match.category_id, categoryId);
+        if (moveError) {
+          errors.push({ row: item.row, name: item.name, message: moveError });
           continue;
         }
         updated++;
@@ -890,6 +902,9 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
       if (!stored) return { notFound: true };
       Object.assign(b, storedPrices(stored, hidden));
       if (own && b.low_stock_alert !== stored.low_stock_alert) return { status: 403, message: OWN_ALERT };
+      if (b.category_id !== stored.category_id && !mayLowerMargin(req) && (await lowersMargin(client, [stored.category_id], b.category_id))) {
+        return { status: 403, message: LOWER_MARGIN_REFUSED, errors: { category_id: LOWER_MARGIN_REFUSED } };
+      }
       // The form never changes stock: an adjustment is a signed change with a reason (Adjust stock).
       // The same count passes, so an older form that still sends it saves.
       if (b.quantity !== undefined) {
@@ -904,7 +919,7 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
       return {};
     });
     if (out.notFound) return fail(res, 404, 'Product not found');
-    if (out.status) return fail(res, out.status, out.message);
+    if (out.status) return fail(res, out.status, out.message, out.errors);
     if (out.quantity) return fail(res, 422, out.quantity, { quantity: out.quantity });
     ok(res, null, 'Product updated');
   } catch (e) {

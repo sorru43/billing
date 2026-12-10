@@ -445,6 +445,45 @@ describe('who may cancel', () => {
   });
 });
 
+describe('editing an invoice at a location that stopped selling', () => {
+  test('more of a product, or a product added, is refused as a new invoice is there; fewer go back there and other changes save', async () => {
+    const wh = await location({ name: `Stopped Selling ${seq++}` });
+    const p = await product([[wh, 10]]);
+    const other = await product([[wh, 10]]);
+    const cashier = await tied(wh, BILLING);
+    const inv = await make(sale(p, 4, { locationId: wh.id }));
+    const edit = (body, api = admin) => api.put(`/invoices/${inv.id}`, body);
+    const lines = (...pairs) => ({ ...sale(p, 0), items: pairs.map(([x, quantity]) => ({ productId: x.id, quantity, rate: 10 })) });
+    expectStatus(await admin.put(`/locations/${wh.id}`, { code: wh.code, name: wh.name, type: 'warehouse', canSell: false }), 200, 'stops selling');
+    const said = `${wh.name} does not sell: choose a shop or a warehouse that sells`;
+
+    const fresh = await admin.post('/invoices', sale(p, 1, { locationId: wh.id }));
+    assert.deepEqual([fresh.status, fresh.body.errors?.locationId], [422, said], 'a new invoice there');
+    const tries = [
+      ['office staff, more', sale(p, 9), admin],
+      ['tied staff, more', sale(p, 5), cashier],
+      ['a product added', lines([p, 4], [other, 1]), admin],
+      ['fewer of one and another added', lines([p, 1], [other, 2]), admin],
+      ['another product for the same number', sale(other, 4), admin],
+    ];
+    for (const [what, body, api] of tries) {
+      const r = await edit(body, api);
+      assert.deepEqual([r.status, r.message, r.body.errors], [422, fresh.message, { locationId: said }], what);
+    }
+    assert.deepEqual([await stock(p.id), await stock(other.id)], [{ [wh.id]: 6 }, { [wh.id]: 10 }], 'nothing moved');
+
+    expectStatus(await edit({ ...sale(p, 4), items: [{ productId: p.id, quantity: 4, rate: 12 }], notes: 'New price' }), 200, 'a price and a note');
+    expectStatus(await edit(sale(p, 1), cashier), 200, 'fewer');
+    assert.deepEqual(await stock(p.id), { [wh.id]: 9 }, 'the 3 are back on its shelf');
+    assert.equal((await edit(sale(p, 2))).status, 422, 'and can not be taken again');
+
+    expectStatus(await admin.put(`/locations/${wh.id}`, { code: wh.code, name: wh.name, type: 'warehouse', canSell: true }), 200, 'sells again');
+    expectStatus(await edit(sale(p, 6), cashier), 200, 'selling again');
+    assert.deepEqual(await stock(p.id), { [wh.id]: 4 });
+    assert.deepEqual(await mismatches(), []);
+  });
+});
+
 describe('deleting an invoice', () => {
   test('an unpaid or part-paid invoice is refused, inside the cancel window or not', async () => {
     const p = await product([[main, 9]]);

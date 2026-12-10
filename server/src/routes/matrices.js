@@ -4,6 +4,7 @@ import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
+import { LOWER_MARGIN_REFUSED, mayLowerMargin, lowersMargin } from '../minPrice.js';
 import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, OPENING_BELOW_ZERO, unitsElsewhere, elsewhereMessage, onTheWayRefusal } from '../stock.js';
 import { stockScope, ownLocation, OWN_ALERT, ownQtySql, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
@@ -226,12 +227,14 @@ const sameAlert = (a, b) => (a ?? null) === (b ?? null);
 // An existing variant's quantity never changes here (Adjust stock does that); the same count passes.
 // shownAt: the one location whose counts the form showed (stockScope), else the form showed totals.
 // own: a tied user's location, where a new variant's opening stock goes, else the default receive location.
-async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null } = {}) {
-  // a tied user keeps the matrix item's and existing variants' own alert levels as stored
-  if (own && id) {
-    const stored = (await client.query(`SELECT low_stock_alert FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+// lowerMargin: whether the user may move the item to a category with a lower minimum margin (minPrice.js).
+async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null, lowerMargin = true } = {}) {
+  let stored = null;
+  if (id) {
+    stored = (await client.query(`SELECT low_stock_alert, category_id FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0];
     if (!stored) return { notFound: true };
-    if (!sameAlert(b.low_stock_alert, stored.low_stock_alert)) return { alertRefused: true };
+    // a tied user keeps the matrix item's and existing variants' own alert levels as stored
+    if (own && !sameAlert(b.low_stock_alert, stored.low_stock_alert)) return { alertRefused: true };
   }
   const vals = [b.name, b.category_id, b.description, b.status, b.attr1_name, JSON.stringify(b.attr1_values), b.attr2_name,
     JSON.stringify(b.attr2_values), b.cost, b.selling_price, b.top_customer_price, b.jobber_price, b.brand_id, b.low_stock_alert];
@@ -254,9 +257,12 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
     matrixId = rows[0].id;
   }
 
-  const { rows: existing } = await client.query(`SELECT id, quantity, low_stock_alert FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
+  const { rows: existing } = await client.query(`SELECT id, quantity, low_stock_alert, category_id FROM products WHERE matrix_id = $1 ORDER BY id FOR UPDATE`, [matrixId]);
   const existingIds = new Set(existing.map((p) => p.id));
   for (const v of b.variants) if (v.id && !existingIds.has(v.id)) return { badVariant: true };
+  // every variant takes the item's category, so each one's own category is compared
+  const before = stored ? [stored.category_id, ...existing.map((p) => p.category_id)] : [];
+  if (!lowerMargin && before.some((c) => c !== b.category_id) && (await lowersMargin(client, before, b.category_id))) return { marginRefused: true };
   if (own) {
     const alerts = new Map(existing.map((p) => [p.id, p.low_stock_alert]));
     if (b.variants.some((v) => v.id && !sameAlert(v.low_stock_alert, alerts.get(v.id)))) return { alertRefused: true };
@@ -328,7 +334,7 @@ async function handleSave(req, res, id) {
   try {
     result = await tx(async (client) => {
       if (hidden.length && !(await pricesFor(client, b, id, hidden))) throw Object.assign(new Error('abort'), { result: { notFound: true } });
-      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, { shownAt: scope?.id, own: ownLocation(req) });
+      const out = await save(client, b, id, { delete: can(req, 'products', 'delete') }, req.user.id, { shownAt: scope?.id, own: ownLocation(req), lowerMargin: mayLowerMargin(req) });
       if (!out.id) throw Object.assign(new Error('abort'), { result: out });
       return out;
     });
@@ -343,6 +349,7 @@ async function handleSave(req, res, id) {
   if (result.elsewhere) return fail(res, 422, elsewhereMessage(result.elsewhere), { variants: elsewhereMessage(result.elsewhere) });
   if (result.onTheWay) return fail(res, 409, result.onTheWay, { variants: result.onTheWay });
   if (result.alertRefused) return fail(res, 403, OWN_ALERT);
+  if (result.marginRefused) return fail(res, 403, LOWER_MARGIN_REFUSED, { category_id: LOWER_MARGIN_REFUSED });
   if (result.openingError) return fail(res, 422, result.openingError, { variants: result.openingError });
   if (result.quantityRefused) return fail(res, 422, FORM_CHANGE_REFUSED, { variants: FORM_CHANGE_REFUSED });
   ok(res, { id: result.id }, id ? 'Matrix item updated' : 'Matrix item created', id ? 200 : 201);

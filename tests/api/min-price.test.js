@@ -452,6 +452,43 @@ describe('approval on the spot', () => {
     assert.ok(!(await notice(bystander))?.text.includes('at your'), "another approver is not told of tries on someone else's PIN");
   });
 
+  test('a good sign-on lifts the 15-minute lock only: four wrong tries then the right PIN, round after round, end in the daily lock and are on the bell', async () => {
+    const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    await setPin(target, '318642');
+    const targetId = await idOf(target);
+    const by = (pin) => fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Round', approver: { userId: targetId, pin } } }));
+    const notice = async (api) => expectStatus(await api.get('/reminders'), 200, 'bell').data.items.find((i) => i.type === 'approval_tries');
+    const rounds = [];
+    for (let round = 0; round < 5; round++) {
+      const statuses = [];
+      for (let k = 0; k < 4; k++) statuses.push((await by(`90000${k}`)).status);
+      statuses.push((await by('318642')).status);
+      rounds.push(statuses);
+    }
+    // 12 wrong tries in three rounds, the 15th in the fourth: from there the approver is locked for the day
+    assert.deepEqual(rounds, [
+      [403, 403, 403, 403, 201], [403, 403, 403, 403, 201], [403, 403, 403, 403, 201],
+      [403, 403, 403, 429, 429], [429, 429, 429, 429, 429],
+    ]);
+    assert.match((await by('318642')).message, /Too many wrong tries on this approver today/);
+    const kept = (await srv.db.query(`SELECT count(*)::int AS n, count(cleared_at)::int AS cleared FROM approval_attempts WHERE approver_id = $1`, [targetId])).rows[0];
+    assert.deepEqual(kept, { n: 15, cleared: 12 }, 'the wrong tries stay, a right one is not counted as a try');
+    assert.match((await notice(target)).text, /15 at your by Staff/);
+    assert.match((await notice(admin)).text, /15 at Staff's by Staff/);
+  });
+
+  test('sixteen approvals signed on with the right PIN in a day lock nothing', async () => {
+    const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
+    const target = await fx.staff(admin, srv.url, { sell_below_minimum: { view: true } });
+    await setPin(target, '427531');
+    const targetId = await idOf(target);
+    for (let i = 0; i < 16; i++) {
+      expectStatus(await fresh.post('/invoices', draft([line(widget, 9)], { belowMinimum: { note: 'Busy day', approver: { userId: targetId, pin: '427531' } } })), 201, `approval ${i + 1}`);
+    }
+    assert.equal((await srv.db.query(`SELECT count(*)::int AS n FROM approval_attempts WHERE approver_id = $1`, [targetId])).rows[0].n, 0);
+  });
+
   test('ten wrong tries by one staff member, over any approvers, lock that staff member', async () => {
     const fresh = await fx.staff(admin, srv.url, { ...SELLS, product_cost: {} });
     const statuses = [];
@@ -903,5 +940,129 @@ describe('Pending approval and the credit limit', () => {
     assert.equal(mine.creditLimit, undefined);
     expectStatus(await approver.post(`/price-approvals/${mine.id}/decide`, { approve: true, note: 'Fine' }), 200, 'approve');
     assert.deepEqual((await logOf(inv.invoiceNumber)).map((l) => l.rules[0]).sort(), ['credit_limit', 'min_price']);
+  });
+});
+
+describe('moving a product to a category with a lower minimum margin', () => {
+  // edits products and imports them, sells and types prices; no "Sell below minimum price"
+  const EDITS = {
+    ...SELLS, products: { view: true, create: true, edit: true }, categories: { view: true, create: true },
+    import_export: { view: true, create: true }, product_cost: {},
+  };
+  const REFUSED = 'Only the admin or someone with "Sell below minimum price" can move a product to a category with a lower minimum margin';
+  let editor;
+  let mover; // the same, with "Sell below minimum price"
+  let low; // margin 5 %
+  let none; // made by the editor: no margin
+  const withMargin = async (percent) => {
+    const c = await fx.category(admin);
+    expectStatus(await admin.put(`/categories/${c.id}`, { name: c.name, status: true, minMarginPercent: percent }), 200, `margin ${percent}`);
+    return c;
+  };
+  const form = (p, categoryId) => ({ name: p.name, cost: 10, selling_price: 15, top_customer_price: 15, jobber_price: 15, category_id: categoryId });
+  const categoryOf = async (id) => (await srv.db.query(`SELECT category_id FROM products WHERE id = $1`, [id])).rows[0].category_id;
+  const importAs = async (api, csv, mode = 'update') => {
+    const res = await fetch(`${srv.url}/api/products/import?mode=${mode}`, {
+      method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'text/csv', Cookie: api.cookie }, body: csv,
+    });
+    return { status: res.status, ...(await res.json()) };
+  };
+
+  before(async () => {
+    editor = await fx.staff(admin, srv.url, EDITS);
+    mover = await fx.staff(admin, srv.url, { ...EDITS, sell_below_minimum: { view: true } });
+    low = await withMargin(5);
+    none = await fx.category(editor);
+    assert.equal((await srv.db.query(`SELECT min_margin_percent FROM categories WHERE id = $1`, [none.id])).rows[0].min_margin_percent, null);
+  });
+
+  test('the product form: staff without the right are refused a lower or no margin and the minimum stays; an equal or higher one saves', async () => {
+    const p = await product(10, 15);
+    for (const [what, to] of [['no margin', none], ['5 %', low]]) {
+      const r = await editor.put(`/products/${p.id}`, form(p, to.id));
+      assert.deepEqual([r.status, r.message, r.body.errors], [403, REFUSED, { category_id: REFUSED }], what);
+    }
+    assert.equal(await categoryOf(p.id), cat.id);
+    assert.equal((await editor.post('/invoices', draft([line(p, 11)]))).status, 409, 'still 12.00 at the least');
+    expectStatus(await editor.put(`/products/${p.id}`, { ...form(p, cat.id), name: `${p.name} renamed` }), 200, 'the same category');
+    const same = await withMargin(20);
+    const higher = await withMargin(30);
+    expectStatus(await editor.put(`/products/${p.id}`, form(p, same.id)), 200, 'an equal margin');
+    expectStatus(await editor.put(`/products/${p.id}`, form(p, higher.id)), 200, 'a higher margin');
+    assert.equal((await editor.put(`/products/${p.id}`, form(p, cat.id))).status, 403, 'and not back down');
+    // between two categories without a margin nothing is lowered
+    const plain = await product(10, 15, { categoryId: none.id });
+    expectStatus(await editor.put(`/products/${plain.id}`, form(plain, (await fx.category(editor)).id)), 200, 'no margin to no margin');
+  });
+
+  test('the product form: a holder of "Sell below minimum price" and the admin move it, and the minimum follows', async () => {
+    const p = await product(10, 15);
+    expectStatus(await mover.put(`/products/${p.id}`, form(p, none.id)), 200, 'the holder');
+    assert.equal(await categoryOf(p.id), none.id);
+    expectStatus(await editor.post('/invoices', draft([line(p, 10)])), 201, 'the cost is the minimum now');
+    expectStatus(await admin.put(`/products/${p.id}`, form(p, cat.id)), 200, 'back up');
+    expectStatus(await admin.put(`/products/${p.id}`, form(p, low.id)), 200, 'the admin');
+    assert.equal(await categoryOf(p.id), low.id);
+  });
+
+  test('the matrix form: refused for staff without the right, with every flavour left where it was; the holder moves them all', async () => {
+    const prices = { cost: 10, selling_price: 15, top_customer_price: 15, jobber_price: 15 };
+    const item = { name: `Min Price Move Matrix ${seq++}`, category_id: cat.id, attr1_name: 'Flavor', attr1_values: ['Mint', 'Lime'], ...prices };
+    const m = expectStatus(await admin.post('/matrices', { ...item, variants: [{ option1: 'Mint', quantity: 50, ...prices }, { option1: 'Lime', quantity: 50, ...prices }] }), 201, 'matrix').data;
+    const variants = expectStatus(await admin.get(`/matrices/${m.id}`), 200, 'matrix').data.variants;
+    const save = (api, extra) => api.put(`/matrices/${m.id}`, { ...item, ...extra, variants: variants.map((v) => ({ id: v.id, option1: v.option1, ...prices })) });
+    const where = async () => {
+      const own = (await srv.db.query(`SELECT category_id FROM product_matrices WHERE id = $1`, [m.id])).rows[0].category_id;
+      return [...new Set([own, ...(await Promise.all(variants.map((v) => categoryOf(v.id))))])];
+    };
+    const r = await save(editor, { category_id: none.id, description: 'moved' });
+    assert.deepEqual([r.status, r.message, r.body.errors], [403, REFUSED, { category_id: REFUSED }]);
+    assert.deepEqual(await where(), [cat.id]);
+    assert.equal((await admin.get(`/matrices/${m.id}`)).data.description, '', 'nothing of the refused save is kept');
+    assert.equal((await editor.post('/invoices', draft([line(variants[0], 11)]))).status, 409);
+    expectStatus(await save(editor, { description: 'same category' }), 200, 'another field');
+    expectStatus(await save(mover, { category_id: none.id }), 200, 'the holder');
+    assert.deepEqual(await where(), [none.id]);
+    expectStatus(await editor.post('/invoices', draft([line(variants[0], 10)])), 201, 'at cost now');
+    expectStatus(await save(admin, { category_id: cat.id }), 200, 'the admin, back up');
+    expectStatus(await save(admin, { category_id: low.id }), 200, 'the admin, down');
+    assert.deepEqual(await where(), [low.id]);
+  });
+
+  test('the import: a row that moves a product to a lower margin is refused for staff without the right, as is a product joining a matrix item of a lower margin; the rest of the file is imported', async () => {
+    const tag = `Min Price Import ${seq++}`;
+    const p = await product(10, 15, { name: `${tag} plain` });
+    const other = await product(10, 15, { name: `${tag} other` });
+    const flavour = await product(10, 15, { name: `${tag} juice (Mint)` });
+    const prices = { cost: 10, selling_price: 15, top_customer_price: 15, jobber_price: 15 };
+    expectStatus(await admin.post('/matrices', {
+      name: `${tag} juice`, category_id: none.id, attr1_name: 'Flavor', attr1_values: ['Lime'], ...prices, variants: [{ option1: 'Lime', ...prices }],
+    }), 201, 'matrix without a margin');
+    const csv = [
+      'name,category,description',
+      `${p.name},${none.name},to no margin`,
+      `${other.name},${cat.name},stays`,
+      `${flavour.name},,joins the matrix item`,
+      `${tag} new,${tag} new category,a new product`,
+    ].join('\n');
+
+    const refused = await importAs(editor, csv);
+    assert.equal(refused.status, 200, refused.message);
+    assert.deepEqual(refused.data.errors.map((e) => [e.name, e.message]), [[flavour.name, REFUSED], [p.name, REFUSED]]);
+    assert.deepEqual([refused.data.created, refused.data.updated], [1, 1], 'the other rows are imported');
+    assert.deepEqual([await categoryOf(p.id), await categoryOf(flavour.id)], [cat.id, cat.id]);
+    const kept = (await srv.db.query(`SELECT description, matrix_id FROM products WHERE id = ANY($1::uuid[]) ORDER BY name`, [[p.id, flavour.id]])).rows;
+    assert.deepEqual(kept, [{ description: '', matrix_id: null }, { description: '', matrix_id: null }], 'a refused row changes nothing');
+    assert.equal((await editor.post('/invoices', draft([line(p, 11)]))).status, 409);
+    // a file that only adds products still moves the one that joins a matrix item
+    const skipped = await importAs(editor, csv, 'skip');
+    assert.deepEqual(skipped.data.errors.map((e) => e.message), [REFUSED], 'joining a matrix item is a move in this mode too');
+    assert.equal(await categoryOf(flavour.id), cat.id);
+
+    const moved = await importAs(mover, csv);
+    assert.equal(moved.status, 200, moved.message);
+    assert.deepEqual(moved.data.errors, []);
+    assert.deepEqual([await categoryOf(p.id), await categoryOf(flavour.id), await categoryOf(other.id)], [none.id, none.id, cat.id]);
+    assert.equal((await srv.db.query(`SELECT name FROM products WHERE id = $1`, [flavour.id])).rows[0].name, `${tag} juice - Mint`);
   });
 });

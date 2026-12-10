@@ -241,6 +241,11 @@ async function build(b, sym, req = null) {
   // With a location, the stock reports read that location's quantity and its own alert level, else the product's.
   const atLocation = b.locationId && b.type !== 'price-list';
   const QTY = atLocation ? 'coalesce(s.quantity, 0)' : 'p.quantity';
+  // What is on a shelf, for units and values: with no location each location's shelf counts on its own,
+  // as on the Inventory page, so a count below zero at one takes nothing off the stock at another.
+  const SHELF = atLocation
+    ? 'GREATEST(coalesce(s.quantity, 0), 0)'
+    : '(SELECT coalesce(sum(GREATEST(ps.quantity, 0)), 0)::int FROM product_stock ps WHERE ps.product_id = p.id)';
   const ALERT = atLocation ? LOCATION_ALERT_SQL : ALERT_SQL;
   const productRows = async (extra) => {
     const params = [];
@@ -251,7 +256,7 @@ async function build(b, sym, req = null) {
     const stocked = seen ? `AND ${stockedAtSql(loc)}` : '';
     const cat = b.categoryId ? `AND p.category_id = ${bind(b.categoryId)}` : '';
     return (await query(
-      `SELECT p.*, ${QTY} AS stock_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
+      `SELECT p.*, ${QTY} AS stock_qty, ${SHELF} AS shelf_qty, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id
         ${join} WHERE true ${cat} ${stocked} ${extra} ORDER BY p.name`,
       params,
     )).rows;
@@ -703,8 +708,8 @@ async function build(b, sym, req = null) {
     };
   }
 
-  const stockValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.cost, 0);
-  const retailValue = rows.reduce((a, p) => a + Math.max(p.stock_qty, 0) * p.selling_price, 0);
+  const stockValue = rows.reduce((a, p) => a + p.shelf_qty * p.cost, 0);
+  const retailValue = rows.reduce((a, p) => a + p.shelf_qty * p.selling_price, 0);
   // no cost, selling price or value for someone who doesn't see prices; cost and the value at cost
   // also need "See cost prices"
   const prices = !req || seesPrices(req);
@@ -719,7 +724,7 @@ async function build(b, sym, req = null) {
     }[b.type] + (place ? ` · at ${place}` : ''),
     summary: [
       { label: 'Products', value: rows.length },
-      { label: 'Units in Stock', value: rows.reduce((a, p) => a + Math.max(p.stock_qty, 0), 0) },
+      { label: 'Units in Stock', value: rows.reduce((a, p) => a + p.shelf_qty, 0) },
       { label: 'Stock Value (Cost)', value: money(stockValue) },
       { label: 'Stock Value (Selling)', value: money(retailValue) },
     ],
@@ -739,7 +744,7 @@ async function build(b, sym, req = null) {
     rows: rows.map((p) => ({
       name: p.name, barcode: p.barcode || '', category: p.category_name || 'N/A', qty: p.stock_qty,
       ...Object.fromEntries(locationColumns.map((l) => [`at_${l.id}`, perLocation.byProduct.get(p.id).stock[l.id]])),
-      ...(cost ? { cost: money(p.cost), value: money(Math.max(p.stock_qty, 0) * p.cost) } : {}),
+      ...(cost ? { cost: money(p.cost), value: money(p.shelf_qty * p.cost) } : {}),
       ...(prices ? { selling: money(p.selling_price) } : {}),
     })),
   };
