@@ -33,22 +33,22 @@ const settingOn = async () => (await api.get('/settings/email')).data.customerBa
 test('Settings → Email: the switch starts off, says the emails go to customers, and turns on and off', async () => {
   await page.goto(`${srv.url}/admin/settings/company-settings`);
   const box = emailCard();
-  await box.getByText('Send customers their balance by email').waitFor();
+  await box.getByText('Email customers automatically').waitFor();
   const toggle = box.locator('#customer-balance-emails');
   assert.equal(await toggle.isChecked(), false);
   assert.match(await box.innerText(), /These emails go to your customers\./);
   assert.match(await box.innerText(), new RegExp(`On this server every customer email goes to ${TEST_ADDRESS} instead of the customer\\.`));
   await shot(page, 'balance-email-01-settings');
 
-  await box.locator('label').click();
+  await box.locator('label:has(#customer-balance-emails)').click();
   await toast(page, /Customer balance emails turned ON/);
   assert.equal(await toggle.isChecked(), true);
   assert.equal(await settingOn(), true);
   await page.reload();
-  await emailCard().getByText('Send customers their balance by email').waitFor();
+  await emailCard().getByText('Email customers automatically').waitFor();
   assert.equal(await emailCard().locator('#customer-balance-emails').isChecked(), true, 'kept after a reload');
 
-  await emailCard().locator('label').click();
+  await emailCard().locator('label:has(#customer-balance-emails)').click();
   await toast(page, /Customer balance emails turned OFF/);
   assert.equal(await settingOn(), false);
   noProblems();
@@ -60,7 +60,7 @@ test('Settings → Email: staff who may only view settings see the switch but ca
   try {
     await loginUI(p, srv.url, viewer.username, viewer.password);
     await p.goto(`${srv.url}/admin/settings/company-settings`);
-    await emailCard(p).getByText('Send customers their balance by email').waitFor();
+    await emailCard(p).getByText('Email customers automatically').waitFor();
     assert.equal(await emailCard(p).locator('#customer-balance-emails').isDisabled(), true);
     noProblems(p);
   } finally {
@@ -86,14 +86,17 @@ test('customer form: balance emails are on for a new customer, and one customer 
   await page.getByRole('button', { name: 'New Customer' }).click();
   await optOut().waitFor();
   assert.equal(await optOut().locator('#c-balance-emails').isChecked(), true, 'on for a new customer');
+  assert.match(await optOut().innerText(), /Add an email address above: without one this customer gets no emails\./, 'no address yet');
+  await page.locator('#c-email').fill('new@customers.test');
   assert.match(await optOut().innerText(), /Sent to the email above when the shop has them turned on in Settings\./);
+  await page.keyboard.press('Escape');
 
   const name = `Opt Out Customer ${Date.now()}`;
   const c = await fx.customer(api, { name, email: 'opt-out@customers.test' });
   await openCustomer(name);
   assert.equal(await optOut().locator('#c-balance-emails').isChecked(), true);
   await optOut().locator('label').click();
-  assert.match(await optOut().innerText(), /This customer gets no balance emails\./);
+  assert.match(await optOut().innerText(), /This customer gets no automatic emails\./);
   await shot(page, 'balance-email-02-customer');
   await page.getByRole('button', { name: /Save|Update/ }).last().click();
   await toast(page, /Customer updated/);
@@ -106,5 +109,36 @@ test('customer form: balance emails are on for a new customer, and one customer 
   await page.getByRole('button', { name: /Save|Update/ }).last().click();
   await saved;
   assert.equal(await balanceEmailsOf(c), true);
+  noProblems();
+});
+
+test('Settings → Email: what the email sends, the wait, the Gmail sender and the log', async () => {
+  await page.goto(`${srv.url}/admin/settings/company-settings`);
+  const box = emailCard();
+  await box.getByText('What the email sends').waitFor();
+  assert.equal(await box.locator('input[name="email-content"][value="balance"]').isChecked(), true, 'Balance only to start');
+  await box.getByText('The whole invoice or quote').click();
+  await toast(page, /Email settings saved/);
+  assert.equal((await api.get('/settings/email')).data.emailContent, 'document');
+
+  await box.locator('#email-delay').fill('10');
+  await box.locator('form', { has: page.locator('#email-delay') }).getByRole('button').click();
+  await toast(page, /Email settings saved/);
+  assert.equal((await api.get('/settings/email')).data.delayMinutes, 10);
+
+  const sender = page.getByTestId('email-sender');
+  assert.match(await sender.innerText(), /Send emails from/);
+  await sender.locator('#sender-gmail').fill('not-gmail@shop.test');
+  await sender.locator('#sender-password').fill('abcdefghijklmnop');
+  await sender.getByRole('button', { name: 'Check and save' }).click();
+  await toast(page, /Please fix the highlighted fields/);
+  assert.match(await sender.innerText(), /Enter a Gmail address/);
+
+  await page.getByTestId('email-log').getByText(/No customer emails yet|Latest customer emails/).first().waitFor();
+  await shot(page, 'balance-email-03-content');
+  await page.reload();
+  await emailCard().getByText('What the email sends').waitFor();
+  assert.equal(await emailCard().locator('input[name="email-content"][value="document"]').isChecked(), true, 'kept after a reload');
+  await api.put('/settings/email', { emailContent: 'balance' });
   noProblems();
 });

@@ -172,6 +172,22 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **Existing roles** start without the right (REQ-14.01), so after the deploy every staff role is search-only until the admin ticks it.
 
+## 2026-12-11 · Customer email: whole invoice or quote, the wait, the log, a Gmail sender (REQ-19.07 to 19.11)
+
+**Why.** The client tested the balance email on the live site and found it "not working". It had worked: two emails went to the only customer of 829 with an email address, 13 and 16 minutes after the first change (each change restarts the 6-minute wait). Nothing on screen showed that, or that customers without an address get nothing. The client also asked to choose between sending the balance and sending the whole invoice or quote, and the owner could not reach the server's .env to set the Gmail account.
+
+**What the email sends** is a Settings choice, `email.emailContent`: `balance` (the default, so nothing changes until the admin picks) or `document`. With `document` an email that tells of a new bill names the invoice number and attaches the invoice PDF (the same PDF as the Email button, with its cheques waiting to clear); an edited bill is named and attached again; payments, returns, bounces and cancels say what they said before. This lifts REQ-19.03's "never an invoice number, products or a PDF" for that admin choice only. Rejected: a separate email per invoice next to the balance email, which sends two emails for one sale.
+
+**Quotations** ride the same outbox as a new event `quote` { quotationId } on the customer's waiting row, queued in the quotation's save (create and copy) and when an approver lets a held one through. It is queued only in `document` mode and only for a quotation with a saved customer (a walk-in quotation has no customer row to queue on). At send time a quotation deleted, turned into an invoice, held or moved to another customer since is left out, and a quotation alone carries no balance line. Rejected: a second outbox table for quotations, which would need its own retries, cut-off and log for the same few emails.
+
+**The wait** is `email.delayMinutes`, 1 to 60 whole minutes; unset, BALANCE_EMAIL_DELAY_SECONDS applies as before (tests run with 2 seconds). The 5-delay cap counts in the chosen wait. Under 6 minutes a bill cancelled inside its 5-minute window can be emailed first; the screen says so, and the next email corrects the balance.
+
+**The log** is the outbox itself: GET /settings/email/log, the latest 50 rows with the customer, address, subject, times and the skip or error reason. Settings view.
+
+**The save says when no email will go**: an invoice save (not one held for approval) and, in `document` mode, a quotation save add "No email sent: this customer has no email address" or "… is turned off for automatic emails" while the switch is on. The customer form says an address is needed when the email field is empty.
+
+**The sender.** `email.senderGmail` and `email.senderPasswordEnc` (AES-256-GCM with SETTINGS_ENC_KEY, secrets.js) make emails go through smtp.gmail.com:465 as that address; without them the server's SMTP_* stay in use. The login is checked with Gmail before saving (nothing is sent); the password is 16 letters (spaces dropped), never sent back, and a blank one keeps the saved password for the same address. A password that no longer decrypts (another SETTINGS_ENC_KEY) falls back to the server's account. POST /email/test sends one short email from the account in use. Only Gmail is offered because that is the account the owner gave; GMAIL_SMTP_* exist only for tests. Rejected: any SMTP host in Settings, more to get wrong for no account anyone asked for.
+
 ## 2026-12-08 · Customer balance email (REQ-19.01 to 19.06)
 
 **Asked for** in the client's point 11: an automatic email to the customer when they are billed, when their balance changes (a cancel, a credit note or return, a refund) and for payments ("Payment received $X. Balance owed $Y.", "Payment of $X returned. Balance owed $Y."), amounts only, after a short delay, with a switch for the shop and an opt-out per customer.
