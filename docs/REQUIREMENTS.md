@@ -330,6 +330,11 @@ Source: client feedback point 11 (11a–11f).
 | REQ-19.04 | Also sent when the balance changes otherwise: an invoice cancelled, a credit note or return, a refund paid back. | M |
 | REQ-19.05 | Payments: "Payment received $X. Balance owed $Y."; a bounced cheque: "Payment of $X returned. Balance owed $Y." | M |
 | REQ-19.06 | A server setting can send every customer email to one test address instead (demo and staging). Real customer emails on the live site start only on the owner's go. | M |
+| REQ-19.07 | Settings → Email chooses what the email sends: the balance only (amounts, as REQ-19.03; the default) or the whole invoice or quote: each new bill's invoice number and PDF with the balance, and a new quotation for the customer with its PDF. Asked for by the client on 11 Dec. | M |
+| REQ-19.08 | The wait before sending is a setting, 1 to 60 minutes; without it the server's default applies. | M |
+| REQ-19.09 | Settings → Email lists the last 50 customer emails: waiting, sent, not sent or failed, with the customer, the address, the time and the reason. | M |
+| REQ-19.10 | Saving an invoice (or a quotation, when whole documents are sent) for a customer who will get no email says so: no email address, or turned off for automatic emails. | M |
+| REQ-19.11 | The account emails go from can be a Gmail address and app password saved in Settings → Email: the login is checked with Gmail before it is saved, the password is kept encrypted and never shown, a test email can be sent, and removing it falls back to the server's own account. | M |
 
 ## Open questions
 

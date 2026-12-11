@@ -186,6 +186,8 @@ async function decideQuotation(client, req, id, quotationId, b) {
     await recordPass(client, passOf(req, a, b.note), {
       invoiceId: null, invoiceNumber: q.quote_number, customerId: q.customer_id, customerName: q.customer_name, problems: [a.problem],
     });
+    // the hold was all that kept it from the customer (when the email sends whole documents)
+    await queueBalanceEmail(client, q.customer_id, { type: 'quote', quotationId: q.id });
   }
   return { a, number: q.quote_number };
 }

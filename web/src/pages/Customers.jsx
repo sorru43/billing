@@ -690,7 +690,11 @@ export default function Customers() {
               <span className="text-sm font-medium text-gray-600">Balance emails</span>
               <Toggle name="c-balance-emails" checked={editing.balanceEmails !== false} onChange={(v) => setEditing((c) => ({ ...c, balanceEmails: v }))} />
               <span className="text-xs text-gray-500">
-                {editing.balanceEmails === false ? 'This customer gets no balance emails.' : 'Sent to the email above when the shop has them turned on in Settings.'}
+                {editing.balanceEmails === false
+                  ? 'This customer gets no automatic emails.'
+                  : editing.email?.trim()
+                    ? 'Sent to the email above when the shop has them turned on in Settings.'
+                    : 'Add an email address above: without one this customer gets no emails.'}
               </span>
             </div>
             <div className="flex justify-end gap-2">

@@ -1,7 +1,7 @@
 // A tiny SMTP server for tests that read the mail the app sends: it accepts everything and keeps each
 // raw message. Start the app with smtpEnv(smtp) so it sends here.
 // For a send that fails: set `reject` on what fakeSmtp() returns and every message is refused (451) until
-// it is cleared. `gate`: a promise the server waits for before it answers a message, to hold a send open.
+// it is cleared. `badLogin`: every login is refused (535), as Gmail answers a wrong app password. `gate`: a promise the server waits for before it answers a message, to hold a send open.
 // `dropAfterData`: the server takes the whole message, keeps it, and hangs up without answering.
 // `dropOn`: a command ('MAIL', 'RCPT', 'DATA') the server hangs up on a moment after getting it, without
 // answering: the connection is lost before any of the message was sent.
@@ -9,7 +9,7 @@ import net from 'node:net';
 
 export function fakeSmtp() {
   const mails = [];
-  const box = { mails, reject: false, gate: null, dropAfterData: false, dropOn: null };
+  const box = { mails, reject: false, badLogin: false, gate: null, dropAfterData: false, dropOn: null };
   const server = net.createServer((sock) => {
     sock.setEncoding('utf8');
     let buf = '';
@@ -39,7 +39,7 @@ export function fakeSmtp() {
         }
         if (cmd === 'EHLO') sock.write('250-qa\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n');
         else if (cmd === 'HELO') sock.write('250 qa\r\n');
-        else if (cmd === 'AUTH') sock.write('235 2.7.0 OK\r\n');
+        else if (cmd === 'AUTH') sock.write(box.badLogin ? '535 5.7.8 Username and Password not accepted\r\n' : '235 2.7.0 OK\r\n');
         else if (cmd === 'MAIL') Promise.resolve(box.gate).then(() => sock.write(box.reject ? '451 4.3.0 try again later\r\n' : '250 OK\r\n'));
         else if (cmd === 'DATA') { inData = true; sock.write('354 go\r\n'); }
         else if (cmd === 'QUIT') { sock.write('221 bye\r\n'); sock.end(); }

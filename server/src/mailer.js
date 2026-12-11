@@ -1,9 +1,10 @@
 import nodemailer from 'nodemailer';
 import { getSmtp, getSetting } from './settings.js';
 
-export async function sendMail({ to, subject, text, html, attachments }) {
-  const smtp = getSmtp();
-  if (!smtp.host || !smtp.user) throw new Error('Email is not configured on the server (SMTP_* in server/.env).');
+// `smtp`: send as this account instead of the saved one (Settings → Email checks a new Gmail this way).
+export async function sendMail({ to, subject, text, html, attachments, smtp: given = null }) {
+  const smtp = given || (await getSmtp());
+  if (!smtp.host || !smtp.user) throw new Error('No email account is set up: add one in Settings → Email, or SMTP_* in server/.env.');
   // The server's 354 to DATA is where "was it sent?" stops having an answer. Before it no part of the
   // message has left, so a lost connection is a plain failure and the email is tried again. After it the
   // server may have accepted the message and its answer never arrived.
@@ -38,6 +39,19 @@ export async function sendMail({ to, subject, text, html, attachments }) {
     // a refusal from the server (it answered with a code) is a clear no at any point
     e.mayHaveBeenSent = handedOver && !e.responseCode;
     throw e;
+  }
+}
+
+// Logs in to the mail server and hangs up: nothing is sent. Throws what the server said on a refusal.
+export async function checkSmtpLogin(smtp) {
+  const transport = nodemailer.createTransport({
+    host: smtp.host, port: smtp.port, secure: smtp.secure, auth: { user: smtp.user, pass: smtp.pass },
+    connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000,
+  });
+  try {
+    await transport.verify();
+  } finally {
+    transport.close();
   }
 }
 

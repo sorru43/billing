@@ -18,6 +18,7 @@ import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { renderQuotationPdf, invoicePrintExtras } from '../invoicePrint.js';
 import { sendMail, escapeHtml } from '../mailer.js';
+import { queueBalanceEmail, noEmailNote } from '../balanceEmail.js';
 import {
   QUOTE_STATUSES, OPEN_STATUSES, quotationSettings, nextQuoteNumber, expireQuotations, quoteOut, addDays, isPastValidity, convertProblem,
   quoteAsPrintable, heldProblem,
@@ -223,13 +224,16 @@ r.post('/', requirePerm('quotations', 'create'), h(async (req, res) => {
         JSON.stringify(items), subtotal, discountTotal, taxTotal, total, b.notes, terms, req.user.id],
     );
     await settlePrice(client, req, rows[0].id, number, b, prep);
+    // emailed to the customer when Settings → Email sends whole documents (not while held for approval)
+    await queueBalanceEmail(client, prep.customerId, { type: 'quote', quotationId: rows[0].id });
     return { id: rows[0].id, prep };
   });
   if (result.refuse) return res.status(result.refuse.status).json(result.refuse.body);
   if (result.errors) return fail(res, 422, 'Please fix the highlighted items', result.errors);
   const q = await loadQuote(result.id);
+  const noEmail = q.price_approval ? '' : await noEmailNote(q.customer_id, 'quotation');
   ok(res, { ...quoteOut(q), warnings: result.prep.warnings, stockShort: result.prep.stockShort },
-    `Quotation ${q.quote_number} created${heldNote(result.prep)}${savedNote(result.prep)}`, 201);
+    `Quotation ${q.quote_number} created${heldNote(result.prep)}${savedNote(result.prep)}${noEmail}`, 201);
 }));
 
 r.put('/:id', requirePerm('quotations', 'edit'), h(async (req, res) => {
@@ -391,13 +395,15 @@ r.post('/:id/duplicate', requirePerm('quotations', 'create'), h(async (req, res)
         number, customerId: q.customer_id, customerName: q.customer_name, total, problem: low, note: `Copy of ${q.quote_number}`,
       });
     }
+    await queueBalanceEmail(client, q.customer_id, { type: 'quote', quotationId: rows[0].id });
     return { id: rows[0].id, from: q.quote_number, dropped: (q.items || []).length - kept.length, held: Boolean(low) };
   });
   if (!result.id) return fail(res, result.status, result.message);
   const q = await loadQuote(result.id);
   const dropped = result.dropped ? ` (${result.dropped} line${result.dropped === 1 ? '' : 's'} left out: product gone or turned off)` : '';
   const held = result.held ? '. It waits for approval of a price below the minimum' : '';
-  ok(res, quoteOut(q), `Quotation ${q.quote_number} made from ${result.from}${dropped}${held}`, 201);
+  const noEmail = result.held ? '' : await noEmailNote(q.customer_id, 'quotation');
+  ok(res, quoteOut(q), `Quotation ${q.quote_number} made from ${result.from}${dropped}${held}${noEmail}`, 201);
 }));
 
 r.delete('/:id', requirePerm('quotations', 'delete'), h(async (req, res) => {
