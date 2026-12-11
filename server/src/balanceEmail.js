@@ -1,5 +1,8 @@
-// Customer balance emails (REQ-19): a short email to the customer when what they owe changes. Amounts
-// only: never an invoice number, a product or a PDF.
+// Customer balance emails (REQ-19): a short email to the customer when what they owe changes.
+// Settings → Email → "What the email sends":
+//   balance   (the default) amounts only: never an invoice number, a product or a PDF.
+//   document  the same, plus each new bill's invoice number and its PDF, and a new quotation for the
+//             customer with its PDF (event `quote`). The admin chose to send the documents themselves.
 //
 // The change itself only writes a row (queueBalanceEmail, in the change's own transaction), so saving
 // never waits for the mail server. One row per customer waits at a time: a second change within the
@@ -14,6 +17,8 @@ import { query, tx } from './db.js';
 import { config } from './config.js';
 import { getSetting } from './settings.js';
 import { sendMail, escapeHtml } from './mailer.js';
+import { renderInvoicePdf, renderQuotationPdf } from './invoicePrint.js';
+import { WAITING_STATUSES } from './balance.js';
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
@@ -30,9 +35,18 @@ const PER_RUN = 50;
 const BILLED = ['unpaid', 'partial', 'paid'];
 const SETTLED_PAYMENT = ['cleared', 'bounced', 'cancelled'];
 
+export const EMAIL_CONTENT = ['balance', 'document'];
+
+// delayMinutes: Settings → Email "Wait before sending"; null = the server's BALANCE_EMAIL_DELAY_SECONDS.
 export async function balanceEmailSettings(db = null) {
-  return { customerBalanceEmails: (await getSetting('email', db)).customerBalanceEmails === true };
+  const e = await getSetting('email', db);
+  return {
+    customerBalanceEmails: e.customerBalanceEmails === true,
+    emailContent: EMAIL_CONTENT.includes(e.emailContent) ? e.emailContent : 'balance',
+    delayMinutes: Number.isInteger(e.delayMinutes) ? e.delayMinutes : null,
+  };
 }
+const delaySeconds = (settings) => (settings.delayMinutes ? settings.delayMinutes * 60 : config.balanceEmailDelaySeconds);
 
 // --- Queueing -----------------------------------------------------------------------------------
 
@@ -44,6 +58,7 @@ const EVENT_FIELDS = {
   payment: ['paymentId', 'amount'],
   payment_returned: ['paymentId', 'amount', 'charge'],
   payment_reversed: ['paymentId', 'amount'],
+  quote: ['quotationId'],
 };
 
 // The waiting email's events with one more. A later event about the same bill or payment replaces or
@@ -60,6 +75,8 @@ function withEvent(events, e) {
     case 'bill_cancelled':
       // never told of the bill: nothing to take back
       return has('bill', 'invoiceId') ? others(['bill'], 'invoiceId') : [...others(['bill_changed'], 'invoiceId'), e];
+    case 'quote':
+      return [...others(['quote'], 'quotationId'), e];
     case 'payment_reversed':
       return e.paymentId && has('payment', 'paymentId') ? others(['payment'], 'paymentId') : [...events, e];
     default:
@@ -70,13 +87,21 @@ function withEvent(events, e) {
 async function queue(db, customerId, event) {
   const fields = EVENT_FIELDS[event.type];
   if (!fields) throw new Error(`Unknown balance email event ${event.type}`);
-  if (!(await balanceEmailSettings(db)).customerBalanceEmails) return;
+  const settings = await balanceEmailSettings(db);
+  if (!settings.customerBalanceEmails) return;
+  if (event.type === 'quote' && settings.emailContent !== 'document') return;
+  const delay = delaySeconds(settings);
   const customer = (await db.query(`SELECT email, balance_emails FROM customers WHERE id = $1`, [customerId])).rows[0];
   if (!customer || !customer.email || !customer.balance_emails) return;
   if (event.type === 'bill' || event.type === 'bill_changed') {
     const inv = (await db.query(`SELECT status, total, customer_id FROM invoices WHERE id = $1`, [event.invoiceId])).rows[0];
     if (!inv || inv.customer_id !== customerId || !BILLED.includes(inv.status)) return;
     if (event.type === 'bill_changed' && event.previousTotal != null && round2(event.previousTotal) === round2(inv.total)) return;
+  }
+  if (event.type === 'quote') {
+    // held for a price below the minimum: it goes once an approver lets it through (priceApprovals.js)
+    const q = (await db.query(`SELECT customer_id, price_approval FROM quotations WHERE id = $1`, [event.quotationId])).rows[0];
+    if (!q || q.customer_id !== customerId || q.price_approval) return;
   }
   const e = { type: event.type };
   for (const f of fields) if (event[f] != null) e[f] = f.endsWith('Id') ? event[f] : round2(event[f]);
@@ -101,7 +126,7 @@ async function queue(db, customerId, event) {
                                     WHEN attempts > 0 THEN send_after
                                     ELSE greatest(send_after, least(now() + make_interval(secs => $3), created_at + make_interval(secs => $4))) END
             WHERE id = $1`,
-          [row.id, JSON.stringify(events), config.balanceEmailDelaySeconds, config.balanceEmailDelaySeconds * MAX_DELAYS, e.type === 'bill'],
+          [row.id, JSON.stringify(events), delay, delay * MAX_DELAYS, e.type === 'bill'],
         );
       }
       return;
@@ -110,7 +135,7 @@ async function queue(db, customerId, event) {
     const added = await db.query(
       `INSERT INTO customer_balance_emails (customer_id, events, send_after) VALUES ($1, $2, now() + make_interval(secs => $3))
        ON CONFLICT (customer_id) WHERE status = 'pending' DO NOTHING`,
-      [customerId, JSON.stringify(events), config.balanceEmailDelaySeconds],
+      [customerId, JSON.stringify(events), delay],
     );
     if (added.rowCount) return;
   }
@@ -125,6 +150,7 @@ async function queue(db, customerId, event) {
 //   payment          { paymentId, amount }            a payment was recorded
 //   payment_returned { paymentId, amount, charge }    a cheque bounced
 //   payment_reversed { paymentId, amount }            a payment was cancelled or marked not received
+//   quote            { quotationId }                  a quotation was made for the customer (document mode only)
 // A walk-in (no customerId) gets none. Nothing here stops the change it is called from: a failure to
 // queue is logged and the change still saves.
 export async function queueBalanceEmail(db, customerId, event) {
@@ -172,7 +198,7 @@ async function billsOf(db, row) {
   const ids = [...new Set(row.events.filter((e) => e.type === 'bill' || e.type === 'bill_changed').map((e) => e.invoiceId))];
   if (!ids.length) return new Map();
   const { rows } = await db.query(
-    `SELECT i.id, i.total, coalesce(i.paid_amount, 0) AS paid_amount,
+    `SELECT i.*, coalesce(i.paid_amount, 0) AS paid_amount,
             (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p
               WHERE p.invoice_id = i.id AND p.amount > 0 AND p.status <> ALL($4::text[])) AS waiting
        FROM invoices i WHERE i.id = ANY($1::uuid[]) AND i.customer_id = $2 AND i.status = ANY($3::text[])`,
@@ -181,9 +207,34 @@ async function billsOf(db, row) {
   return new Map(rows.map((i) => [i.id, i]));
 }
 
-// { skip: why } or { to, recipient, subject, text, html }.
+// Cheques and wires on this invoice still waiting to clear, as the invoice PDF lists them.
+async function pendingOn(db, invoiceId) {
+  const { rows } = await db.query(
+    `SELECT p.amount, p.payment_method, p.reference FROM customer_payments p
+      WHERE (p.invoice_id = $1 OR EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id = p.id AND a.invoice_id = $1))
+        AND p.status = ANY($2::text[]) ORDER BY p.created_at`,
+    [invoiceId, WAITING_STATUSES],
+  );
+  return rows.map((p) => ({ amount: Number(p.amount), method: p.payment_method, reference: p.reference || '' }));
+}
+
+// The quotations in the email, as they are now: one deleted, turned into an invoice, held for approval or
+// moved to another customer since is left out.
+async function quotesOf(db, row) {
+  const ids = [...new Set(row.events.filter((e) => e.type === 'quote').map((e) => e.quotationId))];
+  if (!ids.length) return new Map();
+  const { rows } = await db.query(
+    `SELECT * FROM quotations WHERE id = ANY($1::uuid[]) AND customer_id = $2 AND price_approval IS NULL AND status IN ('draft', 'sent', 'approved')`,
+    [ids, row.customer_id],
+  );
+  return new Map(rows.map((q) => [q.id, q]));
+}
+
+// { skip: why } or { to, recipient, subject, text, html, attachments }.
 async function compose(db, row) {
-  if (!(await balanceEmailSettings(db)).customerBalanceEmails) return { skip: 'Balance emails were turned off' };
+  const settings = await balanceEmailSettings(db);
+  if (!settings.customerBalanceEmails) return { skip: 'Balance emails were turned off' };
+  const documents = settings.emailContent === 'document';
   const account = await customerAccount(db, row.customer_id);
   if (!account) return { skip: 'The customer was deleted' };
   if (!account.balanceEmails) return { skip: 'The customer was opted out' };
@@ -192,23 +243,49 @@ async function compose(db, row) {
   const symbol = company.currencySymbol || '$';
   const money = (n) => `${symbol}${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const bills = await billsOf(db, row);
+  const quotes = documents ? await quotesOf(db, row) : new Map();
 
   const said = [];
+  const attachments = [];
+  const attached = { bills: [], quotes: [] };
   let billed = 0;
   let loneBill = null;
+  let owedLines = 0; // events about money (a quotation alone is not)
   for (const e of row.events) {
     if (e.type === 'bill' || e.type === 'bill_changed') {
       const inv = bills.get(e.invoiceId);
       if (!inv) continue; // cancelled, deleted or another customer's since
       billed += 1;
-      if (e.type === 'bill') {
+      owedLines += 1;
+      const named = documents ? `Invoice ${inv.invoice_number}` : null;
+      if (e.type === 'bill' || documents) {
         const total = round2(inv.total);
         const paid = total > 0 && round2(total - Number(inv.paid_amount) - Number(inv.waiting)) <= 0;
-        said.push(`Today's bill ${money(total)}.${paid ? ' Paid.' : ''}`);
-        loneBill = { total, paid };
+        if (e.type === 'bill') {
+          said.push(`${named ? `${named}, today's bill` : "Today's bill"} ${money(total)}.${paid ? ' Paid.' : ''}`);
+          loneBill = { total, paid };
+        } else {
+          said.push(`${named} was changed to ${money(inv.total)}.`);
+        }
+        if (documents && !attached.bills.includes(inv.invoice_number)) {
+          attached.bills.push(inv.invoice_number);
+          attachments.push({
+            filename: `${inv.invoice_number}.pdf`,
+            content: await renderInvoicePdf(inv, { pending: await pendingOn(db, inv.id) }),
+            contentType: 'application/pdf',
+          });
+        }
       } else {
         said.push(`Your bill was changed to ${money(inv.total)}.`);
       }
+    } else if (e.type === 'quote') {
+      const q = quotes.get(e.quotationId);
+      if (!q || attached.quotes.includes(q.quote_number)) continue;
+      const valid = q.valid_until ? `, valid until ${String(q.valid_until).slice(0, 10)}` : '';
+      said.push(`Quotation ${q.quote_number} ${money(q.total)}${valid}.`);
+      attached.quotes.push(q.quote_number);
+      attachments.push({ filename: `${q.quote_number}.pdf`, content: await renderQuotationPdf(q), contentType: 'application/pdf' });
+      continue;
     } else if (e.type === 'bill_cancelled') {
       said.push(`A bill of ${money(e.amount)} was cancelled.`);
     } else if (e.type === 'return') {
@@ -224,19 +301,27 @@ async function compose(db, row) {
     }
   }
   if (!said.length) return { skip: 'Nothing left to tell the customer' };
+  owedLines += row.events.filter((e) => !['bill', 'bill_changed', 'quote'].includes(e.type)).length;
 
   // A new bill alone: paid at once says only that; with nothing else owed it says only the bill.
+  // A quotation alone changes nothing owed: no balance line.
   const billOnly = row.events.length === 1 && loneBill && (loneBill.paid || (account.owed === loneBill.total && !account.credit));
-  if (!billOnly) {
+  if (!billOnly && owedLines) {
     said.push(account.credit > 0 ? `Credit balance ${money(account.credit)}.` : `${billed ? 'Total owed' : 'Balance owed'} ${money(account.owed)}.`);
   }
 
   const companyName = company.companyName || '';
   const message = said.join(' ');
+  const from = companyName ? ` from ${companyName}` : '';
+  let subject = companyName ? `Your balance with ${companyName}` : 'Your account balance';
+  if (attached.bills.length === 1 && !attached.quotes.length) subject = `Invoice ${attached.bills[0]}${from}`;
+  else if (attached.quotes.length === 1 && !attached.bills.length && !owedLines) subject = `Quotation ${attached.quotes[0]}${from}`;
+  else if (attachments.length) subject = `Your documents${from}`;
   return {
     recipient: account.email,
     to: config.customerEmailTo || account.email,
-    subject: companyName ? `Your balance with ${companyName}` : 'Your account balance',
+    subject,
+    attachments,
     text: `Hello ${account.name},\n\n${message}\n${companyName ? `\n${companyName}\n` : ''}`,
     html: `<p>Hello ${escapeHtml(account.name)},</p><p>${escapeHtml(message)}</p>${companyName ? `<p>${escapeHtml(companyName)}</p>` : ''}`,
   };
@@ -302,7 +387,7 @@ async function send(row) {
       await query(`UPDATE customer_balance_emails SET status = 'skipped', last_error = $2 WHERE id = $1 AND status = 'sending'`, [row.id, mail.skip]);
       return;
     }
-    await sendMail({ to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
+    await sendMail({ to: mail.to, subject: mail.subject, text: mail.text, html: mail.html, attachments: mail.attachments });
   } catch (e) {
     await sendFailed(row, mail, e);
     return;
@@ -341,4 +426,44 @@ export function startBalanceEmailJob() {
   const run = () => sendDueBalanceEmails().catch((e) => console.error('balance emails:', e.message));
   const seconds = Math.min(30, Math.max(0.5, config.balanceEmailDelaySeconds / 4));
   setInterval(run, seconds * 1000).unref();
+}
+
+// --- Said on the save -------------------------------------------------------------------------------
+
+// What the save's message adds when an email is on but this customer won't get one: '' otherwise.
+// `kind`: 'invoice' or 'quotation' (a quotation is emailed only when the email sends whole documents).
+export async function noEmailNote(customerId, kind = 'invoice') {
+  if (!customerId) return '';
+  const settings = await balanceEmailSettings();
+  if (!settings.customerBalanceEmails) return '';
+  if (kind === 'quotation' && settings.emailContent !== 'document') return '';
+  const c = (await query(`SELECT email, balance_emails FROM customers WHERE id = $1`, [customerId])).rows[0];
+  if (!c) return '';
+  if (!c.balance_emails) return '. No email sent: this customer is turned off for automatic emails';
+  if (!c.email) return '. No email sent: this customer has no email address';
+  return '';
+}
+
+// --- The log (Settings → Email) ----------------------------------------------------------------------
+
+export async function emailLog(limit = 50) {
+  const { rows } = await query(
+    `SELECT e.id, e.status, e.created_at, e.send_after, e.sent_at, e.attempts, e.last_error, e.recipient, e.sent_to, e.subject,
+            c.name AS customer_name, c.email AS customer_email
+       FROM customer_balance_emails e LEFT JOIN customers c ON c.id = e.customer_id
+      ORDER BY e.created_at DESC LIMIT $1`,
+    [limit],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    status: r.status,
+    customerName: r.customer_name || '',
+    to: r.sent_to || r.recipient || r.customer_email || '',
+    subject: r.subject || '',
+    queuedAt: r.created_at,
+    sendAfter: r.status === 'pending' ? r.send_after : null,
+    sentAt: r.sent_at,
+    attempts: r.attempts,
+    note: r.last_error || '',
+  }));
 }

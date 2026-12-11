@@ -4,7 +4,7 @@ import { requirePerm } from '../auth.js';
 import { query } from '../db.js';
 import { h, ok, fail, validate } from '../http.js';
 import express from 'express';
-import { getSetting, setSetting } from '../settings.js';
+import { getSetting, setSetting, getSmtp } from '../settings.js';
 import { untiedOnly } from '../locationScope.js';
 import {
   LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, PDF_LOGO_KINDS, PDF_IMAGE_MAX_SIDE, sniffImage, saveLogo, deleteLogo, getLogo, pdfImageProblem,
@@ -19,7 +19,9 @@ import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../pri
 import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
 import { staffPaySettings, ROUND_TO } from '../staffPay.js';
-import { balanceEmailSettings } from '../balanceEmail.js';
+import { balanceEmailSettings, EMAIL_CONTENT, emailLog } from '../balanceEmail.js';
+import { sendMail, checkSmtpLogin, escapeHtml } from '../mailer.js';
+import { encrypt } from '../secrets.js';
 import { config } from '../config.js';
 import { adjustReasons } from '../stock.js';
 
@@ -268,19 +270,110 @@ r.put('/staff-pay', requirePerm('settings', 'edit'), h(async (req, res) => {
   ok(res, await staffPaySettings(), 'Staff pay settings saved');
 }));
 
-// Email (REQ-19): whether customers are sent their balance when it changes (balanceEmail.js). Off until
-// turned on. testAddress: where every customer email goes instead on this server (CUSTOMER_EMAIL_TO), if set.
-const emailOut = async () => ({ ...(await balanceEmailSettings()), testAddress: config.customerEmailTo || null });
+// Email (REQ-19): whether customers are sent an email when what they owe changes (balanceEmail.js), and
+// what it sends: amounts only, or the invoice / quotation itself. Off until turned on. testAddress: where
+// every customer email goes instead on this server (CUSTOMER_EMAIL_TO), if set.
+// The sender: a Gmail account and its app password saved here (encrypted, never sent back), else the
+// server's own SMTP_* in server/.env.
+async function emailOut() {
+  const e = await getSetting('email');
+  const s = await balanceEmailSettings();
+  return {
+    ...s,
+    defaultDelaySeconds: config.balanceEmailDelaySeconds,
+    testAddress: config.customerEmailTo || null,
+    sender: {
+      gmail: e.senderGmail || '',
+      passwordSaved: Boolean(e.senderPasswordEnc),
+      serverAddress: config.smtpDefaults.host && config.smtpDefaults.user ? config.smtpDefaults.from : '',
+    },
+  };
+}
 
 r.get('/email', requirePerm('settings', 'view'), h(async (req, res) => {
   ok(res, await emailOut());
 }));
 
+// Any of the three; the others keep what they were.
 r.put('/email', requirePerm('settings', 'edit'), h(async (req, res) => {
-  const b = validate(z.object({ customerBalanceEmails: z.boolean({ message: 'Choose on or off' }) }), req.body, res);
+  const b = validate(z.object({
+    customerBalanceEmails: z.boolean({ message: 'Choose on or off' }).optional(),
+    emailContent: z.enum(EMAIL_CONTENT, { message: 'Choose what the email sends' }).optional(),
+    delayMinutes: z.coerce.number({ message: 'Enter the minutes (1 to 60)' })
+      .pipe(z.number().int('Whole minutes only').min(1, 'At least 1 minute').max(60, 'At most 60 minutes')).optional(),
+  }), req.body, res);
   if (!b) return;
-  await setSetting('email', { ...(await getSetting('email')), customerBalanceEmails: b.customerBalanceEmails });
-  ok(res, await emailOut(), b.customerBalanceEmails ? 'Customer balance emails turned ON' : 'Customer balance emails turned OFF');
+  const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  if (!Object.keys(given).length) return fail(res, 422, 'Nothing to save');
+  await setSetting('email', { ...(await getSetting('email')), ...given });
+  const message = Object.keys(given).length === 1 && 'customerBalanceEmails' in given
+    ? (given.customerBalanceEmails ? 'Customer balance emails turned ON' : 'Customer balance emails turned OFF')
+    : 'Email settings saved';
+  ok(res, await emailOut(), message);
+}));
+
+// "Send emails from": a Gmail address and an app password (Google Account → Security → App passwords).
+// The login is checked with Gmail before it is saved. A blank password keeps the saved one for the same
+// address.
+const GMAIL = /^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/;
+r.put('/email/sender', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({
+    gmail: z.string({ message: 'Enter the Gmail address' }).trim().toLowerCase().regex(GMAIL, 'Enter a Gmail address (…@gmail.com)'),
+    appPassword: z.string().max(100).default('').transform((v) => v.replace(/\s+/g, '')),
+  }), req.body, res);
+  if (!b) return;
+  const saved = await getSetting('email');
+  const keep = !b.appPassword && saved.senderPasswordEnc && saved.senderGmail === b.gmail;
+  if (!keep && !/^[a-z]{16}$/i.test(b.appPassword)) {
+    const msg = 'Enter the 16-letter app password Google gave you (not your Gmail password)';
+    return fail(res, 422, msg, { appPassword: msg });
+  }
+  if (!keep) {
+    try {
+      await checkSmtpLogin({ ...config.gmailSmtp, user: b.gmail, pass: b.appPassword });
+    } catch (e) {
+      const msg = `Gmail did not accept this address and app password: ${e.response || e.message}`;
+      return fail(res, 422, msg, { appPassword: 'Gmail did not accept it' });
+    }
+  }
+  await setSetting('email', {
+    ...saved,
+    senderGmail: b.gmail,
+    senderPasswordEnc: keep ? saved.senderPasswordEnc : encrypt(b.appPassword),
+  });
+  ok(res, await emailOut(), `Emails now go from ${b.gmail}`);
+}));
+
+r.delete('/email/sender', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const { senderGmail, senderPasswordEnc, ...rest } = await getSetting('email');
+  await setSetting('email', rest);
+  const out = await emailOut();
+  ok(res, out, out.sender.serverAddress ? `Gmail removed: emails go from ${out.sender.serverAddress} again` : 'Gmail removed: no email account is set up now');
+}));
+
+// One short email from the account emails go from now, to see it arrive (and not in Spam).
+r.post('/email/test', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const to = z.string().trim().email().max(200).safeParse(req.body?.to);
+  if (!to.success) return fail(res, 422, 'Enter a valid email address', { to: 'Enter a valid email address' });
+  const smtp = await getSmtp();
+  const company = await getSetting('company');
+  const name = company.companyName || 'the billing app';
+  try {
+    await sendMail({
+      to: to.data,
+      subject: `Test email from ${name}`,
+      text: `This is a test email from ${name}. Emails to your customers will come from this address.`,
+      html: `<p>This is a test email from ${escapeHtml(name)}. Emails to your customers will come from this address.</p>`,
+    });
+  } catch (e) {
+    return fail(res, 502, `Could not send the test email: ${e.message}`);
+  }
+  ok(res, null, `Test email sent to ${to.data} from ${smtp.from}. If it isn't in the inbox in a minute, look in Spam.`);
+}));
+
+// The last 50 automatic customer emails: waiting, sent, skipped (and why) or failed (and why).
+r.get('/email/log', requirePerm('settings', 'view'), h(async (req, res) => {
+  ok(res, await emailLog(50));
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may

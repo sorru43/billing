@@ -21,7 +21,7 @@ import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation, doesNotSell } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import { invoiceSearch, searchPage, searchPagination, phoneMatchSql, emailMatchSql } from '../listSearch.js';
-import { queueBalanceEmail } from '../balanceEmail.js';
+import { queueBalanceEmail, noEmailNote } from '../balanceEmail.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -650,6 +650,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
   let msg = result.remembered ? `Invoice created. ${pricesNote(result.remembered)}` : 'Invoice created';
   if (result.invoice.status === HELD) msg = `Invoice ${result.invoice.invoice_number} saved as Pending approval. Its stock is held until an approver decides.`;
   if (result.pendingAmount > 0) msg += `. ${result.pendingAmount.toFixed(2)} is pending clearance: the invoice counts it as paid once it clears`;
+  if (result.invoice.status !== HELD) msg += await noEmailNote(result.invoice.customer_id);
   ok(res, { ...fullOut(result.invoice), pricesRemembered: result.remembered, pendingAmount: result.pendingAmount }, msg, 201);
 }));
 

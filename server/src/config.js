@@ -27,6 +27,13 @@ export const config = {
   // How long a balance email waits after the change, so a quick fix sends one email, not two. Just over
   // the 5 minutes a new invoice can be cancelled in: a bill cancelled by mistake is never emailed.
   balanceEmailDelaySeconds: Math.max(1, Number(process.env.BALANCE_EMAIL_DELAY_SECONDS) || 360),
+  // Settings → Email → "Send emails from": a Gmail account and its app password, saved in the app. The
+  // server below is Gmail's; the GMAIL_SMTP_* variables exist only so tests can point it at a fake server.
+  gmailSmtp: {
+    host: process.env.GMAIL_SMTP_HOST || 'smtp.gmail.com',
+    port: Number(process.env.GMAIL_SMTP_PORT || 465),
+    secure: String(process.env.GMAIL_SMTP_SECURE || 'true') === 'true',
+  },
   smtpDefaults: {
     host: process.env.SMTP_HOST || '',
     port: Number(process.env.SMTP_PORT || 465),
