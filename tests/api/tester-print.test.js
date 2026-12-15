@@ -330,7 +330,7 @@ describe('page budget at the boundaries', () => {
     });
   });
 
-  test('30 lines, rich header, a part payment, a pending cheque and short notes + terms still fit on one page', async (t) => {
+  test('30 lines, rich header, a part payment, a pending check and short notes + terms still fit on one page', async (t) => {
     await withCompany(RICH_COMPANY, async () => {
       await withPrint({ terms: 'Payment due within 30 days. Goods remain our property until paid in full.' }, async () => {
         const c = await richCustomer();
@@ -664,10 +664,10 @@ describe('money on the print matches the invoice', () => {
     assert.equal(full.status, 'paid');
     assert.match(last, /Balance Due \$0\.00/);
   });
-  test('pending ACH + pending cheque + cash: pending listed, not counted as paid', async () => {
+  test('pending ACH + pending check + cash: pending listed, not counted as paid', async () => {
     const c = await fx.customer(admin);
     const inv = await invoiceOf(5, { customer: c, payment: { cash: 3, check: 4, checkNumber: 'CHK-77', ach: 5, achReference: 'ACH-QA' } });
-    await check(inv, { has: [/Pending clearance: Cheque #CHK-77 \$4\.00/, /Pending clearance: ACH #ACH-QA \$5\.00/, /Paid \(cleared\) \$3\.00/] });
+    await check(inv, { has: [/Pending clearance: Check #CHK-77 \$4\.00/, /Pending clearance: ACH #ACH-QA \$5\.00/, /Paid \(cleared\) \$3\.00/] });
   });
   test('many pending payments (8 cheques) all listed on the totals, nothing off the page', async () => {
     const c = await fx.customer(admin);

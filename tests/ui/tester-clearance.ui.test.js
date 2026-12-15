@@ -49,7 +49,7 @@ async function toPaymentStep(pg, { customer, walkIn }) {
 }
 const boxOf = (pg, label) => pg.locator('div.rounded-lg', { has: pg.getByLabel(label) }).last();
 
-test('BUG: typing a cheque amount, then "Full" on the Check box, saves the typed amount, not the one shown', async () => {
+test('BUG: typing a check amount, then "Full" on the Check box, saves the typed amount, not the one shown', async () => {
   await toPaymentStep(page, { customer: acme });
   await page.getByLabel('Check amount').fill('30');
   await page.getByLabel('Check number').fill('FULL-1');
@@ -90,7 +90,7 @@ test('New Invoice, walk-in, mixed methods: cash + cheque + Zelle + wire', async 
   noProblems();
 });
 
-test('Walk-in Mark as Paid with a cheque already pending: says how much more fits, records only that', async () => {
+test('Walk-in Mark as Paid with a check already pending: says how much more fits, records only that', async () => {
   const w = await fx.invoice(api, { walkInName: 'QA Walk Cap', product: prod, amount: 100, payment: cheque(60, 'CAP-1') });
   await go(`/admin/invoices/view/${w.id}`);
   await page.getByRole('button', { name: 'Mark as Paid' }).click();
@@ -104,7 +104,7 @@ test('Walk-in Mark as Paid with a cheque already pending: says how much more fit
   noProblems();
 });
 
-test('Admin bounces a cleared cheque from the invoice page: warning shown, invoice reopens, red badge', async () => {
+test('Admin bounces a cleared check from the invoice page: warning shown, invoice reopens, red badge', async () => {
   const inv = await fx.invoice(api, { customer: acme, product: prod, amount: 100, payment: cheque(100, 'CLR-B') });
   const p = (await fx.getInvoice(api, inv.id)).payments[0];
   expectStatus(await api.post(`/payments/${p.id}/clear`, {}), 200, 'clear');
@@ -115,7 +115,7 @@ test('Admin bounces a cleared cheque from the invoice page: warning shown, invoi
   await modal.getByText(/already cleared\. It will be taken back/).waitFor();
   await modal.getByRole('button', { name: 'Mark Bounced' }).click();
   await toast(page, /marked bounced/);
-  await page.getByText(/Cheque bounced #CLR-B/).first().waitFor();
+  await page.getByText(/Check bounced #CLR-B/).first().waitFor();
   assert.equal((await fx.getInvoice(api, inv.id)).status, 'unpaid');
   assert.equal(await row.getByRole('button').count(), 0, 'a bounced payment has no actions');
   noProblems();
@@ -242,7 +242,7 @@ test('French: new Phase 1 labels on the translated payment screens', async () =>
     const english = [];
     await go('/admin/payments/pending', fr);
     await fr.getByTestId('pending-table').waitFor();
-    if (await fr.getByPlaceholder(/Search customer, cheque/).count()) english.push('Pending Payments: search placeholder');
+    if (await fr.getByPlaceholder(/Search customer, check/).count()) english.push('Pending Payments: search placeholder');
     await go('/admin/payments', fr);
     await fr.getByTestId('history-totals').waitFor();
     const head = await fr.locator('table thead').innerText();
@@ -295,15 +295,15 @@ test('Pending Payments: Cancel offered per row; ticked rows that leave the list 
   noProblems();
 });
 
-test('New Invoice: the cheque date has a visible label; a long reference is shortened in the badge', async () => {
+test('New Invoice: the check date has a visible label; a long reference is shortened in the badge', async () => {
   await toPaymentStep(page, { customer: acme });
   await page.getByLabel('Check amount').fill('100');
   const box = boxOf(page, 'Check amount');
-  assert.match(await box.innerText(), /Cheque Date|Date on cheque/i);
+  assert.match(await box.innerText(), /Check Date|Date on check/i);
   await page.getByLabel('Check number').fill('ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123');
   await page.getByRole('button', { name: /^Done/ }).click();
   await page.waitForURL(/\/admin\/invoices\/view\//);
-  const badge = page.getByText(/Cheque pending \$100\.00/).first();
+  const badge = page.getByText(/Check pending \$100\.00/).first();
   await badge.waitFor();
   const t = await badge.innerText();
   assert.ok(!t.includes('ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123'), `badge shows the whole reference: ${t}`);

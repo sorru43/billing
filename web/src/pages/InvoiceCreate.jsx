@@ -113,7 +113,7 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
 
   return (
     <div className="relative w-full" ref={ref}>
-      <input
+      <input autoComplete="off"
         ref={inputRef}
         className={`${smallCls} ${error ? 'border-red-500' : ''}`}
         placeholder="Search name or scan barcode..."
@@ -208,7 +208,7 @@ function CustomerPicker({ onPick }) {
 
   return (
     <div className="relative sm:col-span-2" ref={ref}>
-      <input
+      <input autoComplete="off"
         className={smallCls}
         placeholder="Search saved customers by name, company, email or phone..."
         value={q}
@@ -242,7 +242,7 @@ function CustomerPicker({ onPick }) {
 
 // customerId: the saved customer picked for this invoice, if any. Money above the total is then kept
 // on their account (older bills, then credit) instead of being change, and the footer says so.
-// Cheques and bank wires (Settings → Payments) are saved as pending: the invoice counts them as paid
+// Checks and bank wires (Settings → Payments) are saved as pending: the invoice counts them as paid
 // only once someone marks them cleared, so the footer shows them apart from the money received now.
 export function InvoicePaymentSection({ total, payment, setPayment, money, customerId }) {
   const { t } = useI18n();
@@ -298,7 +298,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
   const amountInput = (value, onChange, label) => (
     <div className="relative">
       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-sm">$</span>
-      <input
+      <input autoComplete="off"
         type="number"
         step="0.01"
         min="0"
@@ -311,7 +311,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
     </div>
   );
   const textInput = (value, onChange, placeholder, label = placeholder) => (
-    <input
+    <input autoComplete="off"
       type="text"
       maxLength={100}
       placeholder={placeholder}
@@ -378,12 +378,12 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
               {checkVal > 0 && textInput(payment.checkBank, (v) => set({ checkBank: v }), t('pay.bank_name', 'Bank (optional)'), 'Check bank')}
               {checkVal > 0 && (
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-500">
-                  <span className="whitespace-nowrap">{t('pay.cheque_date_short', 'Cheque Date')}</span>
+                  <span className="whitespace-nowrap">{t('pay.cheque_date_short', 'Check Date')}</span>
                   <DateInput
                     value={payment.checkDate}
                     onChange={(v) => set({ checkDate: v })}
-                    aria-label="Date on cheque"
-                    title={t('pay.cheque_date', 'Date on cheque (optional)')}
+                    aria-label="Date on check"
+                    title={t('pay.cheque_date', 'Date on check (optional)')}
                     className="w-full min-w-0 px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs text-gray-900 font-normal focus:outline-none focus:ring-1 focus:ring-purple-600"
                   />
                 </label>
@@ -402,7 +402,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
             {amountInput(payment.zelle || '', (v) => set({ zelle: v, bank: '' }), 'Zelle amount')}
           </div>
 
-          {/* Bank / wire: waits for clearing like a cheque */}
+          {/* Bank / wire: waits for clearing like a check */}
           <div className={box(wireVal > 0, 'bg-sky-50/50 border-sky-300 ring-sky-300')}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
@@ -416,7 +416,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
             </div>
           </div>
 
-          {/* ACH: waits for clearing by default, like a cheque */}
+          {/* ACH: waits for clearing by default, like a check */}
           <div className={box(achVal > 0, 'bg-teal-50/50 border-teal-300 ring-teal-300')}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
@@ -573,7 +573,7 @@ export function InvoicePaymentModal({
           </button>
         </div>
 
-        {/* Payment Methods: Cash, Cheque, Bank, Credit / Debit, Others */}
+        {/* Payment Methods: Cash, Check, Bank, Credit / Debit, Others */}
         <div className="space-y-3">
           <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
             Enter Payment Received
@@ -595,7 +595,7 @@ export function InvoicePaymentModal({
             </div>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold">$</span>
-              <input
+              <input autoComplete="off"
                 type="number"
                 step="0.01"
                 min="0"
@@ -608,11 +608,11 @@ export function InvoicePaymentModal({
             </div>
           </div>
 
-          {/* Cheque */}
+          {/* Check */}
           <div className="p-3 border border-gray-200 rounded-lg bg-white space-y-1 hover:border-purple-300 transition-colors">
             <div className="flex justify-between items-center">
               <label className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                <CheckSquare size={16} className="text-blue-600" /> Cheque
+                <CheckSquare size={16} className="text-blue-600" /> Check
               </label>
               <button
                 type="button"
@@ -623,9 +623,9 @@ export function InvoicePaymentModal({
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
+              <input autoComplete="off"
                 type="text"
-                placeholder="Cheque # (optional)"
+                placeholder="Check # (optional)"
                 value={payment.chequeNumber || payment.checkNumber || ''}
                 disabled={payment.isNotPaid}
                 onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, chequeNumber: e.target.value, checkNumber: e.target.value }))}
@@ -633,7 +633,7 @@ export function InvoicePaymentModal({
               />
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold">$</span>
-                <input
+                <input autoComplete="off"
                   type="number"
                   step="0.01"
                   min="0"
@@ -662,7 +662,7 @@ export function InvoicePaymentModal({
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
+              <input autoComplete="off"
                 type="text"
                 placeholder="Bank / Transfer Ref (optional)"
                 value={payment.bankReference || ''}
@@ -672,7 +672,7 @@ export function InvoicePaymentModal({
               />
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold">$</span>
-                <input
+                <input autoComplete="off"
                   type="number"
                   step="0.01"
                   min="0"
@@ -701,7 +701,7 @@ export function InvoicePaymentModal({
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
+              <input autoComplete="off"
                 type="text"
                 placeholder="Card Ref / Last 4 (optional)"
                 value={payment.cardReference || ''}
@@ -711,7 +711,7 @@ export function InvoicePaymentModal({
               />
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold">$</span>
-                <input
+                <input autoComplete="off"
                   type="number"
                   step="0.01"
                   min="0"
@@ -740,7 +740,7 @@ export function InvoicePaymentModal({
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
+              <input autoComplete="off"
                 type="text"
                 placeholder="Description / Reference"
                 value={payment.otherNote || ''}
@@ -750,7 +750,7 @@ export function InvoicePaymentModal({
               />
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold">$</span>
-                <input
+                <input autoComplete="off"
                   type="number"
                   step="0.01"
                   min="0"
@@ -1523,7 +1523,8 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
 
   return (
     <div ref={topRef} className="md:p-4 min-h-screen border border-gray-200 rounded">
-      <form onSubmit={handleDone}>
+      {/* the shop asked that nothing typed on a bill is offered again by the browser */}
+      <form onSubmit={handleDone} autoComplete="off">
         <div className="max-w-7xl mx-auto space-y-4 p-2">
           <div className="flex justify-between items-center gap-3 mb-2">
             <h1 className="text-2xl font-bold text-gray-950 ">
@@ -1548,7 +1549,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
           <div className={`grid grid-cols-1 gap-4 w-full ${pickLocation ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
             <div>
               <label className="block text-sm font-medium text-gray-900">{isQuote ? 'Quotation Number' : t('inv.invoice_number', 'Invoice Number')}</label>
-              <input readOnly value={number} className={`${fieldCls} mt-1 bg-gray-50`} title={editing ? 'The invoice number stays the same' : 'Assigned automatically when saved'} />
+              <input autoComplete="off" readOnly value={number} className={`${fieldCls} mt-1 bg-gray-50`} title={editing ? 'The invoice number stays the same' : 'Assigned automatically when saved'} />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">
@@ -1618,7 +1619,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                   )
                 )}
                 <div className="sm:col-span-2">
-                  <input
+                  <input autoComplete="off"
                     required
                     maxLength={200}
                     placeholder="Customer name *"
@@ -1643,11 +1644,11 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                   {form.customerId && <LicenceNote customerId={form.customerId} className="mt-2" />}
                 </div>
                 <div>
-                  <input type="email" maxLength={200} placeholder="Customer email" value={form.customerEmail} onChange={set('customerEmail')} className={smallCls} />
+                  <input autoComplete="off" type="email" maxLength={200} placeholder="Customer email" value={form.customerEmail} onChange={set('customerEmail')} className={smallCls} />
                   {errors.customerEmail && <p className="text-xs text-red-600 mt-1">{errors.customerEmail}</p>}
                 </div>
-                <input maxLength={30} placeholder="Phone" value={form.customerPhone} onChange={set('customerPhone')} className={smallCls} />
-                <textarea
+                <input autoComplete="off" maxLength={30} placeholder="Phone" value={form.customerPhone} onChange={set('customerPhone')} className={smallCls} />
+                <textarea autoComplete="off"
                   rows={2}
                   maxLength={1000}
                   placeholder="Address"
@@ -1699,7 +1700,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        <textarea
+                        <textarea autoComplete="off"
                           rows={1}
                           maxLength={1000}
                           placeholder={t('inv.description', 'Description')}
@@ -1709,7 +1710,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                         />
                       </td>
                       <td className="px-3 py-3">
-                        <input
+                        <input autoComplete="off"
                           type="number"
                           min="1"
                           step="1"
@@ -1721,7 +1722,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                         {errors[`${l.key}.quantity`] && <p className="text-xs text-red-600 mt-1">{errors[`${l.key}.quantity`]}</p>}
                       </td>
                       <td className="px-3 py-3">
-                        <input
+                        <input autoComplete="off"
                           type="number"
                           min="0"
                           step="0.01"
@@ -1747,7 +1748,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                         )}
                         {l.product && l.source === 'manual' && form.customerId && Number(l.rate) > 0 && (
                           <label className="mt-1 flex items-center gap-1 text-[11px] text-gray-600 cursor-pointer select-none whitespace-nowrap">
-                            <input
+                            <input autoComplete="off"
                               type="checkbox"
                               checked={l.remember !== false}
                               onChange={(e) => setRow(l.key, { remember: e.target.checked })}
@@ -1785,7 +1786,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
               <div>
                 <h2 className="text-xl font-bold text-gray-950 mb-2">{t('inv.extra_info', 'Extra Information')}</h2>
                 <label className="block text-sm font-medium text-gray-700">{t('inv.notes', 'Additional Notes')}</label>
-                <textarea
+                <textarea autoComplete="off"
                   rows={4}
                   maxLength={5000}
                   placeholder="Enter Notes / Terms"
@@ -1797,7 +1798,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
               {isQuote && (
                 <div>
                   <label htmlFor="quote-terms" className="block text-sm font-medium text-gray-700">Terms (printed on the quotation)</label>
-                  <textarea
+                  <textarea autoComplete="off"
                     id="quote-terms"
                     rows={3}
                     maxLength={5000}
@@ -1862,7 +1863,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
                 <label className="text-sm font-medium text-gray-700">{t('inv.status', 'Payment Status')}</label>
                 {['unpaid', 'paid'].map((s) => (
                   <label key={s} className="flex items-center cursor-pointer">
-                    <input type="radio" name="status" value={s} checked={form.status === s} onChange={set('status')} className="h-4 w-4 accent-purple-600" />
+                    <input autoComplete="off" type="radio" name="status" value={s} checked={form.status === s} onChange={set('status')} className="h-4 w-4 accent-purple-600" />
                     <span className="ml-2 text-sm text-gray-700 capitalize">{s === 'unpaid' ? t('inv.status_unpaid', 'Unpaid') : t('inv.status_paid', 'Paid in Full')}</span>
                   </label>
                 ))}

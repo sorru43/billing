@@ -1,5 +1,5 @@
 // Client's payment types: Cash, Bank Account (Check, Zelle, Wire, ACH), plus Card and Other.
-// ACH is new: saved as "ach", waits for clearing by default (like a cheque / wire), works on
+// ACH is new: saved as "ach", waits for clearing by default (like a check / wire), works on
 // New Invoice, Mark as Paid, Receive Payment, the filters, Settings and vendor payments.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';

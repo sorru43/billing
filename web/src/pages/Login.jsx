@@ -14,7 +14,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -51,12 +51,13 @@ export default function Login() {
           <p className="text-sm text-gray-500 mt-1">{t('login.signin_desc', 'Sign in to access the dashboard')}</p>
         </div>
         {error && <div className="p-3 text-sm text-red-700 bg-red-100 border border-red-300 rounded-lg">{error}</div>}
-        <form onSubmit={submit} className="space-y-4">
+        {/* the shop asked that the browser offer no saved login: the email and password are typed every time */}
+        <form onSubmit={submit} className="space-y-4" autoComplete="off">
           <div>
             <label htmlFor="email" className="block text-sm font-medium text-gray-700">
               {t('login.email', 'Email Address')}
             </label>
-            <input id="email" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required className={`${input} mt-1`} />
+            <input id="email" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required className={`${input} mt-1`} />
           </div>
           <div>
             <label htmlFor="password" className="block text-sm font-medium text-gray-700">
@@ -66,7 +67,7 @@ export default function Login() {
               <input
                 id="password"
                 type={show ? 'text' : 'password'}
-                autoComplete="current-password"
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required

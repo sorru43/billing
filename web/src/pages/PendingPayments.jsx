@@ -69,7 +69,7 @@ export default function PendingPayments() {
           </button>
         )}
       </div>
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder={t('pay.search_pending', 'Search customer, cheque #, bank, invoice...')} limit={list.limit} onLimit={list.setLimit}>
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder={t('pay.search_pending', 'Search customer, check #, bank, invoice...')} limit={list.limit} onLimit={list.setLimit}>
         <label className="flex items-center gap-1 text-sm text-gray-600">
           {t('pay.from', 'From')}
           <DateInput value={list.filter('from')} onChange={(v) => list.setFilter('from', v)} className={filterCls} aria-label="From date" />
@@ -114,9 +114,9 @@ export default function PendingPayments() {
               <th className={th}>{t('pay.customer', 'Customer')}</th>
               <th className={th}>{t('pay.invoice', 'Invoice')}</th>
               <th className={th}>{t('pay.method', 'Method')}</th>
-              <th className={th}>{t('pay.cheque_no', 'Cheque # / Ref')}</th>
+              <th className={th}>{t('pay.cheque_no', 'Check # / Ref')}</th>
               <th className={th}>{t('pay.bank', 'Bank')}</th>
-              <th className={th}>{t('pay.cheque_date_short', 'Cheque Date')}</th>
+              <th className={th}>{t('pay.cheque_date_short', 'Check Date')}</th>
               <th className={th}>{t('pay.days_pending', 'Days Pending')}</th>
               <th className={`${th} text-right`}>{t('pay.amount', 'Amount')}</th>
               <th className={th}>{t('action.actions', 'Actions')}</th>

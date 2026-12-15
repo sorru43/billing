@@ -116,7 +116,7 @@ after(async () => {
 describe('the switch and the opt-out (REQ-19.01)', () => {
   test('is off until turned on: a new bill queues and sends nothing', async () => {
     assert.deepEqual(expectStatus(await admin.get('/settings/email'), 200).data, {
-      customerBalanceEmails: false, emailContent: 'balance', delayMinutes: null, defaultDelaySeconds: DELAY_SECONDS, testAddress: null,
+      customerBalanceEmails: false, emailContent: 'balance', delaySeconds: null, defaultDelaySeconds: DELAY_SECONDS, testAddress: null,
       sender: { gmail: '', passwordSaved: false, serverAddress: 'qa@test.local' },
     });
     const c = (await customer()).data;
@@ -220,7 +220,7 @@ describe('a new bill (REQ-19.02, REQ-19.03)', () => {
     assert.equal((await fx.balance(admin, c.id)).balance, 1370.5);
   });
 
-  test('paid at once: the total, marked Paid, and nothing else, by cash or by a cheque still to clear', async () => {
+  test('paid at once: the total, marked Paid, and nothing else, by cash or by a check still to clear', async () => {
     const { c } = await owing(250);
     const cash = await told(c, async () => expectStatus(await admin.post('/invoices', bill(c, 120, { payment: { cash: 120 } })), 201, 'invoice'));
     assert.equal(cash.says, "Today's bill $120.00. Paid.");
@@ -365,7 +365,7 @@ describe('payments (REQ-19.05)', () => {
     assert.equal(over.says, 'Payment received $100.00. Credit balance $60.25.');
   });
 
-  test('a cheque counts as received while it waits to clear; clearing it sends nothing more', async () => {
+  test('a check counts as received while it waits to clear; clearing it sends nothing more', async () => {
     const { c } = await owing(120);
     let chequeIn;
     const received = await told(c, async () => { chequeIn = await payOnAccount(c, 50, 'check'); });
@@ -393,7 +393,7 @@ describe('payments (REQ-19.05)', () => {
     assert.equal((await fx.balance(admin, c.id)).balance, 145);
   });
 
-  test('a bill paid by a cheque that bounces: the customer owes it again', async () => {
+  test('a bill paid by a check that bounces: the customer owes it again', async () => {
     const c = (await customer()).data;
     let inv;
     const paid = await told(c, async () => { inv = expectStatus(await admin.post('/invoices', bill(c, 120, { payment: cheque(120) })), 201, 'invoice').data; });

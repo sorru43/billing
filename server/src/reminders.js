@@ -10,7 +10,7 @@ import { ownLocation, seesCost } from './locationScope.js';
 import { chequesDue } from './vendorCheques.js';
 import { TRIES_PER_APPROVER } from './minPrice.js';
 
-const cheques = (n) => `${n} cheque${n === 1 ? '' : 's'}`;
+const cheques = (n) => `${n} check${n === 1 ? '' : 's'}`;
 
 // Two-step transfers (REQ-18.08): transfers on their way to the user's location (every one in transit
 // for staff not tied to a location) and, for the admin, short receipts to resolve. No amounts.
@@ -69,7 +69,7 @@ export async function approvalTryNotices(req) {
 
 export async function remindersFor(req) {
   const items = [];
-  // Cheques both ways, for the admin and roles with Payment clearance view.
+  // Checks both ways, for the admin and roles with Payment clearance view.
   if (can(req, 'payment_clearance', 'view')) {
     const sym = (await getSetting('company')).currencySymbol || '$';
     const money = (n) => `${sym}${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -84,7 +84,7 @@ export async function remindersFor(req) {
         text: `${cheques(mine.count)} to deposit today (${money(mine.amount)})`, link: '/admin/payments/pending?toDeposit=1',
       });
     }
-    // our cheques to vendors whose date has come and that have not cleared: the money must be in the
+    // our checks to vendors whose date has come and that have not cleared: the money must be in the
     // account. Vendor money, so only with "See cost prices" (routes/vendorCheques.js).
     const theirs = seesCost(req) ? await chequesDue(ownLocation(req)) : { count: 0 };
     if (theirs.count) {

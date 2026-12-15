@@ -1,4 +1,4 @@
-// Phase 1 in a headless browser: the screens for cheque / wire clearance, driven like a user would.
+// Phase 1 in a headless browser: the screens for check / wire clearance, driven like a user would.
 // Data is set up through the API; every check is made on the page.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +32,7 @@ const go = (path) => page.goto(`${srv.url}${path}`);
 const cheque = (amount, number) => ({ check: amount, checkNumber: number });
 const noProblems = () => assert.deepEqual(page.problems, [], 'no console errors or page errors');
 
-test('New Invoice: a cheque payment is shown as pending and the invoice stays unpaid', async () => {
+test('New Invoice: a check payment is shown as pending and the invoice stays unpaid', async () => {
   await go('/admin/invoices/create-invoice');
   await page.getByPlaceholder(/Search saved customers/).fill('Acme Wholesale UI');
   await page.getByRole('button', { name: /Acme Wholesale UI/ }).first().click();
@@ -52,9 +52,9 @@ test('New Invoice: a cheque payment is shown as pending and the invoice stays un
   await page.getByTestId('invoice-payments').waitFor();
   const body = await page.locator('.invoice-sheet').innerText();
   assert.match(body, /Unpaid/);
-  assert.match(body, /Payment received \(pending clearance\): Cheque #1049/);
+  assert.match(body, /Payment received \(pending clearance\): Check #1049/);
   assert.match(body, /Balance Due\s*\$25\.00/);
-  assert.match(await page.getByText(/Cheque pending \$25\.00 \(#1049\)/).first().innerText(), /Cheque pending/);
+  assert.match(await page.getByText(/Check pending \$25\.00 \(#1049\)/).first().innerText(), /Check pending/);
   const row = page.getByTestId('invoice-payments').locator('tbody tr').first();
   assert.match(await row.innerText(), /Check[\s\S]*#1049[\s\S]*TD Bank[\s\S]*Pending/);
   await shot(page, '02-invoice-pending');
@@ -89,7 +89,7 @@ test('Printing hides the payments table but keeps the pending line', async () =>
   }
 });
 
-test('Mark as Paid by cheque: bank and cheque date fields, "Record as Pending"', async () => {
+test('Mark as Paid by cheque: bank and check date fields, "Record as Pending"', async () => {
   const inv = await fx.invoice(api, { customer: acme, product: prod, amount: 300 });
   await go(`/admin/invoices/view/${inv.id}`);
   await page.getByRole('button', { name: 'Mark as Paid' }).click();
@@ -98,12 +98,12 @@ test('Mark as Paid by cheque: bank and cheque date fields, "Record as Pending"',
   await page.getByRole('radio', { name: 'Check' }).click();
   await page.getByPlaceholder('e.g. 1049').fill('5501');
   await page.getByPlaceholder('e.g. TD Bank').fill('BMO');
-  await page.getByLabel('Date on cheque').fill('2026-11-28');
+  await page.getByLabel('Date on check').fill('2026-11-28');
   await page.getByTestId('pending-note').waitFor();
   await shot(page, '04-mark-paid-cheque');
   await page.getByRole('button', { name: 'Record as Pending' }).click();
   await toast(page, /Pending clearance/);
-  await page.getByText(/Cheque pending \$300\.00 \(#5501\)/).first().waitFor();
+  await page.getByText(/Check pending \$300\.00 \(#5501\)/).first().waitFor();
   const row = page.getByTestId('invoice-payments').locator('tbody tr').first();
   assert.match(await row.innerText(), /BMO/);
   // Cash: no pending note, normal button
@@ -120,9 +120,9 @@ test('Invoice list: "Has pending payment" tab and badges', async () => {
   await page.getByRole('tab', { name: 'Has pending payment' }).click();
   await page.waitForURL(/status=pending/);
   // wait for the filtered list itself (the All list may still be on screen for a moment)
-  await page.locator('table tbody', { hasText: /Cheque pending \$40\.00 \(#P-1\)/ }).waitFor();
+  await page.locator('table tbody', { hasText: /Check pending \$40\.00 \(#P-1\)/ }).waitFor();
   // wait for it too: reading the table once could catch it mid-refresh (empty)
-  await page.locator('table tbody', { hasText: /Cheque pending \$300\.00/ }).waitFor();
+  await page.locator('table tbody', { hasText: /Check pending \$300\.00/ }).waitFor();
   await page.getByRole('tab', { name: 'Partial' }).click();
   await page.waitForURL(/status=partial/);
   await shot(page, '05-invoice-list-pending');
@@ -135,7 +135,7 @@ test('Pending Payments: totals, select all, bulk Mark Cleared', async () => {
   await fx.invoice(api, { customer: c, product: prod, amount: 150, payment: { wire: 150, wireReference: 'WIRE-9' } });
   await go('/admin/payments/pending');
   await page.getByTestId('pending-table').getByText('BULK-1').waitFor();
-  await page.getByPlaceholder(/Search customer, cheque/).fill('Bulk Customer UI');
+  await page.getByPlaceholder(/Search customer, check/).fill('Bulk Customer UI');
   await page.getByTestId('pending-table').locator('tbody tr').nth(1).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="pending-table"] tbody tr').length === 2);
   assert.match(await page.getByTestId('pending-total').innerText(), /\$350\.00/);
@@ -210,16 +210,16 @@ test('Dashboard shows the pending payments card; sidebar has both Payments links
   await go('/admin');
   const card = page.getByTestId('dash-pending');
   await card.waitFor();
-  assert.match(await card.innerText(), /Pending cheques[\s\S]*\d/);
+  assert.match(await card.innerText(), /Pending checks[\s\S]*\d/);
   await page.getByRole('button', { name: /^Payments/ }).click();
   await page.getByRole('link', { name: 'Pending Payments' }).waitFor();
   await page.getByRole('link', { name: 'Payment History' }).waitFor();
   noProblems();
 });
 
-test('Reports: Cheque Register lists cheques with status', async () => {
+test('Reports: Check Register lists checks with status', async () => {
   await go('/admin/reports');
-  await page.getByRole('button', { name: /Cheque Register/ }).click();
+  await page.getByRole('button', { name: /Check Register/ }).click();
   await page.getByText('NSF-7').first().waitFor();
   const text = await page.locator('body').innerText();
   assert.match(text, /BULK-1[\s\S]*cleared/);
@@ -227,7 +227,7 @@ test('Reports: Cheque Register lists cheques with status', async () => {
   noProblems();
 });
 
-test('Settings → Payments: untick Check and cheques count as paid at once', async () => {
+test('Settings → Payments: untick Check and checks count as paid at once', async () => {
   await go('/admin/settings/company-settings');
   const box = page.getByTestId('payment-settings');
   await box.getByLabel('Check waits for clearing').waitFor();

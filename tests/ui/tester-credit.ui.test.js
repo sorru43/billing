@@ -107,7 +107,7 @@ test('credit bar counts the credit balance: no "goes over" for an invoice the se
   assert.match(text, /\$0\.00 of \$100\.00 · with this invoice \$70\.00/);
 });
 
-test('popup per mode and role: admin approval (reason), admin warn, staff warn; count details show pending cheques', async () => {
+test('popup per mode and role: admin approval (reason), admin warn, staff warn; count details show pending checks', async () => {
   await rules('approval');
   const c = await limited('invoice_count', 1);
   await fx.invoice(api, { customer: c, product: prod, amount: 60, payment: { check: 60, checkNumber: 'UI-P1' } });
@@ -116,7 +116,7 @@ test('popup per mode and role: admin approval (reason), admin warn, staff warn; 
   let pop = popup(page);
   await pop.waitFor();
   let text = await pop.innerText();
-  assert.match(text, /Open now\s*1 \(1 with a cheque \/ wire pending\)/);
+  assert.match(text, /Open now\s*1 \(1 with a check \/ wire pending\)/);
   assert.equal(await pop.getByRole('button', { name: 'Request admin approval' }).count(), 0);
   assert.equal(await pop.getByRole('button', { name: 'Save anyway' }).count(), 0);
   assert.equal(await pop.getByRole('button', { name: 'Approve & continue' }).isDisabled(), true);
@@ -406,7 +406,7 @@ test('approval asked with a part payment (cash + cheque) is saved with that same
   await staffPage.getByRole('button', { name: /^Done/ }).click();
   const pop = popup(staffPage);
   await pop.waitFor();
-  assert.match(await pop.innerText(), /This invoice\s*\$120\.00/, '$180 less $60 cash; the cheque is pending');
+  assert.match(await pop.innerText(), /This invoice\s*\$120\.00/, '$180 less $60 cash; the check is pending');
   await pop.getByRole('button', { name: 'Request admin approval' }).click();
   await pop.getByTestId('approval-status').getByText(/Waiting/).waitFor();
   const id = await approveLatest(c);
@@ -436,7 +436,7 @@ test('changing the payment after approval (cash → cheque) and saving again ope
   await approveLatest(c);
   await pop.getByRole('button', { name: 'Check approval' }).click();
   await pop.getByTestId('approval-status').getByText(/Approved/).waitFor();
-  // Cancel, then pay by cheque instead of cash: a new save gets a fresh popup (no stale "Approved")
+  // Cancel, then pay by check instead of cash: a new save gets a fresh popup (no stale "Approved")
   await pop.getByRole('button', { name: 'Cancel' }).click();
   await staffPage.getByLabel('Cash amount').fill('');
   await staffPage.getByLabel('Check amount').fill('50');

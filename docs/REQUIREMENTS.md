@@ -331,10 +331,18 @@ Source: client feedback point 11 (11a–11f).
 | REQ-19.05 | Payments: "Payment received $X. Balance owed $Y."; a bounced cheque: "Payment of $X returned. Balance owed $Y." | M |
 | REQ-19.06 | A server setting can send every customer email to one test address instead (demo and staging). Real customer emails on the live site start only on the owner's go. | M |
 | REQ-19.07 | Settings → Email chooses what the email sends: the balance only (amounts, as REQ-19.03; the default) or the whole invoice or quote: each new bill's invoice number and PDF with the balance, and a new quotation for the customer with its PDF. Asked for by the client on 11 Dec. | M |
-| REQ-19.08 | The wait before sending is a setting, 1 to 60 minutes; without it the server's default applies. | M |
+| REQ-19.08 | The wait before sending is a setting: right away, 30 seconds, or 1 to 60 minutes; without it the server's default applies. | M |
 | REQ-19.09 | Settings → Email lists the last 50 customer emails: waiting, sent, not sent or failed, with the customer, the address, the time and the reason. | M |
 | REQ-19.10 | Saving an invoice (or a quotation, when whole documents are sent) for a customer who will get no email says so: no email address, or turned off for automatic emails. | M |
 | REQ-19.11 | The account emails go from can be a Gmail address and app password saved in Settings → Email: the login is checked with Gmail before it is saved, the password is kept encrypted and never shown, a test email can be sent, and removing it falls back to the server's own account. | M |
+| REQ-19.12 | The Email button on an invoice or a quotation follows "What the email sends": with Balance only it emails what the customer owes, with no PDF, to the address typed in; a sale or quotation with no customer account still sends its PDF. Asked for by the client on 15 Dec. | M |
+
+## 20. Client changes of 15 December
+
+| ID | Requirement | Priority |
+|---|---|---|
+| REQ-20.01 | Every screen, PDF, email, report and message says "check", not "cheque" (US spelling). Stored values, links and the French texts stay as they are. | M |
+| REQ-20.02 | The browser offers nothing saved on a bill or a quotation (customer name, phone, address, email, notes) or on the login page (email and password); "Remember me" starts unticked, so a login lasts the working day unless ticked. | M |
 
 ## Open questions
 
@@ -369,3 +377,4 @@ From the plan, still to confirm with the client:
 | 2026-12-08 | REQ-14.03 reworded: the 5 characters are letters or digits, so brackets, dashes and spaces can't stand in for a search (DECISIONS, section 14). |
 | 2026-12-08 | REQ-1.03 reworded: Deposited is now a status of its own between Pending and Cleared (REQ-13.05), where it was a date noted on a pending cheque. REQ-1.19 and open question 1 marked answered by REQ-13.04. |
 | 2026-12-08 | REQ-15.02 wording: the reason and note are needed on a count that changes the stock; a count that matches it writes nothing. REQ-8.13: an adjustment is now a typed count (REQ-15.01), no longer a signed change. |
+| 2026-12-15 | Client changes of 15 December: REQ-19.08 widened (right away, 30 seconds), REQ-19.12 and section 20 added. |

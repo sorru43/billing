@@ -21,7 +21,8 @@ import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation, doesNotSell } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import { invoiceSearch, searchPage, searchPagination, phoneMatchSql, emailMatchSql } from '../listSearch.js';
-import { queueBalanceEmail, noEmailNote } from '../balanceEmail.js';
+import { queueBalanceEmail, noEmailNote, balanceOnlyEmail } from '../balanceEmail.js';
+import { sendMail } from '../mailer.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -279,7 +280,7 @@ function paymentEntries(b) {
   return { payEntries, notPaid };
 }
 
-// What a new invoice leaves owing after the money taken with it that counts as paid now (not cheques /
+// What a new invoice leaves owing after the money taken with it that counts as paid now (not checks /
 // wires / ACH that wait for clearing). "Paid in Full" with no amount pays it all as Other.
 // `clearanceMethods`: paymentSettings(), loaded before the transaction (see checkInvoiceRules).
 function owedAfterPayments(b, total, clearanceMethods) {
@@ -322,7 +323,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (only?.nothing) return ok(res, { invoices: [], pagination: pagination(0, asked.page, asked.limit) });
   const { limit, page, offset } = searchPage(req, asked);
   // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
-  // cancelled | pending_approval, or pending = any invoice with a cheque / wire waiting to clear. A
+  // cancelled | pending_approval, or pending = any invoice with a check / wire waiting to clear. A
   // cancelled invoice was unpaid and one waiting for approval will be, so both are listed for those who
   // see unpaid ones.
   const tab = ['unpaid', 'partial', 'paid', 'pending', 'cancelled', HELD].includes(req.query.status) ? req.query.status : null;
@@ -598,7 +599,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       [invoiceId, number, customerId, b.customerName, b.invoiceDate, total, 0, 'unpaid', JSON.stringify(items), loc.id],
     );
 
-    // Cheques / wires taken now wait for clearing (balance.js); everything else pays the invoice now.
+    // Checks / wires taken now wait for clearing (balance.js); everything else pays the invoice now.
     let pendingAmount = 0;
     if (customerId) {
       // Credit from an earlier overpayment pays this invoice first.
@@ -728,7 +729,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
 
   if (inv.customer_id) {
     // Saved customer: this invoice first, then older bills, then credit. Nothing is dropped.
-    // A cheque / wire waits as pending and settles when it is marked cleared.
+    // A check / wire waits as pending and settles when it is marked cleared.
     const result = await tx(async (client) => {
       const paid = await receiveCustomerPayment(client, {
         customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
@@ -748,7 +749,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   }
 
   // No saved customer: there is nowhere to carry extra money, so cap at what this invoice owes
-  // (less any cheque / wire already pending on it).
+  // (less any check / wire already pending on it).
   const result = await tx(async (client) => {
     const locked = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [inv.id])).rows[0];
     if (!locked) return { status: 404, error: 'Invoice not found' };
@@ -883,7 +884,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
 
     const { items, subtotal, discountTotal, taxTotal, total } = buildLines(b, byId);
 
-    // Sales rules, before anything is written. What it owes now vs before (a pending cheque is not paid).
+    // Sales rules, before anything is written. What it owes now vs before (a pending check is not paid).
     // licences: only the products this edit adds (or all of them when it moves to another customer)
     const licenceProducts = customerId === inv.customer_id ? new Set([...newQty.keys()].filter((id) => !oldQty.has(id))) : null;
     const problems = await checkInvoiceRules(client, {
@@ -973,6 +974,16 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
   ok(res, { ...fullOut(result.invoice), creditAdded: result.creditAdded, pricesRemembered: result.remembered }, msg);
 }));
 
+// What the Email button sends for this invoice: its PDF, or with Settings → Email on Balance only what
+// the customer owes (a walk-in has no balance, so its PDF goes).
+r.get('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
+  const inv = (await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
+  if (!inv) return fail(res, 404, 'Invoice not found');
+  if (!(await canOpenInvoice(req, inv))) return fail(res, 403, openFailMessage(req, inv));
+  ok(res, { sends: (await balanceOnlyEmail(inv.customer_id, { invoice: inv })) ? 'balance' : 'document' });
+}));
+
 // Send the invoice to the customer (or another address).
 r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
@@ -983,13 +994,15 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
   if (rows[0].status === 'cancelled') return fail(res, 422, wasCancelled(rows[0], 'emailed'));
   if (rows[0].status === HELD) return fail(res, 422, awaitsApproval(rows[0], 'emailed'));
+  const balance = await balanceOnlyEmail(rows[0].customer_id, { invoice: rows[0] });
   try {
-    await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
+    if (balance) await sendMail({ to: to.data, ...balance });
+    else await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
   } catch (e) {
     return fail(res, 502, `Could not send email: ${e.message}`);
   }
   await closeAfterPrint(req, rows[0].id); // emailing it counts as printing it
-  ok(res, null, `Invoice emailed to ${to.data}`);
+  ok(res, { sends: balance ? 'balance' : 'document' }, balance ? `Balance emailed to ${to.data}` : `Invoice emailed to ${to.data}`);
 }));
 
 // The Print button calls this before opening the print dialog: a locked-out cashier's window closes.

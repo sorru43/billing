@@ -1,6 +1,6 @@
 // Pending payments and post-dated cheques (REQ-13) in a headless browser: the expense Pending tab with due
-// dates and what is overdue, a vendor's Pending tab (bills not fully paid, our cheques not cleared), a
-// cheque's status changed from the vendor page and from Vendor Cheques, a customer's cheque marked
+// dates and what is overdue, a vendor's Pending tab (bills not fully paid, our checks not cleared), a
+// cheque's status changed from the vendor page and from Vendor Checks, a customer's check marked
 // Deposited, and the reminders on the dashboard and the bell.
 // Own database and port: billing_autotest_pending_ui on 3732.
 import { test, before, after } from 'node:test';
@@ -45,7 +45,7 @@ const receive = async (v, cost) => expectStatus(await api.post('/receivings', {
 }), 201, 'receiving').data;
 const cheque = async (v, amount, extra = {}) => expectStatus(await api.post(`/vendors/${v.id}/payments`, {
   amount, paymentMethod: 'check', paymentDate: daysAgo(2), ...extra,
-}), 200, 'vendor cheque').data.payment;
+}), 200, 'vendor check').data.payment;
 const staffPage = async (rights) => {
   const s = await fx.staff(api, srv.url, rights);
   const p = await newPage(browser);
@@ -104,7 +104,7 @@ test('Pending tab: an expense past its due date reads overdue, counts on the Ove
   noProblems();
 });
 
-test('Pay Vendor by cheque asks for the date on the cheque; the vendor Pending tab shows the bills still owed and the cheque', async () => {
+test('Pay Vendor by check asks for the date on the check; the vendor Pending tab shows the bills still owed and the check', async () => {
   const v = await vendor('Pending Tab Vendor UI');
   const a = await receive(v, 100);
   const b = await receive(v, 60);
@@ -118,16 +118,16 @@ test('Pay Vendor by cheque asks for the date on the cheque; the vendor Pending t
   await page.locator('#vendor-cheque-date').fill(ahead(5));
   await shot(page, 'pend-03-pay-vendor-cheque');
   await page.getByRole('button', { name: /Confirm Payment/ }).click();
-  await toast(page, /the cheque stays pending until it clears/);
+  await toast(page, /the check stays pending until it clears/);
 
-  // one bill paid in full, one part paid, and the cheque that did it: 1 bill + 1 cheque
+  // one bill paid in full, one part paid, and the check that did it: 1 bill + 1 cheque
   await page.getByRole('button', { name: /^Pending \(2\)/ }).waitFor();
   const bills = page.getByTestId('vendor-bills');
   await row(bills, b.receivingNumber).waitFor();
   assert.equal(await row(bills, a.receivingNumber).count(), 0, 'the bill paid in full left Pending');
   assert.match(await row(bills, b.receivingNumber).innerText(), /\$60\.00\s*\$30\.00\s*\$30\.00\s*partial/i);
   const cheques = page.getByTestId('vendor-pending-cheques');
-  assert.match(await cheques.innerText(), /Our cheques not cleared yet \(1 · \$130\.00\)/);
+  assert.match(await cheques.innerText(), /Our checks not cleared yet \(1 · \$130\.00\)/);
   assert.equal((await cheques.getByTestId('cheque-status').innerText()).trim().toLowerCase(), 'pending');
   await shot(page, 'pend-04-vendor-pending-tab');
   const saved = (await api.get(`/vendors/${v.id}/statement`)).data.pendingCheques[0];
@@ -135,7 +135,7 @@ test('Pay Vendor by cheque asks for the date on the cheque; the vendor Pending t
   noProblems();
 });
 
-test("vendor Pending tab: Mark Deposited, then Mark Bounced puts the cheque's amount back as owed", async () => {
+test("vendor Pending tab: Mark Deposited, then Mark Bounced puts the check's amount back as owed", async () => {
   const v = await vendor('Bounce Vendor UI');
   const a = await receive(v, 75);
   await cheque(v, 75, { receivingId: a.id, reference: 'VB-501' });
@@ -163,7 +163,7 @@ test("vendor Pending tab: Mark Deposited, then Mark Bounced puts the cheque's am
   await toast(page, new RegExp(`marked bounced: owed again on ${a.receivingNumber} \\(75\\.00\\)`));
   await row(page.getByTestId('vendor-bills'), a.receivingNumber).waitFor();
   assert.match(await row(page.getByTestId('vendor-bills'), a.receivingNumber).innerText(), /\$75\.00\s*\$0\.00\s*\$75\.00\s*unpaid/i);
-  assert.match(await cheques.innerText(), /No cheque to this vendor is waiting to clear/);
+  assert.match(await cheques.innerText(), /No check to this vendor is waiting to clear/);
   await page.getByRole('button', { name: /^Payments \(/ }).click();
   const paid = row(page, 'VB-501');
   await paid.waitFor();
@@ -171,8 +171,8 @@ test("vendor Pending tab: Mark Deposited, then Mark Bounced puts the cheque's am
   noProblems();
 });
 
-test("Vendor Cheques: every vendor's cheques not cleared, the ones that can be deposited today, Mark Cleared", async () => {
-  const v = await vendor('Cheque List Vendor UI');
+test("Vendor Checks: every vendor's checks not cleared, the ones that can be deposited today, Mark Cleared", async () => {
+  const v = await vendor('Check List Vendor UI');
   await receive(v, 900);
   await cheque(v, 200, { reference: 'VL-TODAY', chequeDate: today() });
   await cheque(v, 300, { reference: 'VL-LATER', chequeDate: ahead(8) });
@@ -181,7 +181,7 @@ test("Vendor Cheques: every vendor's cheques not cleared, the ones that can be d
   await row(table, 'VL-TODAY').waitFor();
   await row(table, 'VL-LATER').waitFor();
   assert.match(await page.getByTestId('vendor-cheques-total').innerText(), /Shown: \$500\.00\s*\(2 cheques\)/);
-  assert.match(await row(table, 'VL-TODAY').innerText(), /Cheque List Vendor UI/);
+  assert.match(await row(table, 'VL-TODAY').innerText(), /Check List Vendor UI/);
   assert.doesNotMatch(await row(table, 'VL-LATER').innerText(), /can be deposited/);
 
   await page.getByRole('button', { name: /Can be deposited today/ }).click();
@@ -201,7 +201,7 @@ test("Vendor Cheques: every vendor's cheques not cleared, the ones that can be d
   noProblems();
 });
 
-test('Vendor Cheques with view only: the list, no buttons to change a status', async () => {
+test('Vendor Checks with view only: the list, no buttons to change a status', async () => {
   const viewer = await staffPage({ payment_clearance: { view: true } });
   try {
     await go('/admin/vendor-cheques?search=VL-', viewer);
@@ -214,7 +214,7 @@ test('Vendor Cheques with view only: the list, no buttons to change a status', a
   }
 });
 
-test("a customer's cheque marked deposited reads Deposited, stays on Pending Payments and keeps the invoice unpaid", async () => {
+test("a customer's check marked deposited reads Deposited, stays on Pending Payments and keeps the invoice unpaid", async () => {
   const c = await fx.customer(api, { name: 'Deposited Customer UI' });
   const inv = await fx.invoice(api, { customer: c, product: prod, amount: 300, payment: { check: 300, checkNumber: 'DEP-900', checkDate: today() } });
   await go('/admin/payments/pending?toDeposit=1');
@@ -224,7 +224,7 @@ test("a customer's cheque marked deposited reads Deposited, stays on Pending Pay
   await r.getByRole('button', { name: 'Mark Deposited' }).click();
   await page.getByTestId('deposit-modal').getByRole('button', { name: 'Mark Deposited' }).click();
   await toast(page, /deposited/);
-  // no longer a cheque to take to the bank, still waiting to clear
+  // no longer a check to take to the bank, still waiting to clear
   await page.waitForFunction(() => ![...document.querySelectorAll('tbody tr')].some((tr) => tr.innerText.includes('DEP-900')));
   await page.getByLabel('To deposit today').click();
   await r.waitFor();
@@ -243,7 +243,7 @@ test("a customer's cheque marked deposited reads Deposited, stays on Pending Pay
   noProblems();
 });
 
-test('dashboard and bell: cheques to deposit today and cheques vendors can bank, each opening its list; the count follows a change', async () => {
+test('dashboard and bell: checks to deposit today and checks vendors can bank, each opening its list; the count follows a change', async () => {
   const before = (await api.get('/reminders')).data;
   const c = await fx.customer(api, { name: 'Bell Customer UI' });
   await fx.invoice(api, { customer: c, product: prod, amount: 410.25, payment: { check: 410.25, checkNumber: 'BELL-1', checkDate: today() } });
@@ -259,16 +259,16 @@ test('dashboard and bell: cheques to deposit today and cheques vendors can bank,
   const dash = page.getByTestId('dash-reminders');
   await dash.waitFor();
   assert.equal((await dash.getByTestId('reminder-customer_cheques').innerText()).includes(mine.text), true);
-  assert.match(mine.text, /^\d+ cheques? to deposit today \(\$[\d,]+\.\d{2}\)$/);
+  assert.match(mine.text, /^\d+ checks? to deposit today \(\$[\d,]+\.\d{2}\)$/);
   assert.equal((await dash.getByTestId('reminder-vendor_cheques').innerText()).includes(theirs.text), true);
-  assert.match(theirs.text, /^\d+ cheques? \(\$[\d,]+\.\d{2}\) can be deposited today$/);
+  assert.match(theirs.text, /^\d+ checks? \(\$[\d,]+\.\d{2}\) can be deposited today$/);
   assert.equal((await page.getByTestId('reminder-count').innerText()).trim(), String(now.count));
   await shot(page, 'pend-08-dashboard');
 
   await page.getByTestId('reminder-bell').click();
   const list = page.getByTestId('reminder-list');
   await list.waitFor();
-  assert.match(await list.innerText(), /Cheques from customers[\s\S]*Our cheques to vendors/i);
+  assert.match(await list.innerText(), /Checks from customers[\s\S]*Our checks to vendors/i);
   await shot(page, 'pend-09-bell');
   await list.getByTestId('reminder-vendor_cheques').click();
   await page.waitForURL(/\/admin\/vendor-cheques\?due=1/);
@@ -286,11 +286,11 @@ test('dashboard and bell: cheques to deposit today and cheques vendors can bank,
   await page.waitForURL(/\/admin\/payments\/pending\?toDeposit=1/);
   const table = page.getByTestId('pending-table');
   await table.locator('tbody tr', { hasText: 'BELL-1' }).waitFor();
-  assert.equal(await table.locator('tbody tr', { hasText: 'BELL-LATER' }).count(), 0, 'a post-dated cheque is not due yet');
+  assert.equal(await table.locator('tbody tr', { hasText: 'BELL-LATER' }).count(), 0, 'a post-dated check is not due yet');
   noProblems();
 });
 
-test('dashboard: Money waiting shows pending expenses, owed to vendors and customer cheques waiting; overdue expenses are flagged', async () => {
+test('dashboard: Money waiting shows pending expenses, owed to vendors and customer checks waiting; overdue expenses are flagged', async () => {
   expectStatus(await api.post('/expenses', { categoryId: cats.Other.id, title: 'Dash late UI', amount: 33, expenseDate: daysAgo(9), status: 'due', dueDate: daysAgo(2) }), 201);
   const d = (await api.get('/dashboard')).data;
   const usd = (n) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -300,7 +300,7 @@ test('dashboard: Money waiting shows pending expenses, owed to vendors and custo
   const text = (await money.innerText()).replace(/\s+/g, ' ');
   assert.ok(text.includes(`Pending expenses ${usd(d.money.pendingExpenses.amount)} · ${d.money.pendingExpenses.count}`), text);
   assert.ok(text.includes(`Owed to vendors ${usd(d.money.owedToVendors.amount)} · ${d.money.owedToVendors.vendors}`), text);
-  assert.ok(text.includes(`Customer cheques waiting ${usd(d.money.customerCheques.amount)} · ${d.money.customerCheques.count}`), text);
+  assert.ok(text.includes(`Customer checks waiting ${usd(d.money.customerCheques.amount)} · ${d.money.customerCheques.count}`), text);
   assert.ok(d.money.owedToVendors.amount > 0 && d.money.customerCheques.count > 0 && d.money.pendingExpenses.count > 0, 'real figures, not zeros');
   const overdue = page.getByTestId('dash-overdue');
   assert.ok((await overdue.innerText()).replace(/\s+/g, ' ').includes(usd(d.overdueExpenses.amount)));
@@ -311,14 +311,14 @@ test('dashboard: Money waiting shows pending expenses, owed to vendors and custo
   noProblems();
 });
 
-test('without the rights: no Money waiting, no reminders, no bell, no Vendor Cheques in the menu', async () => {
+test('without the rights: no Money waiting, no reminders, no bell, no Vendor Checks in the menu', async () => {
   const plain = await staffPage({ dashboard: { view: true }, products: { view: true } });
   try {
     await go('/admin/dashboard', plain);
     await plain.getByRole('heading', { name: /Dashboard/i }).first().waitFor();
     await plain.waitForLoadState('networkidle');
     for (const id of ['dash-money', 'dash-reminders', 'dash-overdue', 'reminder-bell']) assert.equal(await plain.getByTestId(id).count(), 0, id);
-    assert.equal(await plain.getByRole('link', { name: 'Vendor Cheques' }).count(), 0);
+    assert.equal(await plain.getByRole('link', { name: 'Vendor Checks' }).count(), 0);
     await go('/admin/vendor-cheques', plain);
     await plain.waitForLoadState('networkidle');
     assert.equal(await plain.getByTestId('vendor-cheques').count(), 0, 'the page is not theirs');

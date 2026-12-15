@@ -127,7 +127,7 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
   const own = ownLocation(req);
   if (own && b.locationId && b.locationId !== own) return fail(res, 403, 'You can only return stock to your own location');
   const result = await tx(async (client) => {
-    // Lock the invoice (its customer first, as clearing a cheque does) so two returns cannot both take the
+    // Lock the invoice (its customer first, as clearing a check does) so two returns cannot both take the
     // last returnable unit.
     const inv = await lockInvoice(client, b.invoiceId);
     if (!inv) return { notFound: true };
@@ -157,8 +157,8 @@ r.post('/', requirePerm('returns', 'create'), h(async (req, res) => {
     // cash: handed back now. offBill: comes off what is owed (this invoice first).
     let cash = credit ? 0 : Math.min(total, moneyPaid(invPaid, await returnMoney(client, inv.id)));
     let offBill = round2(total - cash);
-    // A walk-in's cheque / wire still pending clearing will pay the rest of the bill: what is left for a
-    // return to take off is the bill less that. Handing back cash for an uncleared cheque is not allowed.
+    // A walk-in's check / wire still pending clearing will pay the rest of the bill: what is left for a
+    // return to take off is the bill less that. Handing back cash for an uncleared check is not allowed.
     const pending = inv.customer_id ? 0 : await pendingOnInvoice(client, inv.id);
     if (pending > 0 && offBill > Math.max(0, round2(due - pending))) {
       return {

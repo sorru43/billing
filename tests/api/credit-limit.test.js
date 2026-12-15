@@ -64,14 +64,14 @@ describe('customer credit limit', () => {
     assert.equal(r.data.creditLimitValue, 750.5);
   });
 
-  test('credit-status: limit, outstanding, open invoices (pending cheque still open), percent used', async () => {
+  test('credit-status: limit, outstanding, open invoices (pending check still open), percent used', async () => {
     const c = await limited('amount', 1000);
     await fx.invoice(admin, { customer: c, product: prod, amount: 300 });
     await fx.invoice(admin, { customer: c, product: prod, amount: 200, payment: { check: 200, checkNumber: 'CS-1' } });
     const st = expectStatus(await admin.get(`/customers/${c.id}/credit-status`), 200, 'status').data;
     assert.equal(st.type, 'amount');
     assert.equal(st.limit, 1000);
-    assert.equal(st.outstanding, 500, 'the pending cheque is not counted as paid');
+    assert.equal(st.outstanding, 500, 'the pending check is not counted as paid');
     assert.equal(st.openCount, 2);
     assert.equal(st.pendingOpenCount, 1);
     assert.equal(st.usedPercent, 50);
@@ -160,7 +160,7 @@ describe('the check on invoices (default: admin approval)', () => {
     assert.equal((await staff.post('/invoices', draft(c, 0.01))).status, 409);
   });
 
-  test('paid now in cleared money: passes; a pending cheque does not count; clearing frees the limit', async () => {
+  test('paid now in cleared money: passes; a pending check does not count; clearing frees the limit', async () => {
     const c = await limited('amount', 1000);
     const first = await fx.invoice(admin, { customer: c, product: prod, amount: 1000 });
     expectStatus(await staff.post('/invoices', draft(c, 400, { payment: { cash: 400 } })), 201, 'paid in cash: adds nothing');

@@ -122,7 +122,7 @@ export default function Dashboard() {
         <Loader />
       ) : (
         <>
-          {/* cheques to take to the bank today, and our cheques vendors may bank today (also on the bell) */}
+          {/* cheques to take to the bank today, and our checks vendors may bank today (also on the bell) */}
           {data.reminders?.length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3" data-testid="dash-reminders">
               <h2 className="flex items-center gap-2 px-3 text-sm font-bold text-amber-900"><Bell size={16} /> Today</h2>
@@ -146,7 +146,7 @@ export default function Dashboard() {
                     </Link>
                   )}
                   <Link to="/admin/payments/pending" className="contents">
-                    <Stat icon={<FileCheck size={18} />} label="Customer cheques waiting" value={`${money(data.money.customerCheques.amount)} · ${data.money.customerCheques.count}`} tone="blue" />
+                    <Stat icon={<FileCheck size={18} />} label="Customer checks waiting" value={`${money(data.money.customerCheques.amount)} · ${data.money.customerCheques.count}`} tone="blue" />
                   </Link>
                 </div>
               </Card>
@@ -180,7 +180,7 @@ export default function Dashboard() {
                 <Link to="/admin/payments/pending" className="contents" data-testid="dash-pending">
                   <Stat
                     icon={<Clock size={18} />}
-                    label={t('dash.pending_cheques', 'Pending cheques')}
+                    label={t('dash.pending_cheques', 'Pending checks')}
                     value={`${data.pendingPayments.cheques}`}
                     tone="yellow"
                   />

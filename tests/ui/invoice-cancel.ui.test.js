@@ -49,8 +49,11 @@ const menu = async (inv) => {
 const closeMenu = () => page.mouse.click(5, 5);
 const openList = async (search) => {
   await page.goto(`${srv.url}/admin/invoices`);
+  // the unfiltered first page can already hold the row (here it is often the only invoice), so wait for the
+  // searched list's own answer: its reload would close a menu opened before it
+  const searched = page.waitForResponse((r) => r.url().includes('/api/invoices?') && new URL(r.url()).searchParams.get('search') === search);
   await page.getByPlaceholder('Search by invoice ID or customer...').fill(search);
-  // the unfiltered first page can already hold the row; wait for the searched list, or its reload closes an open menu
+  await searched;
   await page.waitForFunction((t) => {
     const rows = [...document.querySelectorAll('tbody tr')];
     return rows.length > 0 && rows.every((tr) => tr.innerText.includes(t));

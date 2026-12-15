@@ -159,10 +159,10 @@ describe('what the email sends (REQ-19.07)', () => {
 });
 
 describe('the wait before sending (REQ-19.08)', () => {
-  test('is 1 to 60 whole minutes, and a new email waits that long', async () => {
-    for (const bad of [0, 61, 2.5, 'soon']) assert.equal((await settings({ delayMinutes: bad })).status, 422, `refuses ${bad}`);
-    const saved = expectStatus(await settings({ delayMinutes: 5 }), 200).data;
-    assert.equal(saved.delayMinutes, 5);
+  test('is one of the listed steps, from right away to an hour, and a new email waits that long', async () => {
+    for (const bad of [-1, 45, 3601, 2.5, 'soon']) assert.equal((await settings({ delaySeconds: bad })).status, 422, `refuses ${bad}`);
+    const saved = expectStatus(await settings({ delaySeconds: 300 }), 200).data;
+    assert.equal(saved.delaySeconds, 300);
     const c = await customer();
     expectStatus(await admin.post('/invoices', bill(c, 14)), 201);
     const [row] = await rows(c);
@@ -171,10 +171,28 @@ describe('the wait before sending (REQ-19.08)', () => {
     await deliver(c);
   });
 
+  test('right away: a new bill is due at once, and each change goes in an email of its own', async () => {
+    expectStatus(await settings({ delaySeconds: 0 }), 200);
+    const c = await customer();
+    expectStatus(await admin.post('/invoices', bill(c, 14)), 201);
+    const [row] = await rows(c);
+    assert.ok(new Date(row.send_after) - new Date(row.created_at) < 1000, 'due as soon as it is queued');
+    await deliver(c);
+    expectStatus(await settings({ delaySeconds: 300 }), 200);
+  });
+
+  test('a wait saved in minutes before the shorter steps came in is still kept', async () => {
+    await srv.db.query(`UPDATE settings SET value = value - 'delaySeconds' || '{"delayMinutes": 10}' WHERE key = 'email'`);
+    assert.equal((await admin.get('/settings/email')).data.delaySeconds, 600);
+    const s = expectStatus(await settings({ delaySeconds: 300 }), 200).data;
+    assert.equal(s.delaySeconds, 300);
+    assert.equal((await srv.db.query(`SELECT value ? 'delayMinutes' AS old FROM settings WHERE key = 'email'`)).rows[0].old, false, 'the old field is dropped');
+  });
+
   test('saving one email setting keeps the others', async () => {
     expectStatus(await settings({ emailContent: 'document' }), 200);
     const s = expectStatus(await settings({ customerBalanceEmails: true }), 200).data;
-    assert.deepEqual([s.customerBalanceEmails, s.emailContent, s.delayMinutes], [true, 'document', 5]);
+    assert.deepEqual([s.customerBalanceEmails, s.emailContent, s.delaySeconds], [true, 'document', 300]);
     assert.equal((await settings({})).status, 422, 'nothing to save');
     expectStatus(await settings({ emailContent: 'balance' }), 200);
   });
@@ -221,6 +239,63 @@ describe('the email log (REQ-19.09)', () => {
     assert.equal((await none.get('/settings/email/log')).status, 403);
     const viewer = await fx.staff(admin, srv.url, { settings: { view: true } });
     expectStatus(await viewer.get('/settings/email/log'), 200);
+  });
+});
+
+describe('the Email button follows "What the email sends" (REQ-19.12)', () => {
+  const pdfIn = (raw) => /application\/pdf/.test(raw);
+  const sentTo = async (address, step) => {
+    const before = mailsTo(server, address).length;
+    const out = await step();
+    const mails = await until(() => (mailsTo(server, address).length > before ? mailsTo(server, address) : null), 'the email');
+    return { mail: mails.at(-1), out };
+  };
+
+  test('Balance only: an invoice sends what the customer owes and no PDF', async () => {
+    expectStatus(await settings({ emailContent: 'balance' }), 200);
+    const c = await customer();
+    expectStatus(await admin.post('/invoices', bill(c, 30)), 201);
+    const inv = expectStatus(await admin.post('/invoices', bill(c, 14)), 201).data;
+    assert.equal((await admin.get(`/invoices/${inv.id}/email`)).data.sends, 'balance');
+    const { mail, out } = await sentTo('button1@office.test', () => admin.post(`/invoices/${inv.id}/email`, { to: 'button1@office.test' }));
+    assert.equal(out.message, 'Balance emailed to button1@office.test');
+    assert.match(mail.text, /Bill \$14\.00\. Balance owed \$44\.00\./);
+    assert.doesNotMatch(mail.text, new RegExp(inv.invoiceNumber));
+    assert.equal(pdfIn(mail.raw), false, 'no PDF');
+  });
+
+  test('Balance only: a quotation sends the balance, and stays a draft since the quotation was not sent', async () => {
+    const c = await customer();
+    expectStatus(await admin.post('/invoices', bill(c, 25)), 201);
+    const q = expectStatus(await admin.post('/quotations', quote(c, 90)), 201).data;
+    assert.equal((await admin.get(`/quotations/${q.id}/email`)).data.sends, 'balance');
+    const { mail, out } = await sentTo('button2@office.test', () => admin.post(`/quotations/${q.id}/email`, { to: 'button2@office.test' }));
+    assert.equal(out.message, 'Balance emailed to button2@office.test');
+    assert.match(mail.text, /Balance owed \$25\.00\./);
+    assert.equal(pdfIn(mail.raw), false, 'no PDF');
+    assert.equal((await admin.get(`/quotations/${q.id}`)).data.status, 'draft');
+  });
+
+  test('Balance only: a walk-in sale has no balance to tell, so its PDF goes', async () => {
+    const inv = await fx.invoice(admin, { walkInName: 'Walk-in Button', product: prod, amount: 12, payment: { cash: 12 } });
+    assert.equal((await admin.get(`/invoices/${inv.id}/email`)).data.sends, 'document');
+    const { mail, out } = await sentTo('button3@office.test', () => admin.post(`/invoices/${inv.id}/email`, { to: 'button3@office.test' }));
+    assert.equal(out.message, 'Invoice emailed to button3@office.test');
+    assert.equal(pdfIn(mail.raw), true);
+  });
+
+  test('The whole invoice or quote: the button sends the PDF, and a draft quotation is marked sent', async () => {
+    expectStatus(await settings({ emailContent: 'document' }), 200);
+    const c = await customer();
+    const inv = expectStatus(await admin.post('/invoices', bill(c, 14)), 201).data;
+    assert.equal((await admin.get(`/invoices/${inv.id}/email`)).data.sends, 'document');
+    const { mail } = await sentTo('button4@office.test', () => admin.post(`/invoices/${inv.id}/email`, { to: 'button4@office.test' }));
+    assert.equal(pdfIn(mail.raw), true);
+    const q = expectStatus(await admin.post('/quotations', quote(c, 90)), 201).data;
+    const sent = await sentTo('button5@office.test', () => admin.post(`/quotations/${q.id}/email`, { to: 'button5@office.test' }));
+    assert.equal(pdfIn(sent.mail.raw), true);
+    assert.equal((await admin.get(`/quotations/${q.id}`)).data.status, 'sent');
+    expectStatus(await settings({ emailContent: 'balance' }), 200);
   });
 });
 

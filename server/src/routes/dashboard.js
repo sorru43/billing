@@ -81,13 +81,13 @@ r.get('/', requirePerm('dashboard', 'view'), h(async (req, res) => {
       )).rows;
     }
   }
-  // Cheques / wires waiting for the bank (Pending Payments).
+  // Checks / wires waiting for the bank (Pending Payments).
   if (can(req, 'payment_clearance', 'view')) {
     data.pendingPayments = await one(`SELECT count(*)::int count, coalesce(sum(amount), 0) AS amount,
         count(*) FILTER (WHERE payment_method IN ('check', 'cheque'))::int cheques
       FROM customer_payments WHERE status ${WAITING_SQL}`);
   }
-  // Cheques to take to the bank today and our cheques vendors may bank today (also on the bell).
+  // Checks to take to the bank today and our checks vendors may bank today (also on the bell).
   data.reminders = await remindersFor(req);
   // Expenses not paid by their due date (REQ-13.02). Salary entries only with Staff view, as in the list.
   const salaries = seesSalaries(req) ? '' : ` AND ${NOT_SALARY_SQL}`;

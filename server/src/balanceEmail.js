@@ -10,7 +10,7 @@
 // mistake) takes its line out again. A job sends the rows that are due; the amounts owed are worked
 // out then, not when the row was written.
 //
-// A cheque or wire waiting to clear counts as received in these emails, so "Balance owed" already has
+// A check or wire waiting to clear counts as received in these emails, so "Balance owed" already has
 // it taken off and a bounce puts it back. Clearing it changes nothing the customer was told.
 
 import { query, tx } from './db.js';
@@ -37,16 +37,21 @@ const SETTLED_PAYMENT = ['cleared', 'bounced', 'cancelled'];
 
 export const EMAIL_CONTENT = ['balance', 'document'];
 
-// delayMinutes: Settings → Email "Wait before sending"; null = the server's BALANCE_EMAIL_DELAY_SECONDS.
+// delaySeconds: Settings → Email "Wait before sending", 0 (right away) to an hour; null = the server's
+// BALANCE_EMAIL_DELAY_SECONDS. Saved in whole minutes (delayMinutes) before the shorter choices came in.
+export const DELAY_CHOICES = [0, 30, 60, 120, 300, 600, 900, 1800, 3600];
 export async function balanceEmailSettings(db = null) {
   const e = await getSetting('email', db);
+  let delay = null;
+  if (Number.isInteger(e.delaySeconds)) delay = e.delaySeconds;
+  else if (Number.isInteger(e.delayMinutes)) delay = e.delayMinutes * 60;
   return {
     customerBalanceEmails: e.customerBalanceEmails === true,
     emailContent: EMAIL_CONTENT.includes(e.emailContent) ? e.emailContent : 'balance',
-    delayMinutes: Number.isInteger(e.delayMinutes) ? e.delayMinutes : null,
+    delaySeconds: delay,
   };
 }
-const delaySeconds = (settings) => (settings.delayMinutes ? settings.delayMinutes * 60 : config.balanceEmailDelaySeconds);
+const delaySeconds = (settings) => settings.delaySeconds ?? config.balanceEmailDelaySeconds;
 
 // --- Queueing -----------------------------------------------------------------------------------
 
@@ -148,7 +153,7 @@ async function queue(db, customerId, event) {
 //   bill_cancelled   { invoiceId, amount }            an invoice was cancelled, or moved to another customer
 //   return           { credit, refund }               a return: taken off what is owed, and / or paid back
 //   payment          { paymentId, amount }            a payment was recorded
-//   payment_returned { paymentId, amount, charge }    a cheque bounced
+//   payment_returned { paymentId, amount, charge }    a check bounced
 //   payment_reversed { paymentId, amount }            a payment was cancelled or marked not received
 //   quote            { quotationId }                  a quotation was made for the customer (document mode only)
 // A walk-in (no customerId) gets none. Nothing here stops the change it is called from: a failure to
@@ -207,7 +212,7 @@ async function billsOf(db, row) {
   return new Map(rows.map((i) => [i.id, i]));
 }
 
-// Cheques and wires on this invoice still waiting to clear, as the invoice PDF lists them.
+// Checks and wires on this invoice still waiting to clear, as the invoice PDF lists them.
 async function pendingOn(db, invoiceId) {
   const { rows } = await db.query(
     `SELECT p.amount, p.payment_method, p.reference FROM customer_payments p
@@ -424,7 +429,8 @@ export async function sendDueBalanceEmails() {
 
 export function startBalanceEmailJob() {
   const run = () => sendDueBalanceEmails().catch((e) => console.error('balance emails:', e.message));
-  const seconds = Math.min(30, Math.max(0.5, config.balanceEmailDelaySeconds / 4));
+  // often enough that "Right away" goes within seconds; each run is one indexed look at the waiting rows
+  const seconds = Math.min(5, Math.max(0.5, config.balanceEmailDelaySeconds / 4));
   setInterval(run, seconds * 1000).unref();
 }
 
@@ -466,4 +472,31 @@ export async function emailLog(limit = 50) {
     attempts: r.attempts,
     note: r.last_error || '',
   }));
+}
+
+// --- The Email button on an invoice or quotation ------------------------------------------------------
+
+// With "What the email sends" on Balance only, the Email button sends what the customer owes instead
+// of the PDF, to the address typed in. Null for a sale with no customer account (a walk-in): there is no
+// balance to tell, and the document goes as before. `invoice`: the invoice row the button was pressed on.
+export async function balanceOnlyEmail(customerId, { invoice = null } = {}) {
+  if ((await balanceEmailSettings()).emailContent !== 'balance' || !customerId) return null;
+  const account = await customerAccount({ query }, customerId);
+  if (!account) return null;
+  const company = await getSetting('company');
+  const symbol = company.currencySymbol || '$';
+  const money = (n) => `${symbol}${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const said = [];
+  if (invoice) {
+    const total = round2(invoice.total);
+    said.push(`Bill ${money(total)}.${invoice.status === 'paid' ? ' Paid.' : ''}`);
+  }
+  said.push(account.credit > 0 ? `Credit balance ${money(account.credit)}.` : `Balance owed ${money(account.owed)}.`);
+  const companyName = company.companyName || '';
+  const message = said.join(' ');
+  return {
+    subject: companyName ? `Your balance with ${companyName}` : 'Your account balance',
+    text: `Hello ${account.name},\n\n${message}\n${companyName ? `\n${companyName}\n` : ''}`,
+    html: `<p>Hello ${escapeHtml(account.name)},</p><p>${escapeHtml(message)}</p>${companyName ? `<p>${escapeHtml(companyName)}</p>` : ''}`,
+  };
 }

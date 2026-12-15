@@ -58,7 +58,7 @@ function filters(req) {
   if (from) { params.push(from); conds.push(`p.payment_date >= $${params.length}`); }
   if (until) { params.push(until); conds.push(`p.payment_date <= $${params.length}`); }
   if (CUSTOMER_METHODS.includes(req.query.method)) {
-    // older rows may say cheque / bank
+    // older rows may say check / bank
     const names = { check: ['check', 'cheque'], bank_transfer: ['bank_transfer', 'bank'] }[req.query.method] || [req.query.method];
     params.push(names);
     conds.push(`p.payment_method = ANY($${params.length}::text[])`);
@@ -92,7 +92,7 @@ r.get('/', requirePerm('payment_history', 'view'), h(async (req, res) => {
     params,
   )).rows[0];
   const { rows } = await query(`${SELECT} ${where} ORDER BY p.payment_date DESC, p.created_at DESC LIMIT ${limit} OFFSET ${offset}`, params);
-  // deposited cheques count with the pending ones: neither is paid yet
+  // deposited checks count with the pending ones: neither is paid yet
   const byStatus = Object.fromEntries(['pending', 'cleared', 'bounced', 'cancelled'].map((s) => {
     const of = split.filter((t) => t.status === s || (s === 'pending' && isWaiting(t.status)));
     return [s, { count: of.reduce((a, t) => a + t.n, 0), amount: round2(of.reduce((a, t) => a + Number(t.amount), 0)) }];
@@ -109,8 +109,8 @@ r.get('/', requirePerm('payment_history', 'view'), h(async (req, res) => {
   });
 }));
 
-// Cheques / wires waiting for the bank (pending or deposited), oldest first. ?olderThan=N = waiting at
-// least N days. ?toDeposit=1 = the cheques of the reminder: still pending and dated today or earlier.
+// Checks / wires waiting for the bank (pending or deposited), oldest first. ?olderThan=N = waiting at
+// least N days. ?toDeposit=1 = the checks of the reminder: still pending and dated today or earlier.
 r.get('/pending', requirePerm('payment_clearance', 'view'), h(async (req, res) => {
   const { limit, page, offset } = paging(req);
   const f = filters(req);
@@ -176,7 +176,7 @@ const cancelSchema = z.object({ cancelledAt: dateField, reason: z.string().trim(
 
 const fmt = (n) => round2(n).toFixed(2);
 
-// The day a pending cheque was taken to the bank: its status becomes Deposited. Blank takes it back to
+// The day a pending check was taken to the bank: its status becomes Deposited. Blank takes it back to
 // Pending. It changes nothing about what is paid: only Mark Cleared does that.
 const depositSchema = z.object({ depositedAt: isoDate.or(z.literal('')).or(z.null()).transform((v) => v || null) });
 

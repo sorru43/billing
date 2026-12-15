@@ -41,7 +41,7 @@ const go = (p, pg = page) => pg.goto(`${srv.url}${p}`);
 const noProblems = (p = page) => assert.deepEqual(p.problems, [], 'no console errors or page errors');
 const row = (pg, text) => pg.locator('tbody tr', { hasText: text });
 
-test('Add Expense: a cheque payment asks for the check number; the receipt shows in the list', async () => {
+test('Add Expense: a check payment asks for the check number; the receipt shows in the list', async () => {
   await go('/admin/expenses');
   await page.getByRole('button', { name: 'Add Expense' }).click();
   const form = page.getByTestId('expense-form');

@@ -121,10 +121,13 @@ test('Settings → Email: what the email sends, the wait, the Gmail sender and t
   await toast(page, /Email settings saved/);
   assert.equal((await api.get('/settings/email')).data.emailContent, 'document');
 
-  await box.locator('#email-delay').fill('10');
-  await box.locator('form', { has: page.locator('#email-delay') }).getByRole('button').click();
+  await box.locator('#email-delay').selectOption({ label: 'Right away' });
   await toast(page, /Email settings saved/);
-  assert.equal((await api.get('/settings/email')).data.delayMinutes, 10);
+  assert.equal((await api.get('/settings/email')).data.delaySeconds, 0);
+  assert.match(await box.innerText(), /emailed on its own, within a few seconds/);
+  await box.locator('#email-delay').selectOption({ label: '10 minutes' });
+  await toast(page, /Email settings saved/);
+  assert.equal((await api.get('/settings/email')).data.delaySeconds, 600);
 
   const sender = page.getByTestId('email-sender');
   assert.match(await sender.innerText(), /Send emails from/);
@@ -140,5 +143,45 @@ test('Settings → Email: what the email sends, the wait, the Gmail sender and t
   await emailCard().getByText('What the email sends').waitFor();
   assert.equal(await emailCard().locator('input[name="email-content"][value="document"]').isChecked(), true, 'kept after a reload');
   await api.put('/settings/email', { emailContent: 'balance' });
+  noProblems();
+});
+
+test('the login and the bill offer nothing the browser saved; Remember me starts unticked', async () => {
+  const p = await newPage(browser);
+  try {
+    await p.goto(`${srv.url}/admin/login`);
+    assert.equal(await p.locator('form').getAttribute('autocomplete'), 'off');
+    assert.equal(await p.locator('#email').getAttribute('autocomplete'), 'off');
+    assert.equal(await p.locator('#password').getAttribute('autocomplete'), 'new-password');
+    assert.equal(await p.getByLabel('Remember me').isChecked(), false);
+  } finally {
+    await p.context().close();
+  }
+  await page.goto(`${srv.url}/admin/invoices/create-invoice`);
+  const form = page.locator('form').first();
+  await page.getByPlaceholder('Customer email').waitFor();
+  assert.equal(await form.getAttribute('autocomplete'), 'off');
+  const offered = await form.locator('input:not([type=radio]):not([type=checkbox]), textarea').evaluateAll((els) => els.filter((e) => e.getAttribute('autocomplete') !== 'off').map((e) => e.outerHTML.slice(0, 80)));
+  assert.deepEqual(offered, [], 'every field on the bill');
+  noProblems();
+});
+
+test('Email on an invoice with Balance only says the balance goes, not the PDF', async () => {
+  await api.put('/settings/email', { emailContent: 'balance' });
+  const prod = await fx.product(api, { price: 9 });
+  const c = await fx.customer(api, { email: 'button-ui@customers.test' });
+  const inv = await fx.invoice(api, { customer: c, product: prod, amount: 9 });
+  await page.goto(`${srv.url}/admin/invoices`);
+  await page.getByPlaceholder('Search by invoice ID or customer...').fill(inv.invoiceNumber);
+  await page.waitForFunction((n) => {
+    const rows = [...document.querySelectorAll('tbody tr')];
+    return rows.length === 1 && rows[0].innerText.includes(n);
+  }, inv.invoiceNumber);
+  await page.locator('tbody tr').first().getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('button', { name: 'Email to Customer' }).click();
+  const sends = page.getByTestId('email-sends');
+  await page.getByText('the email says what the customer owes, with no PDF').waitFor();
+  assert.match(await sends.innerText(), /Balance only/);
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   noProblems();
 });

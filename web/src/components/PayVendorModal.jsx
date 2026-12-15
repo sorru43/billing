@@ -215,7 +215,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
           {isCheque && (
             <div className="space-y-2" data-testid="vendor-cheque-fields">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="vendor-cheque-date">Date on cheque (blank: the payment date)</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="vendor-cheque-date">Date on check (blank: the payment date)</label>
                 <DateInput
                   id="vendor-cheque-date"
                   value={chequeDate}
@@ -224,7 +224,7 @@ export default function PayVendorModal({ isOpen, vendor, receiving, onClose, onD
                 />
               </div>
               <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
-                The cheque pays this now and stays Pending until it is marked cleared. If it bounces, the amount is owed again.
+                The check pays this now and stays Pending until it is marked cleared. If it bounces, the amount is owed again.
               </p>
             </div>
           )}

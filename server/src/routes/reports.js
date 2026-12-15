@@ -31,7 +31,7 @@ export const REPORT_TYPES = {
   'low-stock': 'Low Stock Report',
   'out-of-stock': 'Out of Stock Report',
   'price-list': 'Price List',
-  cheques: 'Cheque Register',
+  cheques: 'Check Register',
   overrides: 'Sales Rule Overrides',
   expenses: 'Expense Report',
   salaries: 'Salary Report',
@@ -98,7 +98,7 @@ async function salesRows(where, params, order) {
   });
 }
 
-// Cheques / wires taken against each invoice and not cleared yet. They never count as paid.
+// Checks / wires taken against each invoice and not cleared yet. They never count as paid.
 const PENDING_BY_INVOICE = `SELECT invoice_id, sum(amount) AS pending FROM customer_payments WHERE status ${WAITING_SQL} AND invoice_id IS NOT NULL GROUP BY invoice_id`;
 
 
@@ -337,7 +337,7 @@ async function build(b, sym, req = null) {
         ORDER BY i.invoice_date, i.created_at`,
       params,
     );
-    // Money owed that is not an invoice (a bounced cheque whose invoice was archived, a bounce charge).
+    // Money owed that is not an invoice (a bounced check whose invoice was archived, a bounce charge).
     const aParams = [];
     let aWhere = `WHERE a.status <> 'paid'`;
     if (b.from) { aParams.push(b.from); aWhere += ` AND a.adjustment_date >= $${aParams.length}`; }
@@ -596,7 +596,7 @@ async function build(b, sym, req = null) {
     };
   }
 
-  // Cheque register: every cheque received (by payment date) with its clearance status.
+  // Check register: every check received (by payment date) with its clearance status.
   if (b.type === 'cheques') {
     const params = [];
     let where = `WHERE p.payment_method IN ('check', 'cheque') AND p.amount > 0`;
@@ -610,9 +610,9 @@ async function build(b, sym, req = null) {
     const sum = (s) => rows.filter((x) => x.status === s).reduce((a, x) => a + Number(x.amount), 0);
     const count = (s) => rows.filter((x) => x.status === s).length;
     return {
-      subtitle: `Cheques received${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
+      subtitle: `Checks received${b.from || b.until ? ` · ${b.from || 'any date'} → ${b.until || 'today'}` : ' · all dates'}`,
       summary: [
-        { label: 'Cheques', value: rows.length },
+        { label: 'Checks', value: rows.length },
         { label: `Pending (${count('pending')})`, value: money(sum('pending')) },
         { label: `Deposited (${count('deposited')})`, value: money(sum('deposited')) },
         { label: `Cleared (${count('cleared')})`, value: money(sum('cleared')) },
@@ -623,9 +623,9 @@ async function build(b, sym, req = null) {
         { key: 'number', label: 'Payment', width: 11 },
         { key: 'date', label: 'Received', width: 10 },
         { key: 'customer', label: 'Customer', width: 18 },
-        { key: 'cheque', label: 'Cheque #', width: 10 },
+        { key: 'cheque', label: 'Check #', width: 10 },
         { key: 'bank', label: 'Bank', width: 11 },
-        { key: 'chequeDate', label: 'Cheque Date', width: 10 },
+        { key: 'chequeDate', label: 'Check Date', width: 10 },
         { key: 'invoice', label: 'Invoice', width: 11 },
         { key: 'amount', label: 'Amount', width: 10, align: 'right' },
         { key: 'status', label: 'Status', width: 9 },
@@ -850,7 +850,7 @@ r.get('/sales', requirePerm('reports', 'view'), h(async (req, res) => {
   const totalReturned = r2(rows.reduce((acc, r) => acc + r.returned, 0));
   const totalPaid = rows.reduce((acc, r) => acc + r.money, 0);
   const totalOwed = r2(rows.reduce((acc, r) => acc + Math.max(0, Number(r.total) - Number(r.paid_amount || 0)), 0));
-  // Cheques / wires received on these invoices but not cleared yet (not in totalPaid).
+  // Checks / wires received on these invoices but not cleared yet (not in totalPaid).
   const totalPending = r2(rows.reduce((acc, r) => acc + r.pending, 0));
   const salesCount = rows.length;
   const paidCount = rows.filter((r) => r.status === 'paid').length;

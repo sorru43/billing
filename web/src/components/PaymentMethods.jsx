@@ -98,8 +98,8 @@ export function MethodOptions({ methods = CUSTOMER_METHODS }) {
 // Toast text after a payment: which bills it cleared and what went to credit.
 export function paymentSummary(data, money) {
   if (data?.pending) return 'Pending clearance: it counts as paid once it is marked cleared';
-  // a cheque to a vendor pays the receiving now; its status is followed on the vendor's Pending tab
-  const cheque = data?.chequePending ? ['the cheque stays pending until it clears'] : [];
+  // a check to a vendor pays the receiving now; its status is followed on the vendor's Pending tab
+  const cheque = data?.chequePending ? ['the check stays pending until it clears'] : [];
   const parts = (data?.clearedInvoices || data?.clearedReceivings || []).map(
     (c) => `${c.invoiceNumber || c.receivingNumber} ${c.status === 'paid' ? 'paid' : `−${money(c.applied)}`}`,
   );
@@ -145,7 +145,7 @@ export const needsClearing = (method, settings) => (settings?.clearanceMethods |
 export const isWaiting = (status) => status === 'pending' || status === 'deposited';
 
 // pending / deposited / cleared / bounced / cancelled
-// A cheque taken to the bank says when: "Deposited (deposited 02 Dec 2026)".
+// A check taken to the bank says when: "Deposited (deposited 02 Dec 2026)".
 export function PaymentStatusBadge({ status, depositedAt }) {
   const { t } = useI18n();
   if (status !== 'deposited' || !depositedAt) return <StatusBadge status={status} />;
@@ -157,13 +157,13 @@ export function PaymentStatusBadge({ status, depositedAt }) {
   );
 }
 
-// What a pending payment is called in badges and notes: "Cheque", "Wire", "ACH", "Zelle", "Card", "Cash",
+// What a pending payment is called in badges and notes: "Check", "Wire", "ACH", "Zelle", "Card", "Cash",
 // else "Payment" (any method can be set to wait in Settings → Payments).
 export function useClearanceNoun() {
   const { t } = useI18n();
   return (method) => {
     const m = methodId(method);
-    if (m === 'check') return t('pay.cheque', 'Cheque');
+    if (m === 'check') return t('pay.cheque', 'Check');
     if (m === 'bank_transfer') return t('pay.wire', 'Wire');
     if (m === 'ach') return t('pay.ach', 'ACH');
     if (m === 'zelle') return t('inv.zelle_only', 'Zelle');
@@ -173,8 +173,8 @@ export function useClearanceNoun() {
   };
 }
 
-// Next to an invoice's status: "Cheque pending $1,250.00 (#1049)" (amber) or "Cheque bounced #1049" (red, 30 days).
-// A long cheque # / reference would push the badge off a phone screen: the badge shows the start of it.
+// Next to an invoice's status: "Check pending $1,250.00 (#1049)" (amber) or "Check bounced #1049" (red, 30 days).
+// A long check # / reference would push the badge off a phone screen: the badge shows the start of it.
 const shortRef = (r) => (String(r).length > 16 ? `${String(r).slice(0, 15)}…` : r);
 
 export function InvoicePaymentBadge({ inv, className = '' }) {
@@ -203,7 +203,7 @@ export function InvoicePaymentBadge({ inv, className = '' }) {
   return out.length ? <span className={`flex flex-wrap gap-1 ${className}`}>{out}</span> : null;
 }
 
-// Extra fields for a cheque (bank, date on the cheque) and the note that it stays pending until cleared.
+// Extra fields for a cheque (bank, date on the check) and the note that it stays pending until cleared.
 export function ClearanceFields({ method, settings, bankName, onBankName, chequeDate, onChequeDate }) {
   const { t } = useI18n();
   const noun = useClearanceNoun();
@@ -216,8 +216,8 @@ export function ClearanceFields({ method, settings, bankName, onBankName, cheque
           <Field label={t('pay.bank_name', 'Bank (optional)')}>
             <input type="text" maxLength={100} placeholder="e.g. TD Bank" value={bankName} onChange={(e) => onBankName(e.target.value)} className={inputCls} />
           </Field>
-          <Field label={t('pay.cheque_date', 'Date on cheque (optional)')}>
-            <DateInput value={chequeDate} onChange={onChequeDate} aria-label="Date on cheque" />
+          <Field label={t('pay.cheque_date', 'Date on check (optional)')}>
+            <DateInput value={chequeDate} onChange={onChequeDate} aria-label="Date on check" />
           </Field>
         </div>
       )}

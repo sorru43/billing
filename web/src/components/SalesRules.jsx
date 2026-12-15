@@ -71,7 +71,7 @@ export function SalesRulePopup({ refusal, sent, editId, resend, onClose, onRemov
     if (p.rule === 'credit_limit' && d.type === 'invoice_count') {
       return [
         ['Limit', `${d.limit} open invoice${d.limit === 1 ? '' : 's'}`],
-        ['Open now', `${d.openCount}${d.pendingOpenCount ? ` (${d.pendingOpenCount} with a cheque / wire pending)` : ''}`],
+        ['Open now', `${d.openCount}${d.pendingOpenCount ? ` (${d.pendingOpenCount} with a check / wire pending)` : ''}`],
         ...(d.heldCount ? [['Waiting for approval', String(d.heldCount)]] : []),
         ['This invoice', money(d.thisInvoice)],
       ];
@@ -83,7 +83,7 @@ export function SalesRulePopup({ refusal, sent, editId, resend, onClose, onRemov
         ...(d.heldOwed > 0 ? [['Waiting for approval', money(d.heldOwed)]] : []),
         ['This invoice', money(d.thisInvoice)],
         ['Over by', money(d.overBy)],
-        ...(d.openCount ? [['Open invoices', `${d.openCount}${d.pendingOpenCount ? ` (${d.pendingOpenCount} with a cheque / wire pending)` : ''}`]] : []),
+        ...(d.openCount ? [['Open invoices', `${d.openCount}${d.pendingOpenCount ? ` (${d.pendingOpenCount} with a check / wire pending)` : ''}`]] : []),
       ];
     }
     return [];

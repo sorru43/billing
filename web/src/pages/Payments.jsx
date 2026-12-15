@@ -60,7 +60,7 @@ export default function Payments() {
   return (
     <div className="space-y-4">
       <PageHeader title={t('nav.payment_history', 'Payment History')} />
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder={t('pay.search_history', 'Search payment #, customer, cheque #, invoice...')} limit={list.limit} onLimit={list.setLimit}>
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder={t('pay.search_history', 'Search payment #, customer, check #, invoice...')} limit={list.limit} onLimit={list.setLimit}>
         <label className="flex items-center gap-1 text-sm text-gray-600">
           {t('pay.from', 'From')}
           <DateInput value={list.filter('from')} onChange={(v) => list.setFilter('from', v)} className={filterCls} aria-label="From date" />

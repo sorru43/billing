@@ -6,7 +6,7 @@ export const MODULE_GROUPS = [
     moduleName: 'Main',
     children: [
       { slug: 'dashboard', moduleName: 'Dashboard' },
-      { slug: 'dashboard_money', moduleName: 'Money totals on the dashboard', actions: ['view'], note: 'Pending expenses, owed to vendors, customer cheques waiting.' },
+      { slug: 'dashboard_money', moduleName: 'Money totals on the dashboard', actions: ['view'], note: 'Pending expenses, owed to vendors, customer checks waiting.' },
     ],
   },
   {
@@ -53,13 +53,13 @@ export const MODULE_GROUPS = [
       { slug: 'invoices_unpaid', moduleName: 'Unpaid invoices', actions: ['view', 'edit', 'delete'], note: 'Includes part-paid invoices. Edit also covers taking a payment on them.' },
       { slug: 'invoices_paid', moduleName: 'Paid invoices', actions: ['view', 'edit', 'delete'] },
       { slug: 'payment_history', moduleName: 'Payment History', actions: ['view'], note: 'Every payment received from customers.' },
-      // Cheques / wires are pending until marked cleared (balance.js). Taking back a payment that has
+      // Checks / wires are pending until marked cleared (balance.js). Taking back a payment that has
       // already cleared is admin only, whatever the role says.
       {
         slug: 'payment_clearance',
-        moduleName: 'Payment clearance (cheque / wire / ACH)',
+        moduleName: 'Payment clearance (check / wire / ACH)',
         actions: ['view', 'edit'],
-        note: 'View: Pending Payments, Vendor Cheques and the cheque reminders. Edit: Mark Deposited / Cleared / Bounced / Cancel, for customers and vendors.',
+        note: 'View: Pending Payments, Vendor Checks and the check reminders. Edit: Mark Deposited / Cleared / Bounced / Cancel, for customers and vendors.',
       },
       // Without this, staff can open an invoice only right after creating it (until the first print,
       // or 30 minutes) or after an admin approves their request. Only "view" applies.
@@ -105,7 +105,7 @@ export const MODULE_GROUPS = [
       { slug: 'report_low_stock', moduleName: 'Low stock', actions: ['view', 'create'] },
       { slug: 'report_out_of_stock', moduleName: 'Out of stock', actions: ['view', 'create'] },
       { slug: 'report_price_list', moduleName: 'Price list', actions: ['view', 'create'] },
-      { slug: 'report_cheques', moduleName: 'Cheque register', actions: ['view', 'create'] },
+      { slug: 'report_cheques', moduleName: 'Check register', actions: ['view', 'create'] },
       { slug: 'report_overrides', moduleName: 'Sales rule overrides', actions: ['view', 'create'] },
       { slug: 'report_expenses', moduleName: 'Expenses & salaries', actions: ['view', 'create'], note: 'The salary report also needs Staff view.' },
       { slug: 'report_stock_movement', moduleName: 'Stock movement', actions: ['view', 'create'] },

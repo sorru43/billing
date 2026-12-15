@@ -73,7 +73,7 @@ test('Mark as Paid picker: every switch shows the right reference field, extras,
   await m.getByRole('button', { name: 'Record Payment' }).waitFor();
 
   const expect = {
-    Check: { ref: 'Check Number', ph: 'e.g. 1049', cheque: true, note: /Cheque payments stay pending/ },
+    Check: { ref: 'Check Number', ph: 'e.g. 1049', cheque: true, note: /Check payments stay pending/ },
     Zelle: { ref: 'Zelle Confirmation #', ph: 'e.g. ZL-55210', cheque: false, note: null },
     Wire: { ref: 'Wire Reference #', ph: 'e.g. WIRE-884920', cheque: false, note: /Wire payments stay pending/ },
     ACH: { ref: 'ACH Reference / Trace #', ph: 'e.g. ACH-20931', cheque: false, note: /ACH payments stay pending/ },
@@ -89,7 +89,7 @@ test('Mark as Paid picker: every switch shows the right reference field, extras,
     assert.equal(await page.getByPlaceholder(e.ph).count(), 1, `${type}: placeholder ${e.ph}`);
     assert.equal(await m.getByText(e.ref, { exact: true }).count(), 1, `${type}: label ${e.ref}`);
     assert.equal(await page.getByPlaceholder('e.g. TD Bank').count(), e.cheque ? 1 : 0, `${type}: bank field`);
-    assert.equal(await page.getByLabel('Date on cheque').count(), e.cheque ? 1 : 0, `${type}: cheque date`);
+    assert.equal(await page.getByLabel('Date on check').count(), e.cheque ? 1 : 0, `${type}: cheque date`);
     if (e.note) await page.getByTestId('pending-note').getByText(e.note).waitFor();
     else assert.equal(await page.getByTestId('pending-note').count(), 0, `${type}: no pending note`);
     await m.getByRole('button', { name: e.note ? 'Record as Pending' : 'Record Payment' }).waitFor();
@@ -117,7 +117,7 @@ test('Mark as Paid picker: every switch shows the right reference field, extras,
   noProblems();
 });
 
-test('Mark as Paid: cheque bank typed, then switched to ACH: saved as ACH without the cheque bank', async () => {
+test('Mark as Paid: cheque bank typed, then switched to ACH: saved as ACH without the check bank', async () => {
   const inv = await fx.invoice(api, { customer: cust, product: prod, amount: 80 });
   await go(`/admin/invoices/view/${inv.id}`);
   await page.getByRole('button', { name: 'Mark as Paid' }).click();
@@ -131,7 +131,7 @@ test('Mark as Paid: cheque bank typed, then switched to ACH: saved as ACH withou
   await page.getByText(/ACH pending \$80\.00 \(#ACH-SW-1\)/).first().waitFor();
   const [p] = await paysOf(inv.id);
   assert.equal(p.method, 'ach');
-  assert.equal(p.bankName, '', 'the cheque bank is not saved on an ACH');
+  assert.equal(p.bankName, '', 'the check bank is not saved on an ACH');
   assert.equal(p.status, 'pending');
   // print line and payments table
   assert.match(await page.locator('.invoice-sheet').innerText(), /Payment received \(pending clearance\): ACH #ACH-SW-1/);
@@ -292,7 +292,7 @@ test('New Invoice (walk-in): cash + ACH "Full" fills the rest; footer shows it p
 
 test('fixed: New Invoice toast says "pending clearance", not "cheque / wire"', async () => {
   assert.ok(page.lastToast, 'the previous test saved an invoice');
-  assert.doesNotMatch(page.lastToast, /cheque|wire/i, `toast: "${page.lastToast}"`);
+  assert.doesNotMatch(page.lastToast, /\bchecks?\b|cheque|wire/i, `toast: "${page.lastToast}"`);
   assert.match(page.lastToast, /^Invoice INV_\d+ created\. \$100\.00 is pending clearance: the invoice counts it once it clears$/);
 });
 
@@ -385,7 +385,7 @@ test('fixed: every method ticked to wait names itself in the note; badge and pri
       await modal().getByRole('button', { name: 'Record as Pending' }).waitFor();
     }
     const first = Object.fromEntries(Object.entries(notes).map(([k, v]) => [k, v.split(' payments stay pending')[0]]));
-    assert.deepEqual(first, { Cash: 'Cash', Check: 'Cheque', Zelle: 'Zelle', Wire: 'Wire', ACH: 'ACH', 'Credit / Debit': 'Card', Other: 'Other' });
+    assert.deepEqual(first, { Cash: 'Cash', Check: 'Check', Zelle: 'Zelle', Wire: 'Wire', ACH: 'ACH', 'Credit / Debit': 'Card', Other: 'Other' });
     for (const n of Object.values(notes)) assert.doesNotMatch(n, /Payment payments/);
     // record the Zelle: the badge and the print line say Zelle
     await radio('Bank Account').click();
@@ -437,7 +437,7 @@ test('Payment History: old "bank" rows read "Wire" and filter under Wire; ACH fi
   noProblems();
 });
 
-test('Pending Payments: ACH filter, label, and bulk clear of an ACH with a cheque', async () => {
+test('Pending Payments: ACH filter, label, and bulk clear of an ACH with a check', async () => {
   const c = await fx.customer(api, { name: 'QA Bulk ACH' });
   const a = await fx.invoice(api, { customer: c, product: prod, amount: 40, payment: { ach: 40, achReference: 'BULK-ACH' } });
   await fx.invoice(api, { customer: c, product: prod, amount: 80, quantity: 2, payment: { check: 80, checkNumber: 'BULK-CHQ' } });
@@ -569,14 +569,14 @@ test('round 2: customer page, Reports and the Unpaid description no longer say "
   await fx.invoice(api, { customer: c, product: prod, amount: 40, payment: { ach: 40, achReference: 'R2-ACH' } });
   await go(`/admin/customers/${c.id}`);
   await page.getByText('$40.00 pending clearance (not counted yet)').waitFor();
-  assert.doesNotMatch(await page.locator('body').innerText(), /cheque \/ wire/i);
+  assert.doesNotMatch(await page.locator('body').innerText(), /(check|cheque) \/ wire/i);
   await go('/admin/reports');
   const pend = page.getByTestId('sales-pending');
   await pend.waitFor();
   assert.match(await pend.innerText(), /^\+ \$[\d,.]+ pending clearance \(not counted yet\)$/);
   const body = await page.locator('body').innerText();
   assert.match(body, /any payment \(cheque, wire, ACH\) pending clearance on it/);
-  assert.doesNotMatch(body, /cheque \/ wire/i);
+  assert.doesNotMatch(body, /(check|cheque) \/ wire/i);
   noProblems();
 });
 

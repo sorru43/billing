@@ -18,7 +18,7 @@ import { localDay } from '../balance.js';
 import { getSetting } from '../settings.js';
 import { renderQuotationPdf, invoicePrintExtras } from '../invoicePrint.js';
 import { sendMail, escapeHtml } from '../mailer.js';
-import { queueBalanceEmail, noEmailNote } from '../balanceEmail.js';
+import { queueBalanceEmail, noEmailNote, balanceOnlyEmail } from '../balanceEmail.js';
 import {
   QUOTE_STATUSES, OPEN_STATUSES, quotationSettings, nextQuoteNumber, expireQuotations, quoteOut, addDays, isPastValidity, convertProblem,
   quoteAsPrintable, heldProblem,
@@ -430,7 +430,16 @@ r.get('/:id/pdf', requirePerm('quotations', 'view'), h(async (req, res) => {
   res.send(pdf);
 }));
 
-// Email the PDF. A draft becomes sent, so this needs quotations edit (as Mark as sent does).
+// What the Email button sends: the PDF, or with Settings → Email on Balance only what the customer owes
+// (a quotation for no customer account sends its PDF).
+r.get('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
+  const q = await loadQuote(req.params.id);
+  if (!q) return notFound(res);
+  ok(res, { sends: (await balanceOnlyEmail(q.customer_id)) ? 'balance' : 'document' });
+}));
+
+// Email the PDF. A draft becomes sent, so this needs quotations edit (as Mark as sent does). With Balance
+// only it sends what the customer owes instead, and the quotation itself was not sent: its status stays.
 r.post('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
   const to = z.string().trim().email().max(200).safeParse(req.body?.to);
   if (!to.success) return fail(res, 422, 'Enter a valid email address', { to: 'Enter a valid email address' });
@@ -438,6 +447,15 @@ r.post('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
   if (q.price_approval) return fail(res, 422, heldProblem(q));
+  const balance = await balanceOnlyEmail(q.customer_id);
+  if (balance) {
+    try {
+      await sendMail({ to: to.data, ...balance });
+    } catch (e) {
+      return fail(res, 502, `Could not send email: ${e.message}`);
+    }
+    return ok(res, { status: q.status, sends: 'balance' }, `Balance emailed to ${to.data}`);
+  }
   const company = await getSetting('company');
   const sym = company.currencySymbol || '$';
   const total = `${sym}${Number(q.total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

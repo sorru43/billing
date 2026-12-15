@@ -106,7 +106,7 @@ const DESCRIPTIONS = {
   'low-stock': "Products at or below each product's own alert level (or one threshold you choose).",
   'out-of-stock': 'Products with no stock left.',
   'price-list': 'Active products with their Selling, Top Customer and Jobber prices.',
-  cheques: 'Every cheque received, with its bank, date and status: pending, cleared, bounced or cancelled.',
+  cheques: 'Every check received, with its bank, date and status: pending, cleared, bounced or cancelled.',
   overrides: 'Invoices saved past a credit limit or a licence check, and invoices and quotations sold below the minimum price: who asked, who approved and why.',
   expenses: 'Expenses paid, by category with Fixed and Variable totals and how they were paid (cash, bank...). Due ones are counted apart.',
   salaries: 'Each staff member week by week: salary paid or still due.',
