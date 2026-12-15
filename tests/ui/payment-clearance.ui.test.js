@@ -54,7 +54,7 @@ test('New Invoice: a check payment is shown as pending and the invoice stays unp
   assert.match(body, /Unpaid/);
   assert.match(body, /Payment received \(pending clearance\): Check #1049/);
   assert.match(body, /Balance Due\s*\$25\.00/);
-  assert.match(await page.getByText(/Cheque pending \$25\.00 \(#1049\)/).first().innerText(), /Cheque pending/);
+  assert.match(await page.getByText(/Check pending \$25\.00 \(#1049\)/).first().innerText(), /Check pending/);
   const row = page.getByTestId('invoice-payments').locator('tbody tr').first();
   assert.match(await row.innerText(), /Check[\s\S]*#1049[\s\S]*TD Bank[\s\S]*Pending/);
   await shot(page, '02-invoice-pending');
@@ -103,7 +103,7 @@ test('Mark as Paid by cheque: bank and check date fields, "Record as Pending"', 
   await shot(page, '04-mark-paid-cheque');
   await page.getByRole('button', { name: 'Record as Pending' }).click();
   await toast(page, /Pending clearance/);
-  await page.getByText(/Cheque pending \$300\.00 \(#5501\)/).first().waitFor();
+  await page.getByText(/Check pending \$300\.00 \(#5501\)/).first().waitFor();
   const row = page.getByTestId('invoice-payments').locator('tbody tr').first();
   assert.match(await row.innerText(), /BMO/);
   // Cash: no pending note, normal button
@@ -120,9 +120,9 @@ test('Invoice list: "Has pending payment" tab and badges', async () => {
   await page.getByRole('tab', { name: 'Has pending payment' }).click();
   await page.waitForURL(/status=pending/);
   // wait for the filtered list itself (the All list may still be on screen for a moment)
-  await page.locator('table tbody', { hasText: /Cheque pending \$40\.00 \(#P-1\)/ }).waitFor();
+  await page.locator('table tbody', { hasText: /Check pending \$40\.00 \(#P-1\)/ }).waitFor();
   // wait for it too: reading the table once could catch it mid-refresh (empty)
-  await page.locator('table tbody', { hasText: /Cheque pending \$300\.00/ }).waitFor();
+  await page.locator('table tbody', { hasText: /Check pending \$300\.00/ }).waitFor();
   await page.getByRole('tab', { name: 'Partial' }).click();
   await page.waitForURL(/status=partial/);
   await shot(page, '05-invoice-list-pending');
@@ -135,7 +135,7 @@ test('Pending Payments: totals, select all, bulk Mark Cleared', async () => {
   await fx.invoice(api, { customer: c, product: prod, amount: 150, payment: { wire: 150, wireReference: 'WIRE-9' } });
   await go('/admin/payments/pending');
   await page.getByTestId('pending-table').getByText('BULK-1').waitFor();
-  await page.getByPlaceholder(/Search customer, cheque/).fill('Bulk Customer UI');
+  await page.getByPlaceholder(/Search customer, check/).fill('Bulk Customer UI');
   await page.getByTestId('pending-table').locator('tbody tr').nth(1).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="pending-table"] tbody tr').length === 2);
   assert.match(await page.getByTestId('pending-total').innerText(), /\$350\.00/);
@@ -219,7 +219,7 @@ test('Dashboard shows the pending payments card; sidebar has both Payments links
 
 test('Reports: Check Register lists checks with status', async () => {
   await go('/admin/reports');
-  await page.getByRole('button', { name: /Cheque Register/ }).click();
+  await page.getByRole('button', { name: /Check Register/ }).click();
   await page.getByText('NSF-7').first().waitFor();
   const text = await page.locator('body').innerText();
   assert.match(text, /BULK-1[\s\S]*cleared/);

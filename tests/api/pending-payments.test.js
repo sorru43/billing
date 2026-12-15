@@ -331,7 +331,7 @@ describe('cheques to vendors', () => {
     assert.deepEqual(await bill(v, r), [100, 'paid'], 'nothing is owed, yet the check may bounce');
     const refused = await admin.del(`/vendors/${v.id}`);
     assert.equal(refused.status, 409);
-    assert.match(refused.message, /has 1 cheque of ours that has not cleared/);
+    assert.match(refused.message, /has 1 check of ours that has not cleared/);
     expectStatus(await setStatus(admin, c.id, 'deposited'), 200, 'deposited');
     assert.equal((await admin.del(`/vendors/${v.id}`)).status, 409, 'deposited is still waiting');
     // without cost prices the reason comes without figures
@@ -573,7 +573,7 @@ describe('reminders', () => {
     let now = await reminders(admin);
     assert.equal(now.customer.count, before.customer.count + 2);
     assert.equal(cents(now.customer.amount), cents(before.customer.amount) + 30050);
-    assert.equal(now.customer.text, `${now.customer.count} cheques to deposit today ($${now.customer.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })})`);
+    assert.equal(now.customer.text, `${now.customer.count} checks to deposit today ($${now.customer.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })})`);
     assert.equal(now.customer.link, '/admin/payments/pending?toDeposit=1');
     assert.equal(now.count, now.customer.count + now.vendor.count, 'the bell counts every check');
     const listed = expectStatus(await admin.get('/payments/pending', { toDeposit: '1', limit: 100 }), 200).data.payments;
@@ -603,7 +603,7 @@ describe('reminders', () => {
     let now = await reminders(admin);
     assert.equal(now.vendor.count, before.vendor.count + 2);
     assert.equal(cents(now.vendor.amount), cents(before.vendor.amount) + 25075);
-    assert.equal(now.vendor.text, `${now.vendor.count} cheques ($${now.vendor.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}) can be deposited today`);
+    assert.equal(now.vendor.text, `${now.vendor.count} checks ($${now.vendor.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}) can be deposited today`);
     assert.equal(now.vendor.link, '/admin/vendor-cheques?due=1');
     const list = expectStatus(await admin.get('/vendor-cheques', { due: '1', limit: 100 }), 200).data;
     assert.equal(list.pagination.total, now.vendor.count);
@@ -621,10 +621,10 @@ describe('reminders', () => {
     assert.equal(cents(now.vendor.amount), cents(before.vendor.amount));
   });
 
-  test('one check reads "1 cheque", in the company currency', async () => {
+  test('one check reads "1 check", in the company currency', async () => {
     const fresh = await startless();
-    assert.match(fresh.customer.text, /^1 cheque to deposit today \(£12\.00\)$/);
-    assert.match(fresh.vendor.text, /^1 cheque \(£1,234\.50\) can be deposited today$/);
+    assert.match(fresh.customer.text, /^1 check to deposit today \(£12\.00\)$/);
+    assert.match(fresh.vendor.text, /^1 check \(£1,234\.50\) can be deposited today$/);
   });
 
   test('reminders go to the admin and to roles with Payment clearance view, on the bell and the dashboard', async () => {

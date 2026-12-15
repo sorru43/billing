@@ -73,7 +73,7 @@ test('Mark as Paid picker: every switch shows the right reference field, extras,
   await m.getByRole('button', { name: 'Record Payment' }).waitFor();
 
   const expect = {
-    Check: { ref: 'Check Number', ph: 'e.g. 1049', cheque: true, note: /Cheque payments stay pending/ },
+    Check: { ref: 'Check Number', ph: 'e.g. 1049', cheque: true, note: /Check payments stay pending/ },
     Zelle: { ref: 'Zelle Confirmation #', ph: 'e.g. ZL-55210', cheque: false, note: null },
     Wire: { ref: 'Wire Reference #', ph: 'e.g. WIRE-884920', cheque: false, note: /Wire payments stay pending/ },
     ACH: { ref: 'ACH Reference / Trace #', ph: 'e.g. ACH-20931', cheque: false, note: /ACH payments stay pending/ },
@@ -292,7 +292,7 @@ test('New Invoice (walk-in): cash + ACH "Full" fills the rest; footer shows it p
 
 test('fixed: New Invoice toast says "pending clearance", not "cheque / wire"', async () => {
   assert.ok(page.lastToast, 'the previous test saved an invoice');
-  assert.doesNotMatch(page.lastToast, /cheque|wire/i, `toast: "${page.lastToast}"`);
+  assert.doesNotMatch(page.lastToast, /\bchecks?\b|cheque|wire/i, `toast: "${page.lastToast}"`);
   assert.match(page.lastToast, /^Invoice INV_\d+ created\. \$100\.00 is pending clearance: the invoice counts it once it clears$/);
 });
 
@@ -569,14 +569,14 @@ test('round 2: customer page, Reports and the Unpaid description no longer say "
   await fx.invoice(api, { customer: c, product: prod, amount: 40, payment: { ach: 40, achReference: 'R2-ACH' } });
   await go(`/admin/customers/${c.id}`);
   await page.getByText('$40.00 pending clearance (not counted yet)').waitFor();
-  assert.doesNotMatch(await page.locator('body').innerText(), /cheque \/ wire/i);
+  assert.doesNotMatch(await page.locator('body').innerText(), /(check|cheque) \/ wire/i);
   await go('/admin/reports');
   const pend = page.getByTestId('sales-pending');
   await pend.waitFor();
   assert.match(await pend.innerText(), /^\+ \$[\d,.]+ pending clearance \(not counted yet\)$/);
   const body = await page.locator('body').innerText();
   assert.match(body, /any payment \(cheque, wire, ACH\) pending clearance on it/);
-  assert.doesNotMatch(body, /cheque \/ wire/i);
+  assert.doesNotMatch(body, /(check|cheque) \/ wire/i);
   noProblems();
 });
 

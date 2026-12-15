@@ -181,7 +181,7 @@ test("Vendor Checks: every vendor's checks not cleared, the ones that can be dep
   await row(table, 'VL-TODAY').waitFor();
   await row(table, 'VL-LATER').waitFor();
   assert.match(await page.getByTestId('vendor-cheques-total').innerText(), /Shown: \$500\.00\s*\(2 cheques\)/);
-  assert.match(await row(table, 'VL-TODAY').innerText(), /Cheque List Vendor UI/);
+  assert.match(await row(table, 'VL-TODAY').innerText(), /Check List Vendor UI/);
   assert.doesNotMatch(await row(table, 'VL-LATER').innerText(), /can be deposited/);
 
   await page.getByRole('button', { name: /Can be deposited today/ }).click();
@@ -243,7 +243,7 @@ test("a customer's check marked deposited reads Deposited, stays on Pending Paym
   noProblems();
 });
 
-test('dashboard and bell: cheques to deposit today and checks vendors can bank, each opening its list; the count follows a change', async () => {
+test('dashboard and bell: checks to deposit today and checks vendors can bank, each opening its list; the count follows a change', async () => {
   const before = (await api.get('/reminders')).data;
   const c = await fx.customer(api, { name: 'Bell Customer UI' });
   await fx.invoice(api, { customer: c, product: prod, amount: 410.25, payment: { check: 410.25, checkNumber: 'BELL-1', checkDate: today() } });
@@ -259,16 +259,16 @@ test('dashboard and bell: cheques to deposit today and checks vendors can bank, 
   const dash = page.getByTestId('dash-reminders');
   await dash.waitFor();
   assert.equal((await dash.getByTestId('reminder-customer_cheques').innerText()).includes(mine.text), true);
-  assert.match(mine.text, /^\d+ cheques? to deposit today \(\$[\d,]+\.\d{2}\)$/);
+  assert.match(mine.text, /^\d+ checks? to deposit today \(\$[\d,]+\.\d{2}\)$/);
   assert.equal((await dash.getByTestId('reminder-vendor_cheques').innerText()).includes(theirs.text), true);
-  assert.match(theirs.text, /^\d+ cheques? \(\$[\d,]+\.\d{2}\) can be deposited today$/);
+  assert.match(theirs.text, /^\d+ checks? \(\$[\d,]+\.\d{2}\) can be deposited today$/);
   assert.equal((await page.getByTestId('reminder-count').innerText()).trim(), String(now.count));
   await shot(page, 'pend-08-dashboard');
 
   await page.getByTestId('reminder-bell').click();
   const list = page.getByTestId('reminder-list');
   await list.waitFor();
-  assert.match(await list.innerText(), /Cheques from customers[\s\S]*Our checks to vendors/i);
+  assert.match(await list.innerText(), /Checks from customers[\s\S]*Our checks to vendors/i);
   await shot(page, 'pend-09-bell');
   await list.getByTestId('reminder-vendor_cheques').click();
   await page.waitForURL(/\/admin\/vendor-cheques\?due=1/);

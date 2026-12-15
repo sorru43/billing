@@ -352,7 +352,7 @@ describe('clear / bounce / cancel / unpaid / delete / return with ACH', () => {
     const dc = await admin.del(`/customers/${c.id}`);
     assert.equal(dc.status, 409);
     assert.match(dc.message, /pending clearance/);
-    assert.doesNotMatch(d.message, /cheque|wire/i, `delete message: "${d.message}"`);
+    assert.doesNotMatch(d.message, /\bchecks?\b|cheque|wire/i, `delete message: "${d.message}"`);
     assert.equal(d.message, `50.00 is still pending clearance on ${inv.invoiceNumber}. Mark the payment cleared, bounced or cancelled first.`);
     // once it is cancelled the invoice is unpaid, and only a paid one deletes
     expectStatus(await admin.post(`/payments/${byMethod(await pays(inv.id), 'ach').id}/cancel`, {}), 200, 'cancel');
@@ -375,7 +375,7 @@ describe('clear / bounce / cancel / unpaid / delete / return with ACH', () => {
     const W = await fx.invoice(admin, { walkInName: 'QA Walk Ret2', product: prod, amount: 100, quantity: 1, payment: { ach: 100 } });
     const r = await admin.post('/returns', { invoiceId: W.id, settlement: 'refund', items: [{ productId: prod.id, quantity: 1 }] });
     assert.equal(r.status, 422);
-    assert.doesNotMatch(r.message, /cheque|wire/i, `return message: "${r.message}"`);
+    assert.doesNotMatch(r.message, /\bchecks?\b|cheque|wire/i, `return message: "${r.message}"`);
     assert.equal(r.message, '100.00 is still pending clearance on this walk-in invoice. Mark the payment cleared (or bounced) first, then make the return.');
   });
 
@@ -385,7 +385,7 @@ describe('clear / bounce / cancel / unpaid / delete / return with ACH', () => {
       invoiceDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling', items: [{ productId: prod.id, quantity: 1, rate: 20 }],
       payment: { ach: 20 },
     }), 201, 'create');
-    assert.doesNotMatch(r.message, /cheque|wire/i, `create message: "${r.message}"`);
+    assert.doesNotMatch(r.message, /\bchecks?\b|cheque|wire/i, `create message: "${r.message}"`);
     assert.equal(r.message, 'Invoice created. 20.00 is pending clearance: the invoice counts it as paid once it clears');
     const plain = expectStatus(await admin.post('/invoices', {
       invoiceDate: today(), customerName: c.name, customerId: c.id, priceLevel: 'selling', items: [{ productId: prod.id, quantity: 1, rate: 20 }],
@@ -604,9 +604,9 @@ describe('round 2: dates are the local day', () => {
 });
 
 describe('round 2: names and module label', () => {
-  test('the role screen names the clearance right "Payment clearance (cheque / wire / ACH)"', async () => {
+  test('the role screen names the clearance right "Payment clearance (check / wire / ACH)"', async () => {
     const groups = expectStatus(await admin.get('/roles/modules'), 200, 'modules').data;
-    assert.match(JSON.stringify(groups), /"moduleName":"Payment clearance \(cheque \/ wire \/ ACH\)"/);
+    assert.match(JSON.stringify(groups), /"moduleName":"Payment clearance \(check \/ wire \/ ACH\)"/);
   });
 
   test('Zelle / Card / Other ticked to wait: list badge and PDF name them', async () => {
