@@ -7,20 +7,20 @@ import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import { CancelButton, DateInput, Field, Modal, StatusBadge, inputCls } from './ui.jsx';
 import { refreshReminders } from './Reminders.jsx';
 
-// Cheques we gave vendors (server vendorCheques.js): the status badge, the row actions and the dialog that
-// changes a status. A cheque counts as paid from the day it is handed over; Bounced or Cancelled puts
-// what it paid back as owed. Changing a status needs Payment clearance edit; taking back a cleared cheque
+// Checks we gave vendors (server vendorCheques.js): the status badge, the row actions and the dialog that
+// changes a status. A check counts as paid from the day it is handed over; Bounced or Cancelled puts
+// what it paid back as owed. Changing a status needs Payment clearance edit; taking back a cleared check
 // is the admin's.
 const today = () => new Date().toLocaleDateString('en-CA');
 
 const STEPS = {
-  deposited: { title: 'Mark Deposited', dateLabel: 'Deposited on', help: 'The vendor has banked the cheque. It is not through yet: mark it cleared when it leaves our account.' },
+  deposited: { title: 'Mark Deposited', dateLabel: 'Deposited on', help: 'The vendor has banked the check. It is not through yet: mark it cleared when it leaves our account.' },
   cleared: { title: 'Mark Cleared', dateLabel: 'Cleared on', help: 'The money has left our account.' },
-  bounced: { title: 'Mark Bounced', dateLabel: 'Bounced on', help: 'The bank returned the cheque. What it paid is owed to the vendor again.', reason: 'e.g. Insufficient funds' },
-  cancelled: { title: 'Cancel Cheque', dateLabel: 'Cancelled on', help: 'The cheque was entered by mistake or taken back. What it paid is owed to the vendor again.', reason: 'e.g. Entered by mistake' },
+  bounced: { title: 'Mark Bounced', dateLabel: 'Bounced on', help: 'The bank returned the check. What it paid is owed to the vendor again.', reason: 'e.g. Insufficient funds' },
+  cancelled: { title: 'Cancel Check', dateLabel: 'Cancelled on', help: 'The check was entered by mistake or taken back. What it paid is owed to the vendor again.', reason: 'e.g. Entered by mistake' },
 };
 
-// The status with the day it was reached and, when the cheque's date has come, that it can be banked.
+// The status with the day it was reached and, when the check's date has come, that it can be banked.
 export function ChequeStatus({ cheque }) {
   const on = { deposited: cheque.depositedAt, cleared: cheque.clearedAt, bounced: cheque.bouncedAt, cancelled: cheque.bouncedAt }[cheque.status];
   return (
@@ -86,7 +86,7 @@ function ChequeStatusModal({ cheque, to, onClose, onDone }) {
   );
 }
 
-// Row actions + the dialog for a list of vendor cheques. `onDone` reloads the list.
+// Row actions + the dialog for a list of vendor checks. `onDone` reloads the list.
 export function useChequeActions(onDone) {
   const { can, user } = useAuth();
   const [changing, setChanging] = useState(null); // { cheque, to }
@@ -111,7 +111,7 @@ export function useChequeActions(onDone) {
     const go = (to) => () => setChanging({ cheque: c, to });
     const bounce = (suffix = '') => [
       { label: `Mark Bounced${suffix}`, icon: <Undo2 size={14} className="text-red-500" />, onClick: go('bounced') },
-      { label: `Cancel Cheque${suffix}`, icon: <Ban size={14} className="text-gray-500" />, onClick: go('cancelled') },
+      { label: `Cancel Check${suffix}`, icon: <Ban size={14} className="text-gray-500" />, onClick: go('cancelled') },
     ];
     if ((c.status === 'pending' || c.status === 'deposited') && mayEdit) {
       return [
@@ -133,7 +133,7 @@ export function useChequeActions(onDone) {
 const th = 'text-left px-3 py-2 text-xs font-semibold text-gray-600 uppercase whitespace-nowrap';
 const td = 'px-3 py-2 text-sm text-gray-600';
 
-// A table of vendor cheques. `showVendor`: the list across vendors names each one.
+// A table of vendor checks. `showVendor`: the list across vendors names each one.
 export function ChequeTable({ cheques, showVendor = false, actionsFor, emptyText }) {
   const money = useMoney();
   const { can } = useAuth();
@@ -141,7 +141,7 @@ export function ChequeTable({ cheques, showVendor = false, actionsFor, emptyText
     <table className="w-full" data-testid="vendor-cheques">
       <thead className="bg-gray-50">
         <tr>
-          <th className={th}>Cheque</th>{showVendor && <th className={th}>Vendor</th>}<th className={th}>Cheque Date</th><th className={th}>Given</th>
+          <th className={th}>Check</th>{showVendor && <th className={th}>Vendor</th>}<th className={th}>Check Date</th><th className={th}>Given</th>
           <th className={th}>For</th><th className={`${th} text-right`}>Amount</th><th className={th}>Status</th><th className={th}>Actions</th>
         </tr>
       </thead>

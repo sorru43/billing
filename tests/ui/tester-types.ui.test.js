@@ -89,7 +89,7 @@ test('Mark as Paid picker: every switch shows the right reference field, extras,
     assert.equal(await page.getByPlaceholder(e.ph).count(), 1, `${type}: placeholder ${e.ph}`);
     assert.equal(await m.getByText(e.ref, { exact: true }).count(), 1, `${type}: label ${e.ref}`);
     assert.equal(await page.getByPlaceholder('e.g. TD Bank').count(), e.cheque ? 1 : 0, `${type}: bank field`);
-    assert.equal(await page.getByLabel('Date on cheque').count(), e.cheque ? 1 : 0, `${type}: cheque date`);
+    assert.equal(await page.getByLabel('Date on check').count(), e.cheque ? 1 : 0, `${type}: cheque date`);
     if (e.note) await page.getByTestId('pending-note').getByText(e.note).waitFor();
     else assert.equal(await page.getByTestId('pending-note').count(), 0, `${type}: no pending note`);
     await m.getByRole('button', { name: e.note ? 'Record as Pending' : 'Record Payment' }).waitFor();
@@ -117,7 +117,7 @@ test('Mark as Paid picker: every switch shows the right reference field, extras,
   noProblems();
 });
 
-test('Mark as Paid: cheque bank typed, then switched to ACH: saved as ACH without the cheque bank', async () => {
+test('Mark as Paid: cheque bank typed, then switched to ACH: saved as ACH without the check bank', async () => {
   const inv = await fx.invoice(api, { customer: cust, product: prod, amount: 80 });
   await go(`/admin/invoices/view/${inv.id}`);
   await page.getByRole('button', { name: 'Mark as Paid' }).click();
@@ -131,7 +131,7 @@ test('Mark as Paid: cheque bank typed, then switched to ACH: saved as ACH withou
   await page.getByText(/ACH pending \$80\.00 \(#ACH-SW-1\)/).first().waitFor();
   const [p] = await paysOf(inv.id);
   assert.equal(p.method, 'ach');
-  assert.equal(p.bankName, '', 'the cheque bank is not saved on an ACH');
+  assert.equal(p.bankName, '', 'the check bank is not saved on an ACH');
   assert.equal(p.status, 'pending');
   // print line and payments table
   assert.match(await page.locator('.invoice-sheet').innerText(), /Payment received \(pending clearance\): ACH #ACH-SW-1/);
@@ -385,7 +385,7 @@ test('fixed: every method ticked to wait names itself in the note; badge and pri
       await modal().getByRole('button', { name: 'Record as Pending' }).waitFor();
     }
     const first = Object.fromEntries(Object.entries(notes).map(([k, v]) => [k, v.split(' payments stay pending')[0]]));
-    assert.deepEqual(first, { Cash: 'Cash', Check: 'Cheque', Zelle: 'Zelle', Wire: 'Wire', ACH: 'ACH', 'Credit / Debit': 'Card', Other: 'Other' });
+    assert.deepEqual(first, { Cash: 'Cash', Check: 'Check', Zelle: 'Zelle', Wire: 'Wire', ACH: 'ACH', 'Credit / Debit': 'Card', Other: 'Other' });
     for (const n of Object.values(notes)) assert.doesNotMatch(n, /Payment payments/);
     // record the Zelle: the badge and the print line say Zelle
     await radio('Bank Account').click();
@@ -437,7 +437,7 @@ test('Payment History: old "bank" rows read "Wire" and filter under Wire; ACH fi
   noProblems();
 });
 
-test('Pending Payments: ACH filter, label, and bulk clear of an ACH with a cheque', async () => {
+test('Pending Payments: ACH filter, label, and bulk clear of an ACH with a check', async () => {
   const c = await fx.customer(api, { name: 'QA Bulk ACH' });
   const a = await fx.invoice(api, { customer: c, product: prod, amount: 40, payment: { ach: 40, achReference: 'BULK-ACH' } });
   await fx.invoice(api, { customer: c, product: prod, amount: 80, quantity: 2, payment: { check: 80, checkNumber: 'BULK-CHQ' } });

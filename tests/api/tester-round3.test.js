@@ -129,7 +129,7 @@ describe('Unpaid report: date range with adjustments inside and outside it', () 
   const ids = {};
   before(async () => {
     const c = await fx.customer(admin, { name: 'QA Unpaid Range' });
-    // a bounce charge (ADJ) on a given day: a cheque received that day, bounced that day with a charge
+    // a bounce charge (ADJ) on a given day: a check received that day, bounced that day with a charge
     const chargeOn = async (days, ref) => {
       const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 10, invoiceDate: daysAgo(days), payment: { check: 10, checkNumber: ref } });
       const [p] = await pendingOf(inv.id);
@@ -144,7 +144,7 @@ describe('Unpaid report: date range with adjustments inside and outside it', () 
     ids.paidAdj = paidOne.adj;
     // mark it paid directly (a cash payment would settle the oldest bills first)
     await db.query(`UPDATE customer_adjustments SET paid_amount = amount, status = 'paid' WHERE adjustment_number = $1`, [ids.paidAdj]);
-    // an archived invoice whose cleared cheque bounced today: an ADJ linked to the sale
+    // an archived invoice whose cleared check bounced today: an ADJ linked to the sale
     const arch = await fx.invoice(admin, { customer: c, product: prod, amount: 55, payment: { check: 55, checkNumber: 'ARCH' } });
     const [ap] = await pendingOf(arch.id);
     expectStatus(await admin.post(`/payments/${ap.id}/clear`, {}), 200, 'clear');

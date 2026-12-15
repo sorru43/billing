@@ -242,7 +242,7 @@ function CustomerPicker({ onPick }) {
 
 // customerId: the saved customer picked for this invoice, if any. Money above the total is then kept
 // on their account (older bills, then credit) instead of being change, and the footer says so.
-// Cheques and bank wires (Settings → Payments) are saved as pending: the invoice counts them as paid
+// Checks and bank wires (Settings → Payments) are saved as pending: the invoice counts them as paid
 // only once someone marks them cleared, so the footer shows them apart from the money received now.
 export function InvoicePaymentSection({ total, payment, setPayment, money, customerId }) {
   const { t } = useI18n();
@@ -378,12 +378,12 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
               {checkVal > 0 && textInput(payment.checkBank, (v) => set({ checkBank: v }), t('pay.bank_name', 'Bank (optional)'), 'Check bank')}
               {checkVal > 0 && (
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-500">
-                  <span className="whitespace-nowrap">{t('pay.cheque_date_short', 'Cheque Date')}</span>
+                  <span className="whitespace-nowrap">{t('pay.cheque_date_short', 'Check Date')}</span>
                   <DateInput
                     value={payment.checkDate}
                     onChange={(v) => set({ checkDate: v })}
-                    aria-label="Date on cheque"
-                    title={t('pay.cheque_date', 'Date on cheque (optional)')}
+                    aria-label="Date on check"
+                    title={t('pay.cheque_date', 'Date on check (optional)')}
                     className="w-full min-w-0 px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs text-gray-900 font-normal focus:outline-none focus:ring-1 focus:ring-purple-600"
                   />
                 </label>
@@ -402,7 +402,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
             {amountInput(payment.zelle || '', (v) => set({ zelle: v, bank: '' }), 'Zelle amount')}
           </div>
 
-          {/* Bank / wire: waits for clearing like a cheque */}
+          {/* Bank / wire: waits for clearing like a check */}
           <div className={box(wireVal > 0, 'bg-sky-50/50 border-sky-300 ring-sky-300')}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
@@ -416,7 +416,7 @@ export function InvoicePaymentSection({ total, payment, setPayment, money, custo
             </div>
           </div>
 
-          {/* ACH: waits for clearing by default, like a cheque */}
+          {/* ACH: waits for clearing by default, like a check */}
           <div className={box(achVal > 0, 'bg-teal-50/50 border-teal-300 ring-teal-300')}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
@@ -573,7 +573,7 @@ export function InvoicePaymentModal({
           </button>
         </div>
 
-        {/* Payment Methods: Cash, Cheque, Bank, Credit / Debit, Others */}
+        {/* Payment Methods: Cash, Check, Bank, Credit / Debit, Others */}
         <div className="space-y-3">
           <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
             Enter Payment Received
@@ -608,11 +608,11 @@ export function InvoicePaymentModal({
             </div>
           </div>
 
-          {/* Cheque */}
+          {/* Check */}
           <div className="p-3 border border-gray-200 rounded-lg bg-white space-y-1 hover:border-purple-300 transition-colors">
             <div className="flex justify-between items-center">
               <label className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                <CheckSquare size={16} className="text-blue-600" /> Cheque
+                <CheckSquare size={16} className="text-blue-600" /> Check
               </label>
               <button
                 type="button"
@@ -625,7 +625,7 @@ export function InvoicePaymentModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
-                placeholder="Cheque # (optional)"
+                placeholder="Check # (optional)"
                 value={payment.chequeNumber || payment.checkNumber || ''}
                 disabled={payment.isNotPaid}
                 onChange={(e) => setPayment((p) => ({ ...p, isNotPaid: false, chequeNumber: e.target.value, checkNumber: e.target.value }))}

@@ -7,12 +7,12 @@ import { ownLocation, seesCost } from '../locationScope.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, isoDate, likeEscape } from '../http.js';
 import { VENDOR_CHEQUE_STATUSES, listCheques, chequesDue, chequeWithLog, setChequeStatus, statusMessage } from '../vendorCheques.js';
 
-// Vendor Cheques: the cheques we gave vendors, with their status (vendorCheques.js). The list and the
+// Vendor Checks: the checks we gave vendors, with their status (vendorCheques.js). The list and the
 // reminder need "Payment clearance" view, a status change needs its edit, as for customers' cheques
-// (REQ-13.09). Staff tied to a location get the cheques that paid their location's receivings only.
-// A cheque is what a receiving cost, so all of it also needs "See cost prices", as paying a vendor does.
+// (REQ-13.09). Staff tied to a location get the checks that paid their location's receivings only.
+// A check is what a receiving cost, so all of it also needs "See cost prices", as paying a vendor does.
 const r = Router();
-r.use((req, res, next) => (seesCost(req) ? next() : fail(res, 403, 'Only staff who see cost prices can see cheques to vendors')));
+r.use((req, res, next) => (seesCost(req) ? next() : fail(res, 403, 'Only staff who see cost prices can see checks to vendors')));
 
 r.get('/', requirePerm('payment_clearance', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
@@ -30,7 +30,7 @@ r.get('/', requirePerm('payment_clearance', 'view'), h(async (req, res) => {
 
 r.get('/:id', requirePerm('payment_clearance', 'view'), h(async (req, res) => {
   const cheque = isUuid(req.params.id) ? await chequeWithLog(req.params.id, ownLocation(req)) : null;
-  if (!cheque) return fail(res, 404, 'Cheque not found');
+  if (!cheque) return fail(res, 404, 'Check not found');
   ok(res, cheque);
 }));
 
@@ -41,7 +41,7 @@ const statusSchema = z.object({
 });
 
 r.post('/:id/status', requirePerm('payment_clearance', 'edit'), h(async (req, res) => {
-  if (!isUuid(req.params.id)) return fail(res, 404, 'Cheque not found');
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Check not found');
   const b = validate(statusSchema, req.body, res);
   if (!b) return;
   const result = await tx((client) => setChequeStatus(client, req.params.id, {

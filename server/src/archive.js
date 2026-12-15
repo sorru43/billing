@@ -86,7 +86,7 @@ export async function purgeExpiredInvoices() {
   }
   running = true;
   try {
-    // An invoice with a cheque / wire still waiting (pending or deposited) is kept until that payment is cleared,
+    // An invoice with a check / wire still waiting (pending or deposited) is kept until that payment is cleared,
     // bounced or cancelled.
     const { rows } = await query(
       `SELECT i.id, i.invoice_number FROM invoices i

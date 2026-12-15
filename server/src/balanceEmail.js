@@ -10,7 +10,7 @@
 // mistake) takes its line out again. A job sends the rows that are due; the amounts owed are worked
 // out then, not when the row was written.
 //
-// A cheque or wire waiting to clear counts as received in these emails, so "Balance owed" already has
+// A check or wire waiting to clear counts as received in these emails, so "Balance owed" already has
 // it taken off and a bounce puts it back. Clearing it changes nothing the customer was told.
 
 import { query, tx } from './db.js';
@@ -148,7 +148,7 @@ async function queue(db, customerId, event) {
 //   bill_cancelled   { invoiceId, amount }            an invoice was cancelled, or moved to another customer
 //   return           { credit, refund }               a return: taken off what is owed, and / or paid back
 //   payment          { paymentId, amount }            a payment was recorded
-//   payment_returned { paymentId, amount, charge }    a cheque bounced
+//   payment_returned { paymentId, amount, charge }    a check bounced
 //   payment_reversed { paymentId, amount }            a payment was cancelled or marked not received
 //   quote            { quotationId }                  a quotation was made for the customer (document mode only)
 // A walk-in (no customerId) gets none. Nothing here stops the change it is called from: a failure to
@@ -207,7 +207,7 @@ async function billsOf(db, row) {
   return new Map(rows.map((i) => [i.id, i]));
 }
 
-// Cheques and wires on this invoice still waiting to clear, as the invoice PDF lists them.
+// Checks and wires on this invoice still waiting to clear, as the invoice PDF lists them.
 async function pendingOn(db, invoiceId) {
   const { rows } = await db.query(
     `SELECT p.amount, p.payment_method, p.reference FROM customer_payments p

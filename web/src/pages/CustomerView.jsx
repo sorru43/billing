@@ -57,7 +57,7 @@ export default function CustomerView() {
     api.get(`/customers/${id}/statement`).then((r) => setData(r.data)).catch((e) => setError(e.message));
   }, [id, seesPrices]);
   useEffect(load, [load]);
-  // Mark Cleared / Bounced on this customer's cheques and wires (Payment clearance; cleared ones: admin).
+  // Mark Cleared / Bounced on this customer's checks and wires (Payment clearance; cleared ones: admin).
   const { actionsFor, modals: paymentModals } = usePaymentActions(load);
 
   const setStatus = async (inv, status) => {

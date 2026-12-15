@@ -6,13 +6,13 @@ import { useAuth } from '../auth.jsx';
 
 // Reminders (server reminders.js): what needs doing today, as { type, count, amount, text, link }. The bell
 // in the top bar shows how many; the dashboard lists the same items. A screen that changes what a
-// reminder counts (a cheque marked deposited, a transfer dispatched or received) calls refreshReminders().
+// reminder counts (a check marked deposited, a transfer dispatched or received) calls refreshReminders().
 const REFRESH = 'reminders:refresh';
 export const refreshReminders = () => window.dispatchEvent(new Event(REFRESH));
 
 const KINDS = {
-  customer_cheques: { label: 'Cheques from customers', icon: <FileCheck size={16} /> },
-  vendor_cheques: { label: 'Our cheques to vendors', icon: <HandCoins size={16} /> },
+  customer_cheques: { label: 'Checks from customers', icon: <FileCheck size={16} /> },
+  vendor_cheques: { label: 'Our checks to vendors', icon: <HandCoins size={16} /> },
   transfer_incoming: { label: 'Stock transfers', icon: <Truck size={16} /> },
   transfer_discrepancy: { label: 'Short receipts', icon: <Scale size={16} /> },
 };

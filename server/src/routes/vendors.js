@@ -103,7 +103,7 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Vendor not found');
   // Receivings keep the vendor's name, so deleting the vendor never loses purchase history. But it
   // unlinks them, so a vendor we still owe (or who holds our credit) would lose that balance: those
-  // are refused, like customers. Turning the vendor off keeps it. A cheque of ours that has not cleared
+  // are refused, like customers. Turning the vendor off keeps it. A check of ours that has not cleared
   // may still bounce, and the receiving it paid would then be owed to a vendor that is gone.
   const open = (await query(
     `SELECT v.credit_balance,
@@ -115,10 +115,10 @@ r.delete('/:id', requirePerm('receiving', 'delete'), h(async (req, res) => {
   )).rows[0];
   if (open && (open.n > 0 || Number(open.credit_balance) > 0 || open.waiting > 0)) {
     // someone who doesn't see prices, or sees one location's figures only, is told why without the amounts
-    if (!seesCost(req) || ownLocation(req)) return fail(res, 409, 'This vendor still has unpaid receivings, a cheque that has not cleared or credit. Ask office staff, or turn the vendor off instead of deleting.');
+    if (!seesCost(req) || ownLocation(req)) return fail(res, 409, 'This vendor still has unpaid receivings, a check that has not cleared or credit. Ask office staff, or turn the vendor off instead of deleting.');
     const parts = [];
     if (open.n > 0) parts.push(`is still owed ${Number(open.owed).toFixed(2)} on ${open.n} receiving${open.n === 1 ? '' : 's'}`);
-    if (open.waiting > 0) parts.push(`has ${open.waiting} cheque${open.waiting === 1 ? '' : 's'} of ours that ${open.waiting === 1 ? 'has' : 'have'} not cleared`);
+    if (open.waiting > 0) parts.push(`has ${open.waiting} check${open.waiting === 1 ? '' : 's'} of ours that ${open.waiting === 1 ? 'has' : 'have'} not cleared`);
     if (Number(open.credit_balance) > 0) parts.push(`holds ${Number(open.credit_balance).toFixed(2)} of our credit`);
     return fail(res, 409, `This vendor ${parts.join(' and ')}. Settle that first, or turn the vendor off instead of deleting.`);
   }
@@ -203,7 +203,7 @@ r.get('/:id/statement', requirePerm('receiving', 'view'), h(async (req, res) => 
       [vendor.id],
     );
 
-  // the Pending tab: the open receivings above, and our cheques to this vendor that have not cleared
+  // the Pending tab: the open receivings above, and our checks to this vendor that have not cleared
   ok(res, { vendor, receivings, payments, pendingCheques: await waitingCheques({ vendorId: vendor.id, own }) });
 }));
 

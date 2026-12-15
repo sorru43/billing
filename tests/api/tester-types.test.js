@@ -239,7 +239,7 @@ describe('Mark as Paid and Receive Payment', () => {
       const r = await admin.post(`/customers/${c.id}/payments`, { amount: 1, paymentMethod: sent });
       assert.equal(r.status, 200, `${sent}: ${r.message}`);
       assert.equal(r.data.payment.payment_method, saved);
-      assert.equal(r.data.pending, true, `${sent} waits like a cheque / wire`);
+      assert.equal(r.data.pending, true, `${sent} waits like a check / wire`);
     }
     // the Wires saved through "wire" / "bank" filter as Wire; nothing is stored under the old names
     assert.equal((await admin.get('/payments', { customerId: c.id, method: 'bank_transfer' })).data.payments.length, 2);

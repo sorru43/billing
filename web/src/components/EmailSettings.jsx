@@ -66,7 +66,7 @@ export default function EmailSettings({ editable }) {
             <div>
               <p className="font-semibold text-gray-950">Email customers automatically</p>
               <p className="text-sm text-gray-500 mt-1">
-                These emails go to your customers. A customer with an email address gets an email after a new bill, a payment, a bounced cheque, a return or a cancelled bill.
+                These emails go to your customers. A customer with an email address gets an email after a new bill, a payment, a bounced check, a return or a cancelled bill.
                 Customers with no email address get nothing. To leave one customer out, turn it off on their record.
               </p>
               {s.testAddress && (

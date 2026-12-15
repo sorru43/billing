@@ -99,7 +99,7 @@ function table(doc, { columns, rows, startY }) {
   return y;
 }
 
-const METHOD_NAMES = { check: 'Cheque', cheque: 'Cheque', bank_transfer: 'Wire', bank: 'Wire', wire: 'Wire', ach: 'ACH', zelle: 'Zelle', card: 'Card', cash: 'Cash', other: 'Other' };
+const METHOD_NAMES = { check: 'Check', cheque: 'Check', bank_transfer: 'Wire', bank: 'Wire', wire: 'Wire', ach: 'ACH', zelle: 'Zelle', card: 'Card', cash: 'Cash', other: 'Other' };
 
 // `pending`: cheques / wires taken on this invoice that have not cleared yet. They are listed as received
 // but do not count as paid: Balance Due stays the full unpaid amount until they clear.
@@ -498,7 +498,7 @@ async function compactInvoicePdf(inv, company, { pending = [], print = {}, extra
     ]),
   ];
   const TW = 210;
-  // a pending line wraps, so a long cheque / wire / ACH reference prints in full; the others are one line
+  // a pending line wraps, so a long check / wire / ACH reference prints in full; the others are one line
   const rightLines = rightRows.map(([label, value, kind]) => {
     if (kind !== 'pending') return [label];
     doc.font('body').fontSize(C.small);

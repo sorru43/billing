@@ -73,7 +73,7 @@ export function ClearPaymentModal({ payments, onClose, onDone }) {
   );
 }
 
-// The day a pending cheque went to the bank: it becomes Deposited, and stays unpaid until marked cleared.
+// The day a pending check went to the bank: it becomes Deposited, and stays unpaid until marked cleared.
 export function DepositPaymentModal({ payment, onClose, onDone }) {
   const money = useMoney();
   const { t } = useI18n();

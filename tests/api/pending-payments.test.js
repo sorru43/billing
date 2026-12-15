@@ -1,6 +1,6 @@
 // Pending payments and post-dated cheques (REQ-13): expenses not paid yet with a due date and what is
-// overdue, customers' cheques Deposited between Pending and Cleared / Bounced, our cheques to vendors with
-// a status of their own (a bounce puts back what the cheque paid), the reminders for both, who may change a
+// overdue, customers' cheques Deposited between Pending and Cleared / Bounced, our checks to vendors with
+// a status of their own (a bounce puts back what the check paid), the reminders for both, who may change a
 // status, and the money totals on the dashboard.
 // The server runs at UTC+14, so "today" here is the store's day, which for most of the day is not the
 // database's or UTC's: `day()` gives it.
@@ -62,7 +62,7 @@ const statusLog = async (paymentId) => (await srv.db.query(
 )).rows;
 
 // vendors
-const vendor = async () => expectStatus(await admin.post('/vendors', { name: `Cheque Vendor ${seq++}` }), 201, 'vendor').data;
+const vendor = async () => expectStatus(await admin.post('/vendors', { name: `Check Vendor ${seq++}` }), 201, 'vendor').data;
 const receive = async (v, cost, loc = shopA) => expectStatus(await admin.post('/receivings', {
   vendorId: v.id, vendorName: v.name, receivedDate: day(-3), priceRule: 'none', locationId: loc.id, items: [{ productId: bought.id, quantity: 1, cost }],
 }), 201, 'receiving').data;
@@ -76,7 +76,7 @@ const totals = async (v) => (await statement(v)).vendor.totals;
 const pay = async (v, amount, extra = {}, api = admin) => api.post(`/vendors/${v.id}/payments`, {
   amount, paymentMethod: 'check', reference: String(7000 + seq++), paymentDate: day(-2), ...extra,
 });
-const cheque = async (v, amount, extra = {}) => expectStatus(await pay(v, amount, extra), 200, 'vendor cheque').data.payment;
+const cheque = async (v, amount, extra = {}) => expectStatus(await pay(v, amount, extra), 200, 'vendor check').data.payment;
 const setStatus = (api, id, status, extra = {}) => api.post(`/vendor-cheques/${id}/status`, { status, date: day(), ...extra });
 const allocations = async (paymentId) => (await srv.db.query(
   `SELECT receiving_id, amount, reversed, to_credit, from_credit FROM vendor_payment_allocations WHERE payment_id = $1 ORDER BY to_credit, amount DESC`, [paymentId],
@@ -200,7 +200,7 @@ describe('expenses not paid yet', () => {
 });
 
 describe("customers' cheques: Deposited", () => {
-  test('a deposited cheque keeps the invoice unpaid and the balance owed, and the change is logged with who and when', async () => {
+  test('a deposited check keeps the invoice unpaid and the balance owed, and the change is logged with who and when', async () => {
     const clerk = await fx.staff(admin, srv.url, { payment_clearance: { view: true, edit: true }, invoices: { view: true } });
     const { c, inv, p } = await chequeInvoice(400, day());
     assert.equal(p.status, 'pending');
@@ -227,7 +227,7 @@ describe("customers' cheques: Deposited", () => {
     assert.ok(Math.abs(new Date(log[0].changed_at).getTime() - started) < 60000, 'stamped when it was done');
   });
 
-  test('a deposited cheque that clears pays the invoice; one that bounces leaves it unpaid', async () => {
+  test('a deposited check that clears pays the invoice; one that bounces leaves it unpaid', async () => {
     const good = await chequeInvoice(250, day());
     expectStatus(await admin.post(`/payments/${good.p.id}/deposited`, { depositedAt: day() }), 200);
     expectStatus(await admin.post(`/payments/${good.p.id}/clear`, { clearedAt: day() }), 200, 'clear');
@@ -249,14 +249,14 @@ describe("customers' cheques: Deposited", () => {
     assert.deepEqual((await statusLog(bad.p.id)).map((l) => [l.from_status, l.to_status]), [['pending', 'deposited'], ['deposited', 'bounced']]);
   });
 
-  test('a pending cheque may still clear without being marked deposited, and the log says it went straight', async () => {
+  test('a pending check may still clear without being marked deposited, and the log says it went straight', async () => {
     const { inv, p } = await chequeInvoice(90, day());
     expectStatus(await admin.post(`/payments/${p.id}/clear`, { clearedAt: day() }), 200);
     assert.equal((await fx.getInvoice(admin, inv.id)).status, 'paid');
     assert.deepEqual((await statusLog(p.id)).map((l) => [l.from_status, l.to_status]), [['pending', 'cleared']]);
   });
 
-  test('taking the deposit date off puts the cheque back to pending', async () => {
+  test('taking the deposit date off puts the check back to pending', async () => {
     const { inv, p } = await chequeInvoice(60, day());
     expectStatus(await admin.post(`/payments/${p.id}/deposited`, { depositedAt: day() }), 200);
     expectStatus(await admin.post(`/payments/${p.id}/deposited`, { depositedAt: '' }), 200);
@@ -281,7 +281,7 @@ describe("customers' cheques: Deposited", () => {
     assert.equal(cents(split.pending.amount), cents(Number(rows.amount)));
   });
 
-  test('a cheque that was pending with a deposit date before the status existed becomes Deposited, once', async () => {
+  test('a check that was pending with a deposit date before the status existed becomes Deposited, once', async () => {
     const { p } = await chequeInvoice(75, day());
     await srv.db.query(`UPDATE customer_payments SET deposited_at = $1 WHERE id = $2`, [day(), p.id]);
     await srv.db.query(`DELETE FROM settings WHERE key = 'deposited_status_2026_12_08'`);
@@ -296,7 +296,7 @@ describe("customers' cheques: Deposited", () => {
 });
 
 describe('cheques to vendors', () => {
-  test('a cheque reduces what the vendor is owed at once and starts pending; cash has no status to follow', async () => {
+  test('a check reduces what the vendor is owed at once and starts pending; cash has no status to follow', async () => {
     const v = await vendor();
     const [a, b] = [await receive(v, 100), await receive(v, 60)];
     assert.equal((await totals(v)).owed, 160);
@@ -319,16 +319,16 @@ describe('cheques to vendors', () => {
     const cash = expectStatus(await pay(v, 10, { paymentMethod: 'cash' }), 200).data;
     assert.equal(cash.chequePending, false);
     const all = expectStatus(await admin.get('/vendor-cheques', { status: 'all', vendorId: v.id }), 200).data.cheques;
-    assert.deepEqual(all.map((x) => x.id), [res.payment.id], 'cash is not a cheque');
+    assert.deepEqual(all.map((x) => x.id), [res.payment.id], 'cash is not a check');
     assert.equal((await setStatus(admin, cash.payment.id, 'bounced')).status, 422);
     assert.equal((await statement(v)).payments.find((x) => x.id === cash.payment.id).status, 'cleared');
   });
 
-  test('a vendor with a cheque that has not cleared is not deleted; once it clears they can be', async () => {
+  test('a vendor with a check that has not cleared is not deleted; once it clears they can be', async () => {
     const v = await vendor();
     const r = await receive(v, 100);
     const c = await cheque(v, 100, { receivingId: r.id });
-    assert.deepEqual(await bill(v, r), [100, 'paid'], 'nothing is owed, yet the cheque may bounce');
+    assert.deepEqual(await bill(v, r), [100, 'paid'], 'nothing is owed, yet the check may bounce');
     const refused = await admin.del(`/vendors/${v.id}`);
     assert.equal(refused.status, 409);
     assert.match(refused.message, /has 1 cheque of ours that has not cleared/);
@@ -338,12 +338,12 @@ describe('cheques to vendors', () => {
     const clerk = await fx.staff(admin, srv.url, { receiving: { view: true, delete: true }, product_cost: {} });
     const plain = await clerk.del(`/vendors/${v.id}`);
     assert.equal(plain.status, 409);
-    assert.match(plain.message, /a cheque that has not cleared/);
+    assert.match(plain.message, /a check that has not cleared/);
     expectStatus(await setStatus(admin, c.id, 'cleared'), 200, 'cleared');
     expectStatus(await admin.del(`/vendors/${v.id}`), 200, 'delete once it cleared');
   });
 
-  test('a cheque with no date written on it is dated the day it was given', async () => {
+  test('a check with no date written on it is dated the day it was given', async () => {
     const v = await vendor();
     await receive(v, 40);
     const p = await cheque(v, 40);
@@ -354,7 +354,7 @@ describe('cheques to vendors', () => {
     assert.equal((await pay(v, 5, { chequeDate: '2026-13-01' })).status, 422);
   });
 
-  test('a bounce puts back exactly what the cheque paid on each receiving and removes the credit it left', async () => {
+  test('a bounce puts back exactly what the check paid on each receiving and removes the credit it left', async () => {
     const v = await vendor();
     const [a, b] = [await receive(v, 100), await receive(v, 60.4)];
     const p = await cheque(v, 200, { receivingId: a.id });
@@ -425,7 +425,7 @@ describe('cheques to vendors', () => {
     assert.equal(t.creditBalance, 0);
   });
 
-  test('cancelling a cheque entered by mistake does what a bounce does', async () => {
+  test('cancelling a check entered by mistake does what a bounce does', async () => {
     const v = await vendor();
     const a = await receive(v, 80);
     const p = await cheque(v, 80, { receivingId: a.id });
@@ -463,11 +463,11 @@ describe('cheques to vendors', () => {
     assert.ok(c.log.every((l) => l.by === 'Staff'), 'each step names who made it');
     const who = (await srv.db.query(`SELECT DISTINCT changed_by FROM vendor_payment_status_log WHERE payment_id = $1`, [p.id])).rows;
     assert.deepEqual(who.map((x) => x.changed_by), [await userId(clerk)]);
-    assert.equal((await setStatus(clerk, p.id, 'deposited')).status, 409, 'a cleared cheque does not go back');
+    assert.equal((await setStatus(clerk, p.id, 'deposited')).status, 409, 'a cleared check does not go back');
     assert.equal((await setStatus(clerk, p.id, 'pending')).status, 409);
   });
 
-  test('a pending cheque may clear or bounce without being marked deposited', async () => {
+  test('a pending check may clear or bounce without being marked deposited', async () => {
     const v = await vendor();
     await receive(v, 20);
     const p = await cheque(v, 20);
@@ -475,7 +475,7 @@ describe('cheques to vendors', () => {
     assert.deepEqual(expectStatus(await admin.get(`/vendor-cheques/${p.id}`), 200).data.log.map((l) => [l.from, l.to]), [['pending', 'cleared']]);
   });
 
-  test('only an admin takes back a cheque that has cleared', async () => {
+  test('only an admin takes back a check that has cleared', async () => {
     const clerk = await fx.staff(admin, srv.url, { payment_clearance: { view: true, edit: true } });
     const v = await vendor();
     const a = await receive(v, 300);
@@ -489,7 +489,7 @@ describe('cheques to vendors', () => {
     assert.equal((await totals(v)).owed, 300);
   });
 
-  test('the date of a change is a real day: not in the future, not before the cheque was given', async () => {
+  test('the date of a change is a real day: not in the future, not before the check was given', async () => {
     const v = await vendor();
     await receive(v, 15);
     const p = await cheque(v, 15);
@@ -502,7 +502,7 @@ describe('cheques to vendors', () => {
     assert.equal(expectStatus(await admin.get(`/vendor-cheques/${p.id}`), 200).data.status, 'pending');
   });
 
-  test('Mark Unpaid on a receiving cancels the cheque that paid it, so it is not waited for or taken back twice', async () => {
+  test('Mark Unpaid on a receiving cancels the check that paid it, so it is not waited for or taken back twice', async () => {
     const v = await vendor();
     const a = await receive(v, 45);
     const p = await cheque(v, 45, { receivingId: a.id });
@@ -515,7 +515,7 @@ describe('cheques to vendors', () => {
     assert.equal((await setStatus(admin, p.id, 'bounced')).status, 409);
     assert.equal((await totals(v)).owed, 45, 'owed once, not twice');
 
-    // a cheque that also left credit keeps waiting: the credit is still its money
+    // a check that also left credit keeps waiting: the credit is still its money
     const b = await receive(v, 30);
     const big = await cheque(v, 100, { receivingId: a.id });
     assert.deepEqual(await bill(v, b), [30, 'paid']);
@@ -523,7 +523,7 @@ describe('cheques to vendors', () => {
     assert.equal(expectStatus(await admin.get(`/vendor-cheques/${big.id}`), 200).data.status, 'pending');
   });
 
-  test('a cheque written from the receiving itself (Mark Paid) is followed the same way', async () => {
+  test('a check written from the receiving itself (Mark Paid) is followed the same way', async () => {
     const v = await vendor();
     const a = await receive(v, 64);
     const res = expectStatus(await admin.patch(`/receivings/${a.id}/status`, {
@@ -538,7 +538,7 @@ describe('cheques to vendors', () => {
     assert.deepEqual(await bill(v, a), [0, 'unpaid']);
   });
 
-  test('the Vendor Cheques list: not cleared by default, by status, and what can be banked today', async () => {
+  test('the Vendor Checks list: not cleared by default, by status, and what can be banked today', async () => {
     const v = await vendor();
     await receive(v, 500);
     const future = await cheque(v, 100, { chequeDate: day(6) });
@@ -548,7 +548,7 @@ describe('cheques to vendors', () => {
     const list = async (q = {}) => expectStatus(await admin.get('/vendor-cheques', { vendorId: v.id, ...q }), 200).data;
 
     const waiting = await list();
-    assert.deepEqual(waiting.cheques.map((x) => x.id), [nowDue.id, future.id], 'soonest cheque date first');
+    assert.deepEqual(waiting.cheques.map((x) => x.id), [nowDue.id, future.id], 'soonest check date first');
     assert.equal(waiting.totalAmount, 210);
     assert.equal(waiting.pagination.total, 2);
     assert.deepEqual((await list({ status: 'cleared' })).cheques.map((x) => x.id), [cleared.id]);
@@ -561,12 +561,12 @@ describe('cheques to vendors', () => {
 });
 
 describe('reminders', () => {
-  test("a customer's cheque is to deposit from the day written on it, for as long as it is still pending", async () => {
+  test("a customer's check is to deposit from the day written on it, for as long as it is still pending", async () => {
     const before = await reminders(admin);
     await chequeInvoice(100, day(1)); // post-dated: tomorrow
     const dueToday = await chequeInvoice(250, day());
     const dueYesterday = await chequeInvoice(50.5, day(-1));
-    // a wire waiting to clear is not a cheque to take to the bank
+    // a wire waiting to clear is not a check to take to the bank
     const c = await fx.customer(admin);
     await fx.invoice(admin, { customer: c, product: prod, amount: 999, payment: { bank: 999, bankReference: 'W-1', bankMethod: 'wire' } });
 
@@ -575,15 +575,15 @@ describe('reminders', () => {
     assert.equal(cents(now.customer.amount), cents(before.customer.amount) + 30050);
     assert.equal(now.customer.text, `${now.customer.count} cheques to deposit today ($${now.customer.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })})`);
     assert.equal(now.customer.link, '/admin/payments/pending?toDeposit=1');
-    assert.equal(now.count, now.customer.count + now.vendor.count, 'the bell counts every cheque');
+    assert.equal(now.count, now.customer.count + now.vendor.count, 'the bell counts every check');
     const listed = expectStatus(await admin.get('/payments/pending', { toDeposit: '1', limit: 100 }), 200).data.payments;
-    assert.equal(listed.length, now.customer.count, 'the link opens the same cheques');
+    assert.equal(listed.length, now.customer.count, 'the link opens the same checks');
     assert.ok(listed.some((p) => p.id === dueToday.p.id) && listed.some((p) => p.id === dueYesterday.p.id));
     assert.ok(listed.every((p) => p.status === 'pending' && p.method === 'check'));
 
     expectStatus(await admin.post(`/payments/${dueToday.p.id}/deposited`, { depositedAt: day() }), 200);
     now = await reminders(admin);
-    assert.equal(now.customer.count, before.customer.count + 1, 'a deposited cheque needs no reminder');
+    assert.equal(now.customer.count, before.customer.count + 1, 'a deposited check needs no reminder');
     assert.equal(cents(now.customer.amount), cents(before.customer.amount) + 5050);
     expectStatus(await admin.post(`/payments/${dueYesterday.p.id}/bounce`, { bouncedAt: day(), reason: 'NSF' }), 200);
     now = await reminders(admin);
@@ -591,7 +591,7 @@ describe('reminders', () => {
     assert.equal(cents(now.customer.amount), cents(before.customer.amount));
   });
 
-  test('our cheque to a vendor can be deposited from the day written on it until it clears or bounces', async () => {
+  test('our check to a vendor can be deposited from the day written on it until it clears or bounces', async () => {
     const v = await vendor();
     await receive(v, 1000);
     const before = await reminders(admin);
@@ -621,7 +621,7 @@ describe('reminders', () => {
     assert.equal(cents(now.vendor.amount), cents(before.vendor.amount));
   });
 
-  test('one cheque reads "1 cheque", in the company currency', async () => {
+  test('one check reads "1 cheque", in the company currency', async () => {
     const fresh = await startless();
     assert.match(fresh.customer.text, /^1 cheque to deposit today \(£12\.00\)$/);
     assert.match(fresh.vendor.text, /^1 cheque \(£1,234\.50\) can be deposited today$/);
@@ -645,7 +645,7 @@ describe('reminders', () => {
   });
 });
 
-// A reminder of exactly one cheque each way, read with the currency set to pounds: every other cheque is
+// A reminder of exactly one check each way, read with the currency set to pounds: every other check is
 // moved out of the way for the read and put back after.
 async function startless() {
   const company = expectStatus(await admin.get('/settings/company'), 200).data;
@@ -667,15 +667,15 @@ async function startless() {
   }
 }
 
-describe('who may see and change cheque statuses', () => {
-  test('the Vendor Cheques list needs Payment clearance view, a status change its edit', async () => {
+describe('who may see and change check statuses', () => {
+  test('the Vendor Checks list needs Payment clearance view, a status change its edit', async () => {
     const v = await vendor();
     const a = await receive(v, 70);
     const p = await cheque(v, 70, { receivingId: a.id });
     const none = await fx.staff(admin, srv.url, { receiving: { view: true, edit: true }, dashboard: { view: true } });
     assert.equal((await none.get('/vendor-cheques')).status, 403);
     assert.equal((await none.get(`/vendor-cheques/${p.id}`)).status, 403);
-    assert.equal((await setStatus(none, p.id, 'cleared')).status, 403, 'paying vendors is not clearing cheques');
+    assert.equal((await setStatus(none, p.id, 'cleared')).status, 403, 'paying vendors is not clearing checks');
     const viewer = await fx.staff(admin, srv.url, { payment_clearance: { view: true } });
     assert.ok(expectStatus(await viewer.get('/vendor-cheques', { vendorId: v.id }), 200).data.cheques.some((x) => x.id === p.id));
     assert.equal((await setStatus(viewer, p.id, 'deposited')).status, 403);
@@ -686,7 +686,7 @@ describe('who may see and change cheque statuses', () => {
     assert.equal((await new Api(srv.url).get('/vendor-cheques')).status, 401);
   });
 
-  test('vendor money also needs "See cost prices": without it no Vendor Cheques, no vendor reminder and no "Owed to vendors"', async () => {
+  test('vendor money also needs "See cost prices": without it no Vendor Checks, no vendor reminder and no "Owed to vendors"', async () => {
     const v = await vendor();
     const a = await receive(v, 55);
     const p = await cheque(v, 55, { receivingId: a.id, chequeDate: day() });
@@ -695,11 +695,11 @@ describe('who may see and change cheque statuses', () => {
     const noCost = await fx.staff(admin, srv.url, { ...rights, product_cost: {} });
     const refused = await noCost.get('/vendor-cheques');
     assert.equal(refused.status, 403);
-    assert.equal(refused.message, 'Only staff who see cost prices can see cheques to vendors');
+    assert.equal(refused.message, 'Only staff who see cost prices can see checks to vendors');
     assert.equal((await noCost.get(`/vendor-cheques/${p.id}`)).status, 403);
     assert.equal((await setStatus(noCost, p.id, 'deposited')).status, 403);
     const theirs = await reminders(noCost);
-    assert.equal(theirs.vendor.count, 0, 'no reminder of our cheques');
+    assert.equal(theirs.vendor.count, 0, 'no reminder of our checks');
     assert.ok(theirs.customer.count > 0, "customers' cheques still remind");
     const money = (await dashboard(noCost)).money;
     assert.equal(money.owedToVendors, undefined);
@@ -713,7 +713,7 @@ describe('who may see and change cheque statuses', () => {
     expectStatus(await setStatus(withCost, p.id, 'cleared'), 200);
   });
 
-  test("a customer's cheque is marked deposited only with Payment clearance edit", async () => {
+  test("a customer's check is marked deposited only with Payment clearance edit", async () => {
     const { p } = await chequeInvoice(35, day());
     const viewer = await fx.staff(admin, srv.url, { payment_clearance: { view: true }, invoices: { view: true, edit: true } });
     assert.equal((await viewer.post(`/payments/${p.id}/deposited`, { depositedAt: day() })).status, 403);
@@ -721,7 +721,7 @@ describe('who may see and change cheque statuses', () => {
     assert.equal((await srv.db.query(`SELECT status FROM customer_payments WHERE id = $1`, [p.id])).rows[0].status, 'pending');
   });
 
-  test("staff tied to a location follow and change only the cheques that paid their location's receivings", async () => {
+  test("staff tied to a location follow and change only the checks that paid their location's receivings", async () => {
     const v = await vendor();
     const [mineR, otherR] = [await receive(v, 90, shopA), await receive(v, 65, shopB)];
     const clerk = await tied(shopA, { payment_clearance: { view: true, edit: true }, receiving: { view: true, edit: true }, dashboard: { view: true } });
@@ -745,7 +745,7 @@ describe('who may see and change cheque statuses', () => {
     const dueHere = expectStatus(await clerk.get('/vendor-cheques', { due: '1', limit: 100 }), 200).data.cheques.map((x) => x.id);
     assert.ok(dueHere.includes(mine.id));
     assert.ok(![other, mixed, onAccount].some((c) => dueHere.includes(c.id)));
-    assert.equal(local.vendor.count, before.vendor.count + 1, 'of the four new cheques, theirs alone');
+    assert.equal(local.vendor.count, before.vendor.count + 1, 'of the four new checks, theirs alone');
     assert.equal(cents(local.vendor.amount), cents(before.vendor.amount) + 9000);
     assert.equal(office.vendor.count, officeBefore.vendor.count + 4);
     assert.deepEqual(local.customer, office.customer, "customers' cheques are not a location's");
@@ -759,12 +759,12 @@ describe('who may see and change cheque statuses', () => {
     assert.deepEqual(await bill(v, mineR), [0, 'unpaid']);
     assert.equal((await reminders(clerk)).vendor.count, before.vendor.count);
 
-    // a cheque is still written only against one of their own receivings
+    // a check is still written only against one of their own receivings
     assert.equal((await pay(v, 5, {}, clerk)).status, 403);
     for (const c of [other, mixed, onAccount]) expectStatus(await setStatus(admin, c.id, 'cleared'), 200);
   });
 
-  test('a Location Manager never sees or changes a cheque, whatever the role was given', async () => {
+  test('a Location Manager never sees or changes a check, whatever the role was given', async () => {
     const v = await vendor();
     const a = await receive(v, 25, shopA);
     const p = await cheque(v, 25, { receivingId: a.id, chequeDate: day() });
@@ -796,14 +796,14 @@ describe('who may see and change cheque statuses', () => {
 });
 
 describe('money totals on the dashboard', () => {
-  test('pending expenses, owed to vendors and customer cheques waiting follow each change', async () => {
+  test('pending expenses, owed to vendors and customer checks waiting follow each change', async () => {
     const before = (await dashboard(admin)).money;
     assert.ok(before, 'the admin has them');
     await addExpense({ amount: 80, dueDate: day(9) });
     const v = await vendor();
     const a = await receive(v, 500);
     const waiting = await chequeInvoice(120, day(3));
-    // a wire waiting to clear is in Pending Payments, not a cheque
+    // a wire waiting to clear is in Pending Payments, not a check
     const c = await fx.customer(admin);
     await fx.invoice(admin, { customer: c, product: prod, amount: 60, payment: { bank: 60, bankReference: 'W-2', bankMethod: 'wire' } });
 
@@ -815,7 +815,7 @@ describe('money totals on the dashboard', () => {
     assert.equal(m.customerCheques.count, before.customerCheques.count + 1);
     assert.equal(cents(m.customerCheques.amount), cents(before.customerCheques.amount) + 12000);
 
-    // our cheque for part of it: owed less at once; the customer's cheque deposited: still waiting
+    // our check for part of it: owed less at once; the customer's check deposited: still waiting
     const p = await cheque(v, 200, { receivingId: a.id });
     expectStatus(await admin.post(`/payments/${waiting.p.id}/deposited`, { depositedAt: day() }), 200);
     m = (await dashboard(admin)).money;

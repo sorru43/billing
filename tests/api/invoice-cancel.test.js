@@ -133,7 +133,7 @@ describe('cancelling a new invoice', () => {
     assert.deepEqual(await cancelMoves(old), []);
   });
 
-  test('is refused after a payment, a pending cheque, a payment that was cancelled, credit used on it, or a return', async () => {
+  test('is refused after a payment, a pending check, a payment that was cancelled, credit used on it, or a return', async () => {
     const p = await product([[main, 50]]);
     const unchanged = async (inv, r, message) => {
       assert.equal(r.status, 422, message);

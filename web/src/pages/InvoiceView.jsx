@@ -16,7 +16,7 @@ import PrintWatermark from '../components/Watermark.jsx';
 import { CancelInvoiceModal, useCancelWindows } from '../components/CancelInvoice.jsx';
 
 // Every payment taken against this invoice or that paid part of it, with its clearance status.
-// Pending cheques / wires can be marked cleared or bounced here (Payment clearance: edit); a cleared
+// Pending checks / wires can be marked cleared or bounced here (Payment clearance: edit); a cleared
 // one can be taken back by an admin.
 function InvoicePayments({ inv, onChange }) {
   const money = useMoney();
@@ -417,7 +417,7 @@ export default function InvoiceView() {
                 <span>{money(inv.paidAmount)}</span>
               </div>
             )}
-            {/* Cheques / wires received but not cleared: listed, not counted in Balance Due. */}
+            {/* Checks / wires received but not cleared: listed, not counted in Balance Due. */}
             {(inv.payments || []).filter((p) => isWaiting(p.status)).map((p) => (
               <div key={p.id} className="flex justify-between gap-2 text-xs text-amber-800" data-testid="pending-line">
                 {/* a long reference wraps instead of pushing the amount off the paper */}

@@ -49,7 +49,7 @@ async function toPaymentStep(pg, { customer, walkIn }) {
 }
 const boxOf = (pg, label) => pg.locator('div.rounded-lg', { has: pg.getByLabel(label) }).last();
 
-test('BUG: typing a cheque amount, then "Full" on the Check box, saves the typed amount, not the one shown', async () => {
+test('BUG: typing a check amount, then "Full" on the Check box, saves the typed amount, not the one shown', async () => {
   await toPaymentStep(page, { customer: acme });
   await page.getByLabel('Check amount').fill('30');
   await page.getByLabel('Check number').fill('FULL-1');
@@ -90,7 +90,7 @@ test('New Invoice, walk-in, mixed methods: cash + cheque + Zelle + wire', async 
   noProblems();
 });
 
-test('Walk-in Mark as Paid with a cheque already pending: says how much more fits, records only that', async () => {
+test('Walk-in Mark as Paid with a check already pending: says how much more fits, records only that', async () => {
   const w = await fx.invoice(api, { walkInName: 'QA Walk Cap', product: prod, amount: 100, payment: cheque(60, 'CAP-1') });
   await go(`/admin/invoices/view/${w.id}`);
   await page.getByRole('button', { name: 'Mark as Paid' }).click();
@@ -104,7 +104,7 @@ test('Walk-in Mark as Paid with a cheque already pending: says how much more fit
   noProblems();
 });
 
-test('Admin bounces a cleared cheque from the invoice page: warning shown, invoice reopens, red badge', async () => {
+test('Admin bounces a cleared check from the invoice page: warning shown, invoice reopens, red badge', async () => {
   const inv = await fx.invoice(api, { customer: acme, product: prod, amount: 100, payment: cheque(100, 'CLR-B') });
   const p = (await fx.getInvoice(api, inv.id)).payments[0];
   expectStatus(await api.post(`/payments/${p.id}/clear`, {}), 200, 'clear');
@@ -295,11 +295,11 @@ test('Pending Payments: Cancel offered per row; ticked rows that leave the list 
   noProblems();
 });
 
-test('New Invoice: the cheque date has a visible label; a long reference is shortened in the badge', async () => {
+test('New Invoice: the check date has a visible label; a long reference is shortened in the badge', async () => {
   await toPaymentStep(page, { customer: acme });
   await page.getByLabel('Check amount').fill('100');
   const box = boxOf(page, 'Check amount');
-  assert.match(await box.innerText(), /Cheque Date|Date on cheque/i);
+  assert.match(await box.innerText(), /Check Date|Date on check/i);
   await page.getByLabel('Check number').fill('ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123');
   await page.getByRole('button', { name: /^Done/ }).click();
   await page.waitForURL(/\/admin\/invoices\/view\//);

@@ -6,7 +6,7 @@ import { ChequeTable, useChequeActions } from '../components/VendorCheques.jsx';
 
 const filterCls = 'border border-gray-300 rounded-md px-3 py-2 bg-white text-gray-950 text-sm focus:outline-none focus:ring-2 focus:ring-purple-600';
 
-// Vendor Cheques: the cheques we gave vendors across all of them, soonest cheque date first (role
+// Vendor Checks: the checks we gave vendors across all of them, soonest check date first (role
 // permission "Payment clearance"). By default the ones that have not cleared; "Can be deposited today"
 // is the list behind the reminder.
 export default function VendorCheques() {
@@ -18,7 +18,7 @@ export default function VendorCheques() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Vendor Cheques" />
+      <PageHeader title="Vendor Checks" />
       <div className="flex flex-wrap items-center gap-3 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3" data-testid="vendor-cheques-total">
         <HandCoins size={20} className="text-amber-700" />
         <div>
@@ -27,7 +27,7 @@ export default function VendorCheques() {
             <span className="text-xs">({list.pagination.total} {list.pagination.total === 1 ? 'cheque' : 'cheques'})</span>
           </p>
           <p className="text-xs text-amber-800">
-            A cheque counts as paid to the vendor from the day it is given. Mark it cleared when it leaves our account, or bounced if the bank returns it.
+            A check counts as paid to the vendor from the day it is given. Mark it cleared when it leaves our account, or bounced if the bank returns it.
           </p>
         </div>
         {dueToday?.count > 0 && (
@@ -41,19 +41,19 @@ export default function VendorCheques() {
           </button>
         )}
       </div>
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search vendor, cheque #, payment..." limit={list.limit} onLimit={list.setLimit}>
-        <select value={list.filter('status')} onChange={(e) => list.setFilter('status', e.target.value)} className={filterCls} aria-label="Cheque status">
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search vendor, check #, payment..." limit={list.limit} onLimit={list.setLimit}>
+        <select value={list.filter('status')} onChange={(e) => list.setFilter('status', e.target.value)} className={filterCls} aria-label="Check status">
           <option value="">Not cleared yet</option>
           <option value="pending">Pending</option>
           <option value="deposited">Deposited</option>
           <option value="cleared">Cleared</option>
           <option value="bounced">Bounced</option>
           <option value="cancelled">Cancelled</option>
-          <option value="all">All cheques</option>
+          <option value="all">All checks</option>
         </select>
       </ListToolbar>
       <div className="overflow-x-auto border border-gray-200 rounded-md bg-white">
-        {list.loading ? <Loader className="h-32" /> : <ChequeTable cheques={list.rows} showVendor actionsFor={actionsFor} emptyText="No cheques here." />}
+        {list.loading ? <Loader className="h-32" /> : <ChequeTable cheques={list.rows} showVendor actionsFor={actionsFor} emptyText="No checks here." />}
       </div>
       <Pagination pagination={list.pagination} onPage={list.setPage} />
       {modal}

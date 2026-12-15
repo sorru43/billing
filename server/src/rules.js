@@ -61,7 +61,7 @@ export const NEAR_LIMIT_PERCENT = 90;
 
 // A customer's credit: the limit and what counts against it. `excludeInvoiceId`: an invoice being edited
 // (its old amount is replaced by the new one). Outstanding is worked out as on the customer screen:
-// what open invoices and charges still owe, less credit notes and the credit balance. A pending cheque
+// what open invoices and charges still owe, less credit notes and the credit balance. A pending check
 // does not count as paid until it clears. Invoices waiting for a price approval owe nothing yet, so they
 // are kept apart (heldOwed, heldCount): the limit counts them, the customer's balance does not.
 export async function creditStatus(db, customerId, { excludeInvoiceId = null } = {}) {

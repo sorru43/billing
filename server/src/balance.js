@@ -6,13 +6,13 @@
 // invoice/receiving. Nothing a person pays is ever dropped.
 //
 // Customer payments by a method that needs clearing (cheque, wire, ACH: setting payments.clearanceMethods)
-// are saved as 'pending' and settle nothing until clearPayment(); a cheque taken to the bank is 'deposited'
+// are saved as 'pending' and settle nothing until clearPayment(); a check taken to the bank is 'deposited'
 // on the way, and still settles nothing. Each cleared customer payment records what it paid in
 // payment_allocations, so bouncing it later takes back exactly that.
 // A customer's "bills" are their invoices plus customer_adjustments (money owed that is not an
-// invoice, e.g. a bounced cheque whose invoice was already archived).
+// invoice, e.g. a bounced check whose invoice was already archived).
 //
-// A cheque we give a vendor pays its receivings when it is handed over and then waits like a customer's
+// A check we give a vendor pays its receivings when it is handed over and then waits like a customer's
 // (pending, deposited, cleared or bounced): vendorCheques.js. A bounce takes back what it paid.
 //
 // Every function takes a pg client that is already inside a transaction.
@@ -27,14 +27,14 @@ export const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
 // check, zelle, bank_transfer (wire) and ach are the "Bank Account" types on screen.
 export const CUSTOMER_METHODS = ['cash', 'check', 'zelle', 'bank_transfer', 'ach', 'card', 'other'];
-// An ACH can come back from the bank like a cheque, so it waits for clearing too (unless Settings says not).
+// An ACH can come back from the bank like a check, so it waits for clearing too (unless Settings says not).
 export const DEFAULT_CLEARANCE = ['check', 'bank_transfer', 'ach'];
 export const PAYMENT_STATUSES = ['pending', 'deposited', 'cleared', 'bounced', 'cancelled'];
 // Not in the bank yet: a payment in one of these pays nothing. WAITING_SQL follows a status column.
 export const WAITING_STATUSES = ['pending', 'deposited'];
 export const WAITING_SQL = `IN ('pending', 'deposited')`;
 export const isWaiting = (status) => WAITING_STATUSES.includes(status);
-// A customer's cheque to take to the bank: still pending, and the date written on it (else the day it was
+// A customer's check to take to the bank: still pending, and the date written on it (else the day it was
 // received) has come. `p`: the customer_payments alias; `day`: the bind parameter of the store's day.
 export const chequeToDepositSql = (p, day) =>
   `${p}.status = 'pending' AND ${p}.payment_method IN ('check', 'cheque') AND coalesce(${p}.cheque_date, ${p}.payment_date) <= ${day}::date`;
@@ -299,7 +299,7 @@ async function lockPayment(client, id) {
   return (await client.query(`SELECT * FROM customer_payments WHERE id = $1 FOR UPDATE`, [id])).rows[0] || null;
 }
 
-// The day a pending cheque went to the bank: it becomes 'deposited', and still pays nothing until it
+// The day a pending check went to the bank: it becomes 'deposited', and still pays nothing until it
 // clears. A blank day takes it back to pending (marked by mistake).
 export async function depositPayment(client, paymentId, { depositedAt, userId }) {
   const p = await lockPayment(client, paymentId);
@@ -315,7 +315,7 @@ export async function depositPayment(client, paymentId, { depositedAt, userId })
   return { payment: { ...p, status: to, deposited_at: depositedAt } };
 }
 
-// A pending or deposited cheque / wire is now in the bank: it settles like a normal payment from here.
+// A pending or deposited check / wire is now in the bank: it settles like a normal payment from here.
 export async function clearPayment(client, paymentId, { clearedAt, userId, note = '' }) {
   const p = await lockPayment(client, paymentId);
   if (!p) return fail(404, 'Payment not found');
@@ -382,7 +382,7 @@ async function undoClearedPayment(client, p, { date, userId, label }) {
   if (!allocs.length) {
     // Saved before payments recorded what they paid: the customer owes the whole amount again.
     if (!customer) {
-      return fail(422, `${p.payment_number} was recorded before cheque tracking and isn't linked to a customer account. Use "Mark Unpaid" on its invoice instead.`);
+      return fail(422, `${p.payment_number} was recorded before check tracking and isn't linked to a customer account. Use "Mark Unpaid" on its invoice instead.`);
     }
     owed = round2(p.amount);
   }
@@ -606,7 +606,7 @@ export async function unpayReceiving(client, receivingId, { date, userId }) {
        `Receiving ${rcv.receiving_number} marked unpaid: payment reversed`, rcv.id, userId || null],
     );
   }
-  // A cheque not cleared yet that now pays nothing is cancelled with it, so it is not waited for (and
+  // A check not cleared yet that now pays nothing is cancelled with it, so it is not waited for (and
   // cannot be taken back a second time by its own status).
   const { rows: gone } = await client.query(
     `SELECT p.id, p.status FROM vendor_payments p
@@ -626,12 +626,12 @@ export async function unpayReceiving(client, receivingId, { date, userId }) {
   return { owed: paid, reversed: cash, toCredit };
 }
 
-// A vendor payment by cheque starts as pending, dated as written on it (else the day it was given); any
+// A vendor payment by check starts as pending, dated as written on it (else the day it was given); any
 // other payment is cleared at once. The values for vendor_payments status and cheque_date.
 export const isCheque = (method) => ['check', 'cheque'].includes(String(method));
 export const vendorChequeStart = (method, date, chequeDate) => (isCheque(method) ? ['pending', chequeDate || date] : ['cleared', null]);
 
-// Money paid to a vendor. Same rules as customers, except that a cheque pays its receivings at once and
+// Money paid to a vendor. Same rules as customers, except that a check pays its receivings at once and
 // its status is followed afterwards (vendorCheques.js).
 // onlyAt: a location's id when staff tied to it pay. The payment then goes to that one receiving at
 // their location and no further: no other location's receivings, no credit on account.

@@ -1,7 +1,7 @@
-// Cheques we give vendors (REQ-13.03, 13.04). A cheque pays its receivings the day it is handed over
+// Checks we give vendors (REQ-13.03, 13.04). A check pays its receivings the day it is handed over
 // (balance.js payVendor), so the vendor is owed less at once, and then carries a status of its own:
 // pending, deposited (the vendor banked it), cleared, or bounced / cancelled. A bounce or a cancel takes
-// back exactly what the cheque paid, from vendor_payment_allocations: its receivings are owed again and
+// back exactly what the check paid, from vendor_payment_allocations: its receivings are owed again and
 // credit it left with the vendor is removed. Every change is logged with its day and who made it.
 import { query } from './db.js';
 import { round2, billStatus, localDay, isCheque, WAITING_SQL, isWaiting } from './balance.js';
@@ -16,7 +16,7 @@ const atLocationSql = (param) => `(
   AND NOT EXISTS (SELECT 1 FROM vendor_payment_allocations a LEFT JOIN receivings r ON r.id = a.receiving_id
                    WHERE a.payment_id = p.id AND r.location_id IS DISTINCT FROM ${param}))`;
 
-// A cheque the vendor may bank: not cleared yet, and its date has come. `day`: the store's day parameter.
+// A check the vendor may bank: not cleared yet, and its date has come. `day`: the store's day parameter.
 export const chequeDueSql = (day) => `p.status ${WAITING_SQL} AND coalesce(p.cheque_date, p.payment_date) <= ${day}::date`;
 
 const SELECT = `SELECT p.*, r.receiving_number, trim(concat(u.first_name, ' ', u.last_name)) AS created_by_name,
@@ -50,7 +50,7 @@ export const chequeOut = (p, today = localDay()) => ({
   changedBy: p.changed_by_name || '',
 });
 
-// The cheques of a list. filters: { vendorId, status ('waiting', one status, or blank for all), due, search,
+// The checks of a list. filters: { vendorId, status ('waiting', one status, or blank for all), due, search,
 // own (a tied user's location) }. Returns { conds, params } for a query over vendor_payments p.
 export function chequeFilters({ vendorId = null, status = 'waiting', due = false, search = '', own = null } = {}) {
   const conds = [CHEQUE_SQL];
@@ -77,10 +77,10 @@ export async function listCheques(filters, { limit = 100, offset = 0 } = {}) {
   return { cheques: rows.map((p) => chequeOut(p, today)), total: totals.n, amount: round2(totals.amount) };
 }
 
-// One vendor's cheques that have not cleared, for the Pending tab of the vendor page.
+// One vendor's checks that have not cleared, for the Pending tab of the vendor page.
 export const waitingCheques = async ({ vendorId, own }) => (await listCheques({ vendorId, own, status: 'waiting' })).cheques;
 
-// How many cheques may be banked today and what they add up to (the reminder, REQ-13.06).
+// How many checks may be banked today and what they add up to (the reminder, REQ-13.06).
 export async function chequesDue(own = null) {
   const { conds, params } = chequeFilters({ due: true, own });
   const r = (await query(`SELECT count(*)::int AS count, coalesce(sum(p.amount), 0) AS amount FROM vendor_payments p WHERE ${conds.join(' AND ')}`, params)).rows[0];
@@ -101,7 +101,7 @@ export async function chequeWithLog(id, own = null) {
 
 const fail = (status, error) => ({ status, error });
 
-// Take back what a cheque paid. The caller holds the locks, in the order of every change on this side
+// Take back what a check paid. The caller holds the locks, in the order of every change on this side
 // (balance.js payVendor, unpayReceiving): vendor, receivings, then the payment and its allocations. Each receiving it paid, also through credit it left that was spent later, owes
 // that part again; credit still unspent is taken off the vendor's credit.
 async function takeBack(client, p) {
@@ -115,7 +115,7 @@ async function takeBack(client, p) {
   let creditTaken = 0;
   let notRestored = 0;
   for (const a of allocs) {
-    // spent: credit this cheque left that later paid receivings (those have their own from_credit rows)
+    // spent: credit this check left that later paid receivings (those have their own from_credit rows)
     let left = round2(Number(a.amount) - Number(a.reversed) - Number(a.spent));
     if (left <= 0) continue;
     if (a.receiving_id) {
@@ -146,24 +146,24 @@ async function takeBack(client, p) {
 
 const VERBS = { pending: 'put back to pending', deposited: 'marked deposited', cleared: 'marked cleared', bounced: 'marked bounced', cancelled: 'cancelled' };
 
-// Change a vendor cheque's status. Pending and deposited may go either way between themselves, on to
+// Change a vendor check's status. Pending and deposited may go either way between themselves, on to
 // cleared, or to bounced / cancelled; a cleared one is taken back by an admin only; bounced and cancelled
-// are final. `own`: the location of staff tied to one, who change only their location's cheques.
+// are final. `own`: the location of staff tied to one, who change only their location's checks.
 export async function setChequeStatus(client, paymentId, { to, date, note = '', userId, isAdmin, own = null }) {
   const head = (await client.query(`SELECT vendor_id FROM vendor_payments WHERE id = $1`, [paymentId])).rows[0];
-  if (!head) return fail(404, 'Cheque not found');
+  if (!head) return fail(404, 'Check not found');
   if (head.vendor_id) await client.query(`SELECT id FROM vendors WHERE id = $1 FOR UPDATE`, [head.vendor_id]);
   await client.query(
     `SELECT id FROM receivings WHERE id IN (SELECT receiving_id FROM vendor_payment_allocations WHERE payment_id = $1) ORDER BY id FOR UPDATE`,
     [paymentId],
   );
   const p = (await client.query(`SELECT p.* FROM vendor_payments p WHERE p.id = $1 FOR UPDATE`, [paymentId])).rows[0];
-  if (!p) return fail(404, 'Cheque not found');
+  if (!p) return fail(404, 'Check not found');
   if (own && !(await client.query(`SELECT 1 FROM vendor_payments p WHERE p.id = $1 AND ${atLocationSql('$2')}`, [p.id, own])).rowCount) {
-    return fail(404, 'Cheque not found');
+    return fail(404, 'Check not found');
   }
   if (Number(p.amount) <= 0) return fail(422, `${p.payment_number} is a reversal entry, not a payment`);
-  if (!isCheque(p.payment_method)) return fail(422, `${p.payment_number} was not paid by cheque, so it has no status to change`);
+  if (!isCheque(p.payment_method)) return fail(422, `${p.payment_number} was not paid by check, so it has no status to change`);
   if (p.status === 'bounced' || p.status === 'cancelled' || p.status === to) return fail(409, `${p.payment_number} is already ${p.status}`);
   if (to === 'pending' && p.status !== 'deposited') return fail(409, `${p.payment_number} has already ${p.status}`);
   if (p.status === 'cleared') {
@@ -172,7 +172,7 @@ export async function setChequeStatus(client, paymentId, { to, date, note = '', 
   }
   const given = String(p.payment_date).slice(0, 10);
   if (to !== 'pending') {
-    // not after tomorrow (a time zone ahead of the server's), not before the cheque was given
+    // not after tomorrow (a time zone ahead of the server's), not before the check was given
     if (date > localDay(new Date(Date.now() + 86400000))) return fail(422, "The date can't be in the future");
     if (date < given) return fail(422, `The date can't be before ${given}, when ${p.payment_number} was given`);
   }

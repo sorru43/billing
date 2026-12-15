@@ -55,7 +55,7 @@ export default function MarkPaidModal({ isOpen, onClose, invoice, onDone }) {
   const toCredit = customerOwed != null ? Math.max(0, round2(numAmount - customerOwed)) : 0;
   const method = CUSTOMER_METHODS.find((m) => m.id === paymentMethod);
   const waits = needsClearing(paymentMethod, settings);
-  // a walk-in invoice can't take more than it still owes after the cheques / wires already pending on it
+  // a walk-in invoice can't take more than it still owes after the checks / wires already pending on it
   const pendingHere = Number(invoice?.pendingAmount) || 0;
 
   const handleSubmit = async (e) => {

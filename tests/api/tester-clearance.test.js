@@ -51,7 +51,7 @@ describe('money math across bills', () => {
     const C = await fx.invoice(admin, { customer: c, product: prod, amount: 300, invoiceDate: daysAgo(5) });
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 100, payment: cheque(1000, '777') });
     let bal = await fx.balance(admin, c.id);
-    assert.equal(bal.balance, 600, 'pending cheque changes nothing');
+    assert.equal(bal.balance, 600, 'pending check changes nothing');
     assert.equal(bal.pending, 1000);
     const [p] = await pendingOf(A.id);
     const r = await clear(p.id);
@@ -72,7 +72,7 @@ describe('money math across bills', () => {
     assert.equal(bal.creditBalance, 0);
     assert.equal((await fx.getInvoice(admin, A.id)).status, 'unpaid');
     assert.equal((await fx.getInvoice(admin, C.id)).status, 'unpaid');
-    assert.equal((await fx.getInvoice(admin, D.id)).status, 'unpaid', 'D was paid by the bounced cheque\'s credit');
+    assert.equal((await fx.getInvoice(admin, D.id)).status, 'unpaid', 'D was paid by the bounced check\'s credit');
     // a later cash payment settles the open bills and adjustments; balance goes to 0
     expectStatus(await admin.post(`/customers/${c.id}/payments`, { amount: 875, paymentMethod: 'cash' }), 200, 'pay all');
     bal = await fx.balance(admin, c.id);
@@ -80,7 +80,7 @@ describe('money math across bills', () => {
     assert.equal(bal.creditBalance, 0);
   });
 
-  test('invoice edited lower while its cheque is pending: clearing pays the new total, rest is credit; bouncing leaves exactly the new total owed', async () => {
+  test('invoice edited lower while its check is pending: clearing pays the new total, rest is credit; bouncing leaves exactly the new total owed', async () => {
     const c = await fx.customer(admin);
     const A = await unitsInvoice(admin, { customer: c, qty: 10, rate: 100, payment: cheque(1000, 'E1') });
     expectStatus(await admin.put(`/invoices/${A.id}`, editBody(A, { qty: 8, rate: 100 })), 200, 'edit lower');
@@ -94,7 +94,7 @@ describe('money math across bills', () => {
     assert.equal(bal.creditBalance, 0);
   });
 
-  test('cleared cheque, then a credit return on the paid invoice, then bounce: owes goods kept', async () => {
+  test('cleared check, then a credit return on the paid invoice, then bounce: owes goods kept', async () => {
     const c = await fx.customer(admin);
     const A = await unitsInvoice(admin, { customer: c, qty: 10, rate: 100, payment: cheque(1000, 'R1') });
     const [p] = await pendingOf(A.id);
@@ -104,7 +104,7 @@ describe('money math across bills', () => {
     assert.equal((await fx.balance(admin, c.id)).balance, 800);
   });
 
-  test('pending cheque, then a credit return, then clear and bounce: owes goods kept', async () => {
+  test('pending check, then a credit return, then clear and bounce: owes goods kept', async () => {
     const c = await fx.customer(admin);
     const A = await unitsInvoice(admin, { customer: c, qty: 10, rate: 100, payment: cheque(1000, 'R2') });
     expectStatus(await admin.post('/returns', { invoiceId: A.id, settlement: 'credit', items: [{ productId: prod.id, quantity: 2 }] }), 201, 'return');
@@ -118,14 +118,14 @@ describe('money math across bills', () => {
     assert.equal(bal.creditBalance, 0);
   });
 
-  test('BUG: Mark Unpaid on an invoice paid from a cleared cheque\'s credit, then bouncing that cheque, charges the credit twice', async () => {
+  test('BUG: Mark Unpaid on an invoice paid from a cleared check\'s credit, then bouncing that check, charges the credit twice', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 1000, payment: cheque(1300, 'DBL') });
     const [p] = await pendingOf(A.id);
     const r = await clear(p.id);
     assert.equal(r.data.creditAdded, 300);
     const B = await fx.invoice(admin, { customer: c, product: prod, amount: 300 });
-    assert.equal((await fx.getInvoice(admin, B.id)).status, 'paid', 'credit from the cheque pays B');
+    assert.equal((await fx.getInvoice(admin, B.id)).status, 'paid', 'credit from the check pays B');
     expectStatus(await admin.patch(`/invoices/${B.id}/status`, { status: 'unpaid', paymentDate: today() }), 200, 'mark B unpaid');
     assert.equal((await fx.balance(admin, c.id)).balance, 300);
     await bounce(p.id);
@@ -134,7 +134,7 @@ describe('money math across bills', () => {
     assert.equal((await fx.balance(admin, c.id)).balance, 1300);
   });
 
-  test('two partial cheques and cash on one invoice, bounce the middle one: only its part is owed again', async () => {
+  test('two partial checks and cash on one invoice, bounce the middle one: only its part is owed again', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 900 });
     const pay = async (amount, method) => expectStatus(await admin.patch(`/invoices/${A.id}/status`, { status: 'paid', amount, paymentMethod: method, reference: `${method}${amount}` }), 200, 'pay');
@@ -157,7 +157,7 @@ describe('money math across bills', () => {
     assert.equal((await fx.balance(admin, c.id)).balance, 300);
   });
 
-  test('cents: three cheques of 33.33 on 99.99 clear to exactly paid, bounce one → 33.33 owed', async () => {
+  test('cents: three checks of 33.33 on 99.99 clear to exactly paid, bounce one → 33.33 owed', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 99.99 });
     const ids = [];
@@ -176,7 +176,7 @@ describe('money math across bills', () => {
 });
 
 describe('walk-ins and auto-matched customers', () => {
-  test('BUG: walk-in return while its cheque is pending lets paid + pending exceed the total; clearing then leaves money unrecorded', async () => {
+  test('BUG: walk-in return while its check is pending lets paid + pending exceed the total; clearing then leaves money unrecorded', async () => {
     const W = await unitsInvoice(admin, { walkInName: 'QA Walkin Return', qty: 10, rate: 100, payment: cheque(1000, 'WR1') });
     assert.equal(W.pendingAmount, 1000);
     const ret = await admin.post('/returns', { invoiceId: W.id, settlement: 'refund', items: [{ productId: prod.id, quantity: 2 }] });
@@ -185,11 +185,11 @@ describe('walk-ins and auto-matched customers', () => {
       const inv = await fx.getInvoice(admin, W.id);
       const [p] = await pendingOf(W.id);
       const r = await clear(p.id);
-      assert.equal(r.data.unapplied, 0, `clearing left ${r.data.unapplied} of the cheque applied to nothing (paid ${inv.paidAmount} + pending ${inv.pendingAmount} > total ${inv.total})`);
+      assert.equal(r.data.unapplied, 0, `clearing left ${r.data.unapplied} of the check applied to nothing (paid ${inv.paidAmount} + pending ${inv.pendingAmount} > total ${inv.total})`);
     }
   });
 
-  test('walk-in: cash and cheque Mark Paid at the same time never take more than the total', async () => {
+  test('walk-in: cash and check Mark Paid at the same time never take more than the total', async () => {
     const W = await fx.invoice(admin, { walkInName: 'QA Walkin Race', product: prod, amount: 1000 });
     const rs = await Promise.all([
       admin.patch(`/invoices/${W.id}/status`, { status: 'paid', amount: 700, paymentMethod: 'cash' }),
@@ -201,7 +201,7 @@ describe('walk-ins and auto-matched customers', () => {
     assert.equal(inv.paidAmount + inv.pendingAmount, 1000);
   });
 
-  test('walk-in: cannot delete while a cheque is pending; after it bounced it is unpaid, so still not', async () => {
+  test('walk-in: cannot delete while a check is pending; after it bounced it is unpaid, so still not', async () => {
     const W = await fx.invoice(admin, { walkInName: 'QA Walkin Delete', product: prod, amount: 100, payment: cheque(100, 'WD') });
     expectStatus(await admin.del(`/invoices/${W.id}`), 409, 'delete with pending');
     const [p] = await pendingOf(W.id);
@@ -241,14 +241,14 @@ describe('walk-ins and auto-matched customers', () => {
     const r = await admin.post(`/customers/${c1.id}/payments`, { amount: 500, paymentMethod: 'check', reference: 'X1', invoiceId: W.id });
     const w = await fx.getInvoice(admin, W.id);
     // Expected: refused (422), or at least not shown as / counted as pending on someone else's invoice.
-    assert.ok(r.status === 422 || w.pendingAmount === 0, `c1's cheque shows as pending ${w.pendingAmount} on walk-in ${W.invoiceNumber}`);
+    assert.ok(r.status === 422 || w.pendingAmount === 0, `c1's check shows as pending ${w.pendingAmount} on walk-in ${W.invoiceNumber}`);
     const cash = await admin.patch(`/invoices/${W.id}/status`, { status: 'paid', amount: 500, paymentMethod: 'cash' });
     assert.equal(cash.status, 200, `walk-in can no longer take its own cash: ${cash.message}`);
   });
 });
 
 describe('concurrency', () => {
-  test('BUG: Mark Unpaid and bouncing the same cleared cheque at the same time deadlock (500); otherwise it is owed exactly once', async () => {
+  test('BUG: Mark Unpaid and bouncing the same cleared check at the same time deadlock (500); otherwise it is owed exactly once', async () => {
     for (let i = 0; i < 6; i++) {
       const c = await fx.customer(admin);
       const A = await fx.invoice(admin, { customer: c, product: prod, amount: 1000, payment: cheque(1000, `MU${i}`) });
@@ -433,7 +433,7 @@ describe('screens data, settings, PDF, delete guard', () => {
 
   test('bounced badge shows for 30 days only', async () => {
     const c = await fx.customer(admin);
-    // received 12 days ago (a bounce date can't be before the cheque was received)
+    // received 12 days ago (a bounce date can't be before the check was received)
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 100, payment: cheque(100, 'B30'), invoiceDate: daysAgo(12) });
     const [p] = await pendingOf(A.id);
     await bounce(p.id, { bouncedAt: daysAgo(10) });
@@ -457,7 +457,7 @@ describe('screens data, settings, PDF, delete guard', () => {
     }
   });
 
-  test('PDF renders with pending, cleared and bounced payments and a very long cheque reference', async () => {
+  test('PDF renders with pending, cleared and bounced payments and a very long check reference', async () => {
     const c = await fx.customer(admin, { name: 'QA PDF Customer With A Rather Long Name Incorporated' });
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 900 });
     const long = 'REF-'.repeat(24);
@@ -484,7 +484,7 @@ describe('screens data, settings, PDF, delete guard', () => {
     await clear(r.data.payment.id);
     // credit 100 now blocks too
     assert.equal((await admin.del(`/customers/${c.id}`)).status, 409);
-    // credit spent on an invoice, then the cheque bounces with a charge: that invoice is owed again (the credit
+    // credit spent on an invoice, then the check bounces with a charge: that invoice is owed again (the credit
     // is traced to it) and the charge is an adjustment
     const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 100 });
     await bounce(r.data.payment.id, { bounceCharge: 10 });
@@ -499,7 +499,7 @@ describe('screens data, settings, PDF, delete guard', () => {
     expectStatus(await admin.del(`/customers/${c.id}`), 200, 'delete once settled');
   });
 
-  test('BUG: bouncing a cleared cheque after its invoice was archived still counts it as collected in the Sales report', async () => {
+  test('BUG: bouncing a cleared check after its invoice was archived still counts it as collected in the Sales report', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 400, payment: cheque(400, 'SALES-ARCH') });
     const [p] = await pendingOf(A.id);
@@ -510,7 +510,7 @@ describe('screens data, settings, PDF, delete guard', () => {
     await srv.db.query(`DELETE FROM invoices WHERE id = $1`, [A.id]);
     await bounce(p.id);
     assert.equal((await fx.balance(admin, c.id)).balance, 400, 'the customer owes it again (adjustment)');
-    assert.equal((await sales()).totalPaid, 0, '"Collected (cleared)" must not include a cheque that bounced');
+    assert.equal((await sales()).totalPaid, 0, '"Collected (cleared)" must not include a check that bounced');
   });
 
   test('Payment History split and filters with a reversal row (Mark Unpaid) in the mix', async () => {

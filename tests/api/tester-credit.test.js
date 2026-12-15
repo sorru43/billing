@@ -100,7 +100,7 @@ describe('money: what counts against an amount limit', () => {
     expectStatus(await staff.post('/invoices', draft(c, 50)), 201, 'old credit return makes room');
   });
 
-  test('a bounced cheque and its bounce charge raise outstanding', async () => {
+  test('a bounced check and its bounce charge raise outstanding', async () => {
     const c = await limited('amount', 1000);
     const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 500, payment: { check: 500, checkNumber: 'QA-B1' } });
     const pay = (await fx.getInvoice(admin, inv.id)).payments.find((p) => p.method === 'check');
@@ -149,7 +149,7 @@ describe('money: what counts against an amount limit', () => {
     assert.equal(r.body.problems[0].details.thisInvoice, 1100);
     assert.equal(r.body.problems[0].details.overBy, 100);
     r = expectStatus(await staff.post('/invoices', draft(c, 1500, { payment: { cash: 600, check: 900, checkNumber: 'QA-M2' } })), 201, '900 owing');
-    assert.equal((await status(c)).outstanding, 900, 'the cheque is still owed until it clears');
+    assert.equal((await status(c)).outstanding, 900, 'the check is still owed until it clears');
   });
 
   test('Zelle / card clear at once; Zelle set to wait for clearing counts as owing', async () => {
@@ -224,7 +224,7 @@ describe('edits', () => {
     expectStatus(await staff.put(`/invoices/${inv.id}`, draft(c, 50)), 200, 'C has room');
   });
 
-  test('an invoice with a pending cheque: the cheque is not paid, raising the total is checked', async () => {
+  test('an invoice with a pending cheque: the check is not paid, raising the total is checked', async () => {
     const c = await limited('amount', 1000);
     const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 1000, payment: { check: 1000, checkNumber: 'QA-E1' } });
     expectStatus(await admin.put(`/invoices/${inv.id}`, draft(c, 1000)), 200, 'same total');
@@ -617,21 +617,21 @@ describe('round 2: the approval hash includes the payment', () => {
     expectStatus(await staff.post('/invoices', draft(c, 300, { approvalId: a.id })), 201, 'as asked');
   });
 
-  test('cash + cheque: the same split passes; moving money between cash and cheque is refused', async () => {
+  test('cash + cheque: the same split passes; moving money between cash and check is refused', async () => {
     const c = await limited('amount', 100);
-    const asked = { payment: { cash: 300, check: 200, checkNumber: 'R2-1' } }; // $600: $300 owing (the cheque is pending)
+    const asked = { payment: { cash: 300, check: 200, checkNumber: 'R2-1' } }; // $600: $300 owing (the check is pending)
     const a = await ask(staff, draft(c, 600, asked));
     await decide(a.id);
     let r = await staff.post('/invoices', draft(c, 600, { payment: { cash: 200, check: 300, checkNumber: 'R2-1' }, approvalId: a.id }));
-    assert.equal(r.status, 409, 'more left on a pending cheque');
+    assert.equal(r.status, 409, 'more left on a pending check');
     assert.match(r.body.message, /payment changed/);
     r = await staff.post('/invoices', draft(c, 600, { payment: { check: 500, checkNumber: 'R2-1' }, approvalId: a.id }));
-    assert.equal(r.status, 409, 'all by cheque');
+    assert.equal(r.status, 409, 'all by check');
     const inv = expectStatus(await staff.post('/invoices', draft(c, 600, { ...asked, approvalId: a.id })), 201, 'same split').data;
     assert.equal(inv.pendingAmount, 200);
   });
 
-  test('cash and cheque swapped, cash for Zelle', async () => {
+  test('cash and check swapped, cash for Zelle', async () => {
     const c = await limited('amount', 50);
     // $400 with a $300 cheque: $400 owing until it clears
     const a = await ask(staff, draft(c, 400, { payment: { check: 300, checkNumber: 'R2-2' } }));
@@ -683,7 +683,7 @@ describe('round 2: the approval hash includes the payment', () => {
     assert.equal(nl.editInvoiceNumber, '');
   });
 
-  test('edit approval on an invoice with a pending cheque (the cheque is not paid)', async () => {
+  test('edit approval on an invoice with a pending cheque (the check is not paid)', async () => {
     const c = await limited('amount', 100);
     const inv = await fx.invoice(admin, { customer: c, product: prod, amount: 100, payment: { check: 100, checkNumber: 'R2-E' } });
     assert.equal((await staff.put(`/invoices/${inv.id}`, draft(c, 150))).status, 409);

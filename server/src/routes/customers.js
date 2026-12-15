@@ -64,9 +64,9 @@ const TOTALS_SQL = `
   (SELECT coalesce(sum(CASE WHEN i.status = 'paid' THEN 0 ELSE (i.total - coalesce(i.paid_amount, 0)) END), 0) FROM invoices i WHERE i.customer_id = c.id AND i.status NOT IN ('cancelled', 'pending_approval')) AS inv_unpaid,
   -- Only older credit returns: newer ones are already applied to invoices / credit_balance.
   (SELECT coalesce(sum(total), 0) FROM returns rt WHERE rt.customer_id = c.id AND rt.settlement = 'credit' AND NOT rt.applied) AS credits,
-  -- Owed outside invoices (a bounced cheque whose invoice was archived, bounce charges).
+  -- Owed outside invoices (a bounced check whose invoice was archived, bounce charges).
   (SELECT coalesce(sum(a.amount - a.paid_amount), 0) FROM customer_adjustments a WHERE a.customer_id = c.id AND a.status <> 'paid') AS adj_owed,
-  -- Cheques / wires received but not cleared: shown, never taken off the balance.
+  -- Checks / wires received but not cleared: shown, never taken off the balance.
   (SELECT coalesce(sum(p.amount), 0) FROM customer_payments p WHERE p.customer_id = c.id AND p.status ${WAITING_SQL}) AS pending,
   c.credit_balance AS credit_balance`;
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -357,7 +357,7 @@ r.get('/:id/statement', requirePerm('customers', 'view'), noMoney, h(async (req,
     paymentMethod: p.payment_method, reference: p.reference, bankName: p.bank_name, notes: p.notes, createdAt: p.created_at,
     status: p.status, depositedAt: p.deposited_at || null, clearedAt: p.cleared_at, bouncedAt: p.bounced_at, bounceReason: p.bounce_reason,
   }));
-  // Money owed outside invoices (bounced cheques after their invoice was archived, bounce charges).
+  // Money owed outside invoices (bounced checks after their invoice was archived, bounce charges).
   const adjustments = (await query(
     `SELECT id, adjustment_number, amount, paid_amount, status, reason, adjustment_date FROM customer_adjustments
       WHERE customer_id=$1 ORDER BY adjustment_date DESC, created_at DESC LIMIT 500`,
@@ -469,7 +469,7 @@ r.post('/:id/payments', noMoney, h(async (req, res) => {
   if (!canUpdateBalance(req)) return fail(res, 403, 'You do not have permission to update customer balance');
   const b = validate(paymentSchema, req.body, res);
   if (!b) return;
-  // A cheque / wire is saved as pending and settles nothing until it is marked cleared.
+  // A check / wire is saved as pending and settles nothing until it is marked cleared.
   const result = await tx(async (client) => {
     const paid = await receiveCustomerPayment(client, {
       customerId: req.params.id, amount: b.amount, method: normalizeMethod(b.paymentMethod), date: b.paymentDate,

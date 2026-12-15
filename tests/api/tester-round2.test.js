@@ -171,8 +171,8 @@ describe('ledger stays exact through random operations (no Mark Unpaid)', () => 
 });
 
 describe('credit tracing with Mark Unpaid in different orders', () => {
-  // A1 1000 paid by cheque P1 1200 (200 credit). A2 500 is made while P1's 200 credit is there, so the credit pays
-  // 200 of it and cheque P2 800 pays 300 (500 credit). B 400 is paid from P2's credit; 100 credit is left.
+  // A1 1000 paid by check P1 1200 (200 credit). A2 500 is made while P1's 200 credit is there, so the credit pays
+  // 200 of it and check P2 800 pays 300 (500 credit). B 400 is paid from P2's credit; 100 credit is left.
   async function setup() {
     const c = await fx.customer(admin);
     const A1 = await unitsInvoice({ customer: c, qty: 10, rate: 100, payment: cheque(1200, 'P1') });
@@ -223,7 +223,7 @@ describe('credit tracing with Mark Unpaid in different orders', () => {
     assert.equal(bal.balance, 1500);
     assert.equal(bal.creditBalance, 0);
   });
-  test('edit lowers B after it was paid by credit, then bounce both cheques', async () => {
+  test('edit lowers B after it was paid by credit, then bounce both checks', async () => {
     const { c, A1, B, p1, p2 } = await setup();
     expectStatus(await editTo(B, 3), 200, 'edit B to 300');
     // 100 back to credit (traced), then a new invoice spends it
@@ -236,7 +236,7 @@ describe('credit tracing with Mark Unpaid in different orders', () => {
     assert.equal(bal.creditBalance, 0);
     assert.equal((await fx.getInvoice(admin, A1.id)).status, 'unpaid');
   });
-  test('return credit mixed with cheque credit, spent, then the cheque bounces', async () => {
+  test('return credit mixed with check credit, spent, then the check bounces', async () => {
     const c = await fx.customer(admin);
     const A = await unitsInvoice({ customer: c, qty: 4, rate: 100, payment: { cash: 400 } });
     expectStatus(await admin.post('/returns', { invoiceId: A.id, settlement: 'credit', items: [{ productId: prod.id, quantity: 1 }] }), 201, 'return');
@@ -258,7 +258,7 @@ describe('credit tracing with Mark Unpaid in different orders', () => {
 describe('archived sales and their adjustments', () => {
   const sales = async (c) => expectStatus(await admin.get('/reports/sales', { period: 'custom', from: daysAgo(30), until: today(), customerId: c.id }), 200, 'sales').data.summary;
 
-  test('paid by a cheque, archived, bounced, re-paid by a cheque, that bounces too, then cash: sales record follows every step', async () => {
+  test('paid by a check, archived, bounced, re-paid by a check, that bounces too, then cash: sales record follows every step', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 400, payment: cheque(400, 'AR1') });
     await clear((await pendingOf(A.id))[0].id);
@@ -280,7 +280,7 @@ describe('archived sales and their adjustments', () => {
     assertLedger(await ledger(c.id), 'archived cycle');
   });
 
-  test('archived adjustment paid from another cheque\'s credit; that cheque bounces', async () => {
+  test('archived adjustment paid from another check\'s credit; that check bounces', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 300, payment: cheque(300, 'AC1') });
     await clear((await pendingOf(A.id))[0].id);
@@ -324,7 +324,7 @@ describe('dates on clear / bounce / cancel', () => {
     await bounce(p.id, { bouncedAt: today() });
   });
 
-  test('bulk clear with a date before one cheque was received: that one is skipped with a reason, the rest clear', async () => {
+  test('bulk clear with a date before one check was received: that one is skipped with a reason, the rest clear', async () => {
     const c = await fx.customer(admin);
     const A = await fx.invoice(admin, { customer: c, product: prod, amount: 100, payment: cheque(100, 'BD1'), invoiceDate: daysAgo(5) });
     const B = await fx.invoice(admin, { customer: c, product: prod, amount: 100, payment: cheque(100, 'BD2') });
@@ -337,7 +337,7 @@ describe('dates on clear / bounce / cancel', () => {
 });
 
 describe('concurrency on the new lock order', () => {
-  test('bounce a cheque while new invoices spend its credit, a return and a Mark Paid run: no 500s, ledger exact', async () => {
+  test('bounce a check while new invoices spend its credit, a return and a Mark Paid run: no 500s, ledger exact', async () => {
     const errors = [];
     for (let round = 0; round < 6; round++) {
       const c = await fx.customer(admin);
@@ -358,7 +358,7 @@ describe('concurrency on the new lock order', () => {
     assert.deepEqual(errors, []);
   });
 
-  test('Mark Unpaid on an invoice paid from credit while that credit\'s cheque is bounced: no 500s, owed once', async () => {
+  test('Mark Unpaid on an invoice paid from credit while that credit\'s check is bounced: no 500s, owed once', async () => {
     const errors = [];
     for (let round = 0; round < 6; round++) {
       const c = await fx.customer(admin);
@@ -410,7 +410,7 @@ describe('ledger stays exact with random operations running at the same time', (
       const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
       const amt = (max) => r2(Math.max(1, Math.floor(rnd() * max)) + pick([0, 0.5]));
       const c = await fx.customer(admin, { name: `QA Race ${seed} ${Date.now()}` });
-      // a few bills and cheques to start
+      // a few bills and checks to start
       for (let i = 0; i < 3; i++) await unitsInvoice({ customer: c, qty: 3, rate: amt(200), payment: cheque(amt(500), `S${i}`) });
       const errors = [];
       for (let batch = 0; batch < 12; batch++) {

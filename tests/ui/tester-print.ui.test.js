@@ -215,7 +215,7 @@ describe('browser print vs server PDF', () => {
     noProblems();
   });
 
-  test('money on the print = money on the PDF: unpaid, partial, paid, pending cheque + ACH, discount + tax', async () => {
+  test('money on the print = money on the PDF: unpaid, partial, paid, pending check + ACH, discount + tax', async () => {
     const c = await fx.customer(api);
     const one = (await invoiceOf(1)).total;
     const cases = {

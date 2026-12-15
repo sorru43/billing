@@ -1,4 +1,4 @@
-// Phase 1 in a headless browser: the screens for cheque / wire clearance, driven like a user would.
+// Phase 1 in a headless browser: the screens for check / wire clearance, driven like a user would.
 // Data is set up through the API; every check is made on the page.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +32,7 @@ const go = (path) => page.goto(`${srv.url}${path}`);
 const cheque = (amount, number) => ({ check: amount, checkNumber: number });
 const noProblems = () => assert.deepEqual(page.problems, [], 'no console errors or page errors');
 
-test('New Invoice: a cheque payment is shown as pending and the invoice stays unpaid', async () => {
+test('New Invoice: a check payment is shown as pending and the invoice stays unpaid', async () => {
   await go('/admin/invoices/create-invoice');
   await page.getByPlaceholder(/Search saved customers/).fill('Acme Wholesale UI');
   await page.getByRole('button', { name: /Acme Wholesale UI/ }).first().click();
@@ -52,7 +52,7 @@ test('New Invoice: a cheque payment is shown as pending and the invoice stays un
   await page.getByTestId('invoice-payments').waitFor();
   const body = await page.locator('.invoice-sheet').innerText();
   assert.match(body, /Unpaid/);
-  assert.match(body, /Payment received \(pending clearance\): Cheque #1049/);
+  assert.match(body, /Payment received \(pending clearance\): Check #1049/);
   assert.match(body, /Balance Due\s*\$25\.00/);
   assert.match(await page.getByText(/Cheque pending \$25\.00 \(#1049\)/).first().innerText(), /Cheque pending/);
   const row = page.getByTestId('invoice-payments').locator('tbody tr').first();
@@ -89,7 +89,7 @@ test('Printing hides the payments table but keeps the pending line', async () =>
   }
 });
 
-test('Mark as Paid by cheque: bank and cheque date fields, "Record as Pending"', async () => {
+test('Mark as Paid by cheque: bank and check date fields, "Record as Pending"', async () => {
   const inv = await fx.invoice(api, { customer: acme, product: prod, amount: 300 });
   await go(`/admin/invoices/view/${inv.id}`);
   await page.getByRole('button', { name: 'Mark as Paid' }).click();
@@ -98,7 +98,7 @@ test('Mark as Paid by cheque: bank and cheque date fields, "Record as Pending"',
   await page.getByRole('radio', { name: 'Check' }).click();
   await page.getByPlaceholder('e.g. 1049').fill('5501');
   await page.getByPlaceholder('e.g. TD Bank').fill('BMO');
-  await page.getByLabel('Date on cheque').fill('2026-11-28');
+  await page.getByLabel('Date on check').fill('2026-11-28');
   await page.getByTestId('pending-note').waitFor();
   await shot(page, '04-mark-paid-cheque');
   await page.getByRole('button', { name: 'Record as Pending' }).click();
@@ -210,14 +210,14 @@ test('Dashboard shows the pending payments card; sidebar has both Payments links
   await go('/admin');
   const card = page.getByTestId('dash-pending');
   await card.waitFor();
-  assert.match(await card.innerText(), /Pending cheques[\s\S]*\d/);
+  assert.match(await card.innerText(), /Pending checks[\s\S]*\d/);
   await page.getByRole('button', { name: /^Payments/ }).click();
   await page.getByRole('link', { name: 'Pending Payments' }).waitFor();
   await page.getByRole('link', { name: 'Payment History' }).waitFor();
   noProblems();
 });
 
-test('Reports: Cheque Register lists cheques with status', async () => {
+test('Reports: Check Register lists checks with status', async () => {
   await go('/admin/reports');
   await page.getByRole('button', { name: /Cheque Register/ }).click();
   await page.getByText('NSF-7').first().waitFor();
@@ -227,7 +227,7 @@ test('Reports: Cheque Register lists cheques with status', async () => {
   noProblems();
 });
 
-test('Settings → Payments: untick Check and cheques count as paid at once', async () => {
+test('Settings → Payments: untick Check and checks count as paid at once', async () => {
   await go('/admin/settings/company-settings');
   const box = page.getByTestId('payment-settings');
   await box.getByLabel('Check waits for clearing').waitFor();

@@ -22,7 +22,7 @@ function Stat({ label, value, tone = 'text-gray-950', sub }) {
   );
 }
 
-// One vendor: totals and the Pay button on top, then Pending (receivings not fully paid, and our cheques
+// One vendor: totals and the Pay button on top, then Pending (receivings not fully paid, and our checks
 // that have not cleared), paid receivings, payments and purchase orders.
 export default function VendorView() {
   const { id } = useParams();
@@ -151,7 +151,7 @@ export default function VendorView() {
                   <td className={td}>{vendorMethodLabel(p.payment_method)}</td>
                   <td className={td}>{p.reference || '-'}</td>
                   <td className={td}>{p.notes || '-'}</td>
-                  {/* only a cheque has a status to follow */}
+                  {/* only a check has a status to follow */}
                   <td className={td}>{p.cheque_date ? <StatusBadge status={p.status} /> : ''}</td>
                   <td className={`${td} text-right font-semibold ${Number(p.amount) < 0 || p.status === 'bounced' || p.status === 'cancelled' ? 'text-red-600' : 'text-emerald-700'} ${p.status === 'bounced' || p.status === 'cancelled' ? 'line-through' : ''}`}>{money(p.amount)}</td>
                 </tr>
@@ -222,10 +222,10 @@ export default function VendorView() {
       {tab === 'open' && (
         <div className="space-y-2" data-testid="vendor-pending-cheques">
           <h2 className="text-sm font-bold text-gray-950">
-            Our cheques not cleared yet ({waiting.length}{waiting.length ? ` · ${money(waiting.reduce((a, c) => a + c.amount, 0))}` : ''})
+            Our checks not cleared yet ({waiting.length}{waiting.length ? ` · ${money(waiting.reduce((a, c) => a + c.amount, 0))}` : ''})
           </h2>
           <div className="overflow-x-auto border border-gray-200 rounded-md bg-white">
-            <ChequeTable cheques={waiting} actionsFor={cheques.actionsFor} emptyText="No cheque to this vendor is waiting to clear." />
+            <ChequeTable cheques={waiting} actionsFor={cheques.actionsFor} emptyText="No check to this vendor is waiting to clear." />
           </div>
         </div>
       )}

@@ -279,7 +279,7 @@ function paymentEntries(b) {
   return { payEntries, notPaid };
 }
 
-// What a new invoice leaves owing after the money taken with it that counts as paid now (not cheques /
+// What a new invoice leaves owing after the money taken with it that counts as paid now (not checks /
 // wires / ACH that wait for clearing). "Paid in Full" with no amount pays it all as Other.
 // `clearanceMethods`: paymentSettings(), loaded before the transaction (see checkInvoiceRules).
 function owedAfterPayments(b, total, clearanceMethods) {
@@ -322,7 +322,7 @@ r.get('/', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (only?.nothing) return ok(res, { invoices: [], pagination: pagination(0, asked.page, asked.limit) });
   const { limit, page, offset } = searchPage(req, asked);
   // Only the statuses this role may see (Unpaid / Paid rows). ?status= narrows it: unpaid | partial | paid |
-  // cancelled | pending_approval, or pending = any invoice with a cheque / wire waiting to clear. A
+  // cancelled | pending_approval, or pending = any invoice with a check / wire waiting to clear. A
   // cancelled invoice was unpaid and one waiting for approval will be, so both are listed for those who
   // see unpaid ones.
   const tab = ['unpaid', 'partial', 'paid', 'pending', 'cancelled', HELD].includes(req.query.status) ? req.query.status : null;
@@ -598,7 +598,7 @@ r.post('/', requirePerm('invoices', 'create'), h(async (req, res) => {
       [invoiceId, number, customerId, b.customerName, b.invoiceDate, total, 0, 'unpaid', JSON.stringify(items), loc.id],
     );
 
-    // Cheques / wires taken now wait for clearing (balance.js); everything else pays the invoice now.
+    // Checks / wires taken now wait for clearing (balance.js); everything else pays the invoice now.
     let pendingAmount = 0;
     if (customerId) {
       // Credit from an earlier overpayment pays this invoice first.
@@ -728,7 +728,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
 
   if (inv.customer_id) {
     // Saved customer: this invoice first, then older bills, then credit. Nothing is dropped.
-    // A cheque / wire waits as pending and settles when it is marked cleared.
+    // A check / wire waits as pending and settles when it is marked cleared.
     const result = await tx(async (client) => {
       const paid = await receiveCustomerPayment(client, {
         customerId: inv.customer_id, amount: requested, method, date: pDate, reference, notes: pNotes,
@@ -748,7 +748,7 @@ r.patch('/:id/status', requirePerm('invoices', 'edit'), h(async (req, res) => {
   }
 
   // No saved customer: there is nowhere to carry extra money, so cap at what this invoice owes
-  // (less any cheque / wire already pending on it).
+  // (less any check / wire already pending on it).
   const result = await tx(async (client) => {
     const locked = (await client.query(`SELECT * FROM invoices WHERE id=$1 FOR UPDATE`, [inv.id])).rows[0];
     if (!locked) return { status: 404, error: 'Invoice not found' };
@@ -883,7 +883,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
 
     const { items, subtotal, discountTotal, taxTotal, total } = buildLines(b, byId);
 
-    // Sales rules, before anything is written. What it owes now vs before (a pending cheque is not paid).
+    // Sales rules, before anything is written. What it owes now vs before (a pending check is not paid).
     // licences: only the products this edit adds (or all of them when it moves to another customer)
     const licenceProducts = customerId === inv.customer_id ? new Set([...newQty.keys()].filter((id) => !oldQty.has(id))) : null;
     const problems = await checkInvoiceRules(client, {
