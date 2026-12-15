@@ -27,6 +27,7 @@ export function DateInput({ value, onChange, className = inputCls, ...rest }) {
   return (
     <input
       type="date"
+      autoComplete="off"
       value={value || ''}
       onChange={(e) => onChange(e.target.value)}
       className={className}
