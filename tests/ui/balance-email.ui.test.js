@@ -121,10 +121,13 @@ test('Settings → Email: what the email sends, the wait, the Gmail sender and t
   await toast(page, /Email settings saved/);
   assert.equal((await api.get('/settings/email')).data.emailContent, 'document');
 
-  await box.locator('#email-delay').fill('10');
-  await box.locator('form', { has: page.locator('#email-delay') }).getByRole('button').click();
+  await box.locator('#email-delay').selectOption({ label: 'Right away' });
   await toast(page, /Email settings saved/);
-  assert.equal((await api.get('/settings/email')).data.delayMinutes, 10);
+  assert.equal((await api.get('/settings/email')).data.delaySeconds, 0);
+  assert.match(await box.innerText(), /emailed on its own, within a few seconds/);
+  await box.locator('#email-delay').selectOption({ label: '10 minutes' });
+  await toast(page, /Email settings saved/);
+  assert.equal((await api.get('/settings/email')).data.delaySeconds, 600);
 
   const sender = page.getByTestId('email-sender');
   assert.match(await sender.innerText(), /Send emails from/);

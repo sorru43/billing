@@ -37,16 +37,21 @@ const SETTLED_PAYMENT = ['cleared', 'bounced', 'cancelled'];
 
 export const EMAIL_CONTENT = ['balance', 'document'];
 
-// delayMinutes: Settings → Email "Wait before sending"; null = the server's BALANCE_EMAIL_DELAY_SECONDS.
+// delaySeconds: Settings → Email "Wait before sending", 0 (right away) to an hour; null = the server's
+// BALANCE_EMAIL_DELAY_SECONDS. Saved in whole minutes (delayMinutes) before the shorter choices came in.
+export const DELAY_CHOICES = [0, 30, 60, 120, 300, 600, 900, 1800, 3600];
 export async function balanceEmailSettings(db = null) {
   const e = await getSetting('email', db);
+  let delay = null;
+  if (Number.isInteger(e.delaySeconds)) delay = e.delaySeconds;
+  else if (Number.isInteger(e.delayMinutes)) delay = e.delayMinutes * 60;
   return {
     customerBalanceEmails: e.customerBalanceEmails === true,
     emailContent: EMAIL_CONTENT.includes(e.emailContent) ? e.emailContent : 'balance',
-    delayMinutes: Number.isInteger(e.delayMinutes) ? e.delayMinutes : null,
+    delaySeconds: delay,
   };
 }
-const delaySeconds = (settings) => (settings.delayMinutes ? settings.delayMinutes * 60 : config.balanceEmailDelaySeconds);
+const delaySeconds = (settings) => settings.delaySeconds ?? config.balanceEmailDelaySeconds;
 
 // --- Queueing -----------------------------------------------------------------------------------
 
@@ -424,7 +429,8 @@ export async function sendDueBalanceEmails() {
 
 export function startBalanceEmailJob() {
   const run = () => sendDueBalanceEmails().catch((e) => console.error('balance emails:', e.message));
-  const seconds = Math.min(30, Math.max(0.5, config.balanceEmailDelaySeconds / 4));
+  // often enough that "Right away" goes within seconds; each run is one indexed look at the waiting rows
+  const seconds = Math.min(5, Math.max(0.5, config.balanceEmailDelaySeconds / 4));
   setInterval(run, seconds * 1000).unref();
 }
 

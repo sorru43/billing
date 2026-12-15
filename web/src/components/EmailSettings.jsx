@@ -19,17 +19,27 @@ const STATUS = {
   failed: ['Failed', 'bg-red-50 text-red-700'],
 };
 
+// the same steps the server accepts (balanceEmail.js DELAY_CHOICES)
+const WAIT_CHOICES = [
+  { seconds: 0, label: 'Right away' },
+  { seconds: 30, label: '30 seconds' },
+  { seconds: 60, label: '1 minute' },
+  { seconds: 120, label: '2 minutes' },
+  { seconds: 300, label: '5 minutes' },
+  { seconds: 600, label: '10 minutes' },
+  { seconds: 900, label: '15 minutes' },
+  { seconds: 1800, label: '30 minutes' },
+  { seconds: 3600, label: '1 hour' },
+];
+const waitLabel = (sec) => (sec % 60 ? `${sec} seconds` : `${sec / 60} minute${sec === 60 ? '' : 's'}`);
+
 const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 export default function EmailSettings({ editable }) {
   const [s, setS] = useState(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
-  const [delay, setDelay] = useState('');
-  const load = () => api.get('/settings/email').then((r) => {
-    setS(r.data);
-    setDelay(r.data.delayMinutes ?? '');
-  });
+  const load = () => api.get('/settings/email').then((r) => setS(r.data));
   useEffect(() => {
     load().catch((e) => toast.error(e.message));
   }, []);
@@ -40,7 +50,6 @@ export default function EmailSettings({ editable }) {
     try {
       const r = await api.put('/settings/email', body);
       setS(r.data);
-      setDelay(r.data.delayMinutes ?? '');
       toast.success(r.message);
     } catch (e) {
       setErrors(e.errors || {});
@@ -49,11 +58,7 @@ export default function EmailSettings({ editable }) {
       setSaving(false);
     }
   };
-  const saveDelay = (e) => {
-    e.preventDefault();
-    put({ delayMinutes: delay === '' ? undefined : Number(delay) });
-  };
-  const defaultWait = s ? (s.defaultDelaySeconds >= 60 ? `${Math.round(s.defaultDelaySeconds / 60)} minutes` : `${s.defaultDelaySeconds} seconds`) : '';
+  const wait = s ? (s.delaySeconds ?? s.defaultDelaySeconds) : null;
 
   return (
     <div className="bg-white p-6 rounded-lg border border-gray-200 space-y-6" data-testid="email-settings">
@@ -92,17 +97,19 @@ export default function EmailSettings({ editable }) {
             </div>
           </div>
 
-          <form onSubmit={saveDelay} className="flex flex-wrap items-end gap-3">
-            <Field label="Wait before sending (minutes)" htmlFor="email-delay" error={errors.delayMinutes}>
-              <input id="email-delay" type="number" min={1} max={60} step={1} value={delay} placeholder={defaultWait}
-                disabled={!editable || saving} onChange={(e) => setDelay(e.target.value)} className={`${inputCls} w-32`} />
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Wait before sending" htmlFor="email-delay" error={errors.delaySeconds}>
+              <select id="email-delay" value={String(wait)} disabled={!editable || saving}
+                onChange={(e) => put({ delaySeconds: Number(e.target.value) })} className={`${inputCls} w-48`}>
+                {!WAIT_CHOICES.some((c) => c.seconds === wait) && <option value={String(wait)}>{waitLabel(wait)}</option>}
+                {WAIT_CHOICES.map((c) => <option key={c.seconds} value={String(c.seconds)}>{c.label}</option>)}
+              </select>
             </Field>
-            {editable && <SubmitButton isLoading={saving} isDisabled={delay === ''} mode="edit" />}
             <p className="text-xs text-gray-500 w-full">
-              Changes made close together go in one email. {s.delayMinutes ? '' : `Now: ${defaultWait}. `}
+              {wait === 0 ? 'Each change is emailed on its own, within a few seconds.' : 'Changes made close together go in one email.'}{' '}
               A new bill can be cancelled for 5 minutes: with a shorter wait a customer may be emailed a bill that is then cancelled (a second email corrects the balance).
             </p>
-          </form>
+          </div>
 
           <SenderSettings s={s} setS={setS} editable={editable} />
           {editable && <TestEmail />}

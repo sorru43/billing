@@ -159,10 +159,10 @@ describe('what the email sends (REQ-19.07)', () => {
 });
 
 describe('the wait before sending (REQ-19.08)', () => {
-  test('is 1 to 60 whole minutes, and a new email waits that long', async () => {
-    for (const bad of [0, 61, 2.5, 'soon']) assert.equal((await settings({ delayMinutes: bad })).status, 422, `refuses ${bad}`);
-    const saved = expectStatus(await settings({ delayMinutes: 5 }), 200).data;
-    assert.equal(saved.delayMinutes, 5);
+  test('is one of the listed steps, from right away to an hour, and a new email waits that long', async () => {
+    for (const bad of [-1, 45, 3601, 2.5, 'soon']) assert.equal((await settings({ delaySeconds: bad })).status, 422, `refuses ${bad}`);
+    const saved = expectStatus(await settings({ delaySeconds: 300 }), 200).data;
+    assert.equal(saved.delaySeconds, 300);
     const c = await customer();
     expectStatus(await admin.post('/invoices', bill(c, 14)), 201);
     const [row] = await rows(c);
@@ -171,10 +171,28 @@ describe('the wait before sending (REQ-19.08)', () => {
     await deliver(c);
   });
 
+  test('right away: a new bill is due at once, and each change goes in an email of its own', async () => {
+    expectStatus(await settings({ delaySeconds: 0 }), 200);
+    const c = await customer();
+    expectStatus(await admin.post('/invoices', bill(c, 14)), 201);
+    const [row] = await rows(c);
+    assert.ok(new Date(row.send_after) - new Date(row.created_at) < 1000, 'due as soon as it is queued');
+    await deliver(c);
+    expectStatus(await settings({ delaySeconds: 300 }), 200);
+  });
+
+  test('a wait saved in minutes before the shorter steps came in is still kept', async () => {
+    await srv.db.query(`UPDATE settings SET value = value - 'delaySeconds' || '{"delayMinutes": 10}' WHERE key = 'email'`);
+    assert.equal((await admin.get('/settings/email')).data.delaySeconds, 600);
+    const s = expectStatus(await settings({ delaySeconds: 300 }), 200).data;
+    assert.equal(s.delaySeconds, 300);
+    assert.equal((await srv.db.query(`SELECT value ? 'delayMinutes' AS old FROM settings WHERE key = 'email'`)).rows[0].old, false, 'the old field is dropped');
+  });
+
   test('saving one email setting keeps the others', async () => {
     expectStatus(await settings({ emailContent: 'document' }), 200);
     const s = expectStatus(await settings({ customerBalanceEmails: true }), 200).data;
-    assert.deepEqual([s.customerBalanceEmails, s.emailContent, s.delayMinutes], [true, 'document', 5]);
+    assert.deepEqual([s.customerBalanceEmails, s.emailContent, s.delaySeconds], [true, 'document', 300]);
     assert.equal((await settings({})).status, 422, 'nothing to save');
     expectStatus(await settings({ emailContent: 'balance' }), 200);
   });

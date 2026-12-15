@@ -19,7 +19,7 @@ import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../pri
 import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
 import { staffPaySettings, ROUND_TO } from '../staffPay.js';
-import { balanceEmailSettings, EMAIL_CONTENT, emailLog } from '../balanceEmail.js';
+import { balanceEmailSettings, DELAY_CHOICES, EMAIL_CONTENT, emailLog } from '../balanceEmail.js';
 import { sendMail, checkSmtpLogin, escapeHtml } from '../mailer.js';
 import { encrypt } from '../secrets.js';
 import { config } from '../config.js';
@@ -299,11 +299,12 @@ r.put('/email', requirePerm('settings', 'edit'), h(async (req, res) => {
   const b = validate(z.object({
     customerBalanceEmails: z.boolean({ message: 'Choose on or off' }).optional(),
     emailContent: z.enum(EMAIL_CONTENT, { message: 'Choose what the email sends' }).optional(),
-    delayMinutes: z.coerce.number({ message: 'Enter the minutes (1 to 60)' })
-      .pipe(z.number().int('Whole minutes only').min(1, 'At least 1 minute').max(60, 'At most 60 minutes')).optional(),
+    delaySeconds: z.coerce.number({ message: 'Choose how long to wait' })
+      .pipe(z.number().refine((n) => DELAY_CHOICES.includes(n), 'Choose how long to wait')).optional(),
   }), req.body, res);
   if (!b) return;
   const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+  if ('delaySeconds' in given) given.delayMinutes = undefined;
   if (!Object.keys(given).length) return fail(res, 422, 'Nothing to save');
   await setSetting('email', { ...(await getSetting('email')), ...given });
   const message = Object.keys(given).length === 1 && 'customerBalanceEmails' in given

@@ -116,7 +116,7 @@ after(async () => {
 describe('the switch and the opt-out (REQ-19.01)', () => {
   test('is off until turned on: a new bill queues and sends nothing', async () => {
     assert.deepEqual(expectStatus(await admin.get('/settings/email'), 200).data, {
-      customerBalanceEmails: false, emailContent: 'balance', delayMinutes: null, defaultDelaySeconds: DELAY_SECONDS, testAddress: null,
+      customerBalanceEmails: false, emailContent: 'balance', delaySeconds: null, defaultDelaySeconds: DELAY_SECONDS, testAddress: null,
       sender: { gmail: '', passwordSaved: false, serverAddress: 'qa@test.local' },
     });
     const c = (await customer()).data;
