@@ -21,7 +21,8 @@ import { quotationSettings, convertProblem } from '../quotes.js';
 import { moveStock, saleLocation, stockByProduct, defaultLocationId, receiveLocation, doesNotSell } from '../stock.js';
 import { ownLocation } from '../locationScope.js';
 import { invoiceSearch, searchPage, searchPagination, phoneMatchSql, emailMatchSql } from '../listSearch.js';
-import { queueBalanceEmail, noEmailNote } from '../balanceEmail.js';
+import { queueBalanceEmail, noEmailNote, balanceOnlyEmail } from '../balanceEmail.js';
+import { sendMail } from '../mailer.js';
 import {
   LOCKED_MESSAGE, seesAllInvoices, lockState, openWindow, closeAfterPrint, requestAccess, decideRequest, pendingRequests, hasOpenWindow,
   canOnInvoice, visibleStatuses, noAccessMessage,
@@ -973,6 +974,16 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
   ok(res, { ...fullOut(result.invoice), creditAdded: result.creditAdded, pricesRemembered: result.remembered }, msg);
 }));
 
+// What the Email button sends for this invoice: its PDF, or with Settings → Email on Balance only what
+// the customer owes (a walk-in has no balance, so its PDF goes).
+r.get('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
+  if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
+  const inv = (await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
+  if (!inv) return fail(res, 404, 'Invoice not found');
+  if (!(await canOpenInvoice(req, inv))) return fail(res, 403, openFailMessage(req, inv));
+  ok(res, { sends: (await balanceOnlyEmail(inv.customer_id, { invoice: inv })) ? 'balance' : 'document' });
+}));
+
 // Send the invoice to the customer (or another address).
 r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
@@ -983,13 +994,15 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   if (!(await canOpenInvoice(req, rows[0]))) return fail(res, 403, openFailMessage(req, rows[0]));
   if (rows[0].status === 'cancelled') return fail(res, 422, wasCancelled(rows[0], 'emailed'));
   if (rows[0].status === HELD) return fail(res, 422, awaitsApproval(rows[0], 'emailed'));
+  const balance = await balanceOnlyEmail(rows[0].customer_id, { invoice: rows[0] });
   try {
-    await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
+    if (balance) await sendMail({ to: to.data, ...balance });
+    else await invoiceEmail(rows[0], to.data, { archive: false, pending: pendingList(await invoicePayments({ query }, rows[0].id)) });
   } catch (e) {
     return fail(res, 502, `Could not send email: ${e.message}`);
   }
   await closeAfterPrint(req, rows[0].id); // emailing it counts as printing it
-  ok(res, null, `Invoice emailed to ${to.data}`);
+  ok(res, { sends: balance ? 'balance' : 'document' }, balance ? `Balance emailed to ${to.data}` : `Invoice emailed to ${to.data}`);
 }));
 
 // The Print button calls this before opening the print dialog: a locked-out cashier's window closes.

@@ -473,3 +473,30 @@ export async function emailLog(limit = 50) {
     note: r.last_error || '',
   }));
 }
+
+// --- The Email button on an invoice or quotation ------------------------------------------------------
+
+// With "What the email sends" on Balance only, the Email button sends what the customer owes instead
+// of the PDF, to the address typed in. Null for a sale with no customer account (a walk-in): there is no
+// balance to tell, and the document goes as before. `invoice`: the invoice row the button was pressed on.
+export async function balanceOnlyEmail(customerId, { invoice = null } = {}) {
+  if ((await balanceEmailSettings()).emailContent !== 'balance' || !customerId) return null;
+  const account = await customerAccount({ query }, customerId);
+  if (!account) return null;
+  const company = await getSetting('company');
+  const symbol = company.currencySymbol || '$';
+  const money = (n) => `${symbol}${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const said = [];
+  if (invoice) {
+    const total = round2(invoice.total);
+    said.push(`Bill ${money(total)}.${invoice.status === 'paid' ? ' Paid.' : ''}`);
+  }
+  said.push(account.credit > 0 ? `Credit balance ${money(account.credit)}.` : `Balance owed ${money(account.owed)}.`);
+  const companyName = company.companyName || '';
+  const message = said.join(' ');
+  return {
+    subject: companyName ? `Your balance with ${companyName}` : 'Your account balance',
+    text: `Hello ${account.name},\n\n${message}\n${companyName ? `\n${companyName}\n` : ''}`,
+    html: `<p>Hello ${escapeHtml(account.name)},</p><p>${escapeHtml(message)}</p>${companyName ? `<p>${escapeHtml(companyName)}</p>` : ''}`,
+  };
+}
