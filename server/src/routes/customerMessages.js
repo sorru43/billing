@@ -5,7 +5,7 @@ import { h, ok, fail, validate, isoDate, isUuid } from '../http.js';
 import { getSetting } from '../settings.js';
 import { localDay } from '../balance.js';
 import {
-  KINDS, PLACEHOLDERS, TEMPLATES, IDLE_DAY_CHOICES, recipients, compose, queueMessages, batches, batchMessages, unknownPlaceholders,
+  KINDS, PLACEHOLDERS, TEMPLATES, IDLE_DAY_CHOICES, thisMonth, recipients, compose, queueMessages, batches, batchMessages, unknownPlaceholders,
 } from '../customerMessages.js';
 
 // Customer Messages (REQ-21): customerMessages.js.
@@ -15,10 +15,13 @@ const who = {
   kind: z.enum(KINDS, { message: 'Choose which message to send' }),
   asOf: isoDate.optional(),
   idleDays: z.coerce.number().int('Enter whole days').min(1, 'Enter at least 1 day').max(3650, 'Enter 3650 days or fewer').optional(),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Choose a month').optional(),
 };
+const notLater = [(m) => !m.month || m.month <= thisMonth(), { path: ['month'], message: 'The month cannot be after this one' }];
 const whoSchema = z.object(who)
   .refine((m) => !m.asOf || m.asOf <= localDay(), { path: ['asOf'], message: 'The date cannot be after today' })
-  .refine((m) => m.kind !== 'come_back' || m.idleDays, { path: ['idleDays'], message: 'Enter how many days without buying' });
+  .refine((m) => m.kind !== 'come_back' || m.idleDays, { path: ['idleDays'], message: 'Enter how many days without buying' })
+  .refine(...notLater);
 
 const placeholdersOk = (s) => !unknownPlaceholders(s).length;
 const placeholderMessage = (s) => `${unknownPlaceholders(s).join(', ')} is not one of ${PLACEHOLDERS.map((p) => `{${p}}`).join(', ')}`;
@@ -31,16 +34,26 @@ const messageSchema = z.object({
 })
   .refine((m) => !m.asOf || m.asOf <= localDay(), { path: ['asOf'], message: 'The date cannot be after today' })
   .refine((m) => m.kind !== 'come_back' || m.idleDays, { path: ['idleDays'], message: 'Enter how many days without buying' })
+  .refine(...notLater)
   .superRefine((m, ctx) => {
     if (!placeholdersOk(m.subject)) ctx.addIssue({ code: 'custom', path: ['subject'], message: placeholderMessage(m.subject) });
     if (!placeholdersOk(m.body)) ctx.addIssue({ code: 'custom', path: ['body'], message: placeholderMessage(m.body) });
     if (m.kind === 'balance' && !m.body.includes('{balance}')) {
       ctx.addIssue({ code: 'custom', path: ['body'], message: 'Keep {balance} in the message: it is where each customer\'s amount goes' });
     }
+    if (m.kind === 'monthly' && !m.body.includes('{breakdown}')) {
+      ctx.addIssue({ code: 'custom', path: ['body'], message: 'Keep {breakdown} in the message: it is where each customer\'s bills and payments go' });
+    }
   });
 
 r.get('/templates', requirePerm('customer_messages', 'view'), h(async (req, res) => {
-  ok(res, { templates: TEMPLATES, placeholders: PLACEHOLDERS, idleDayChoices: IDLE_DAY_CHOICES, today: localDay() });
+  // the last 12 months, this one first
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(`${thisMonth()}-01T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - i);
+    return d.toISOString().slice(0, 7);
+  });
+  ok(res, { templates: TEMPLATES, placeholders: PLACEHOLDERS, idleDayChoices: IDLE_DAY_CHOICES, today: localDay(), months });
 }));
 
 // Every active customer, and whether this message would go to them (and why not).

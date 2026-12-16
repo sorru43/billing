@@ -165,6 +165,68 @@ describe('sending (REQ-21.01, REQ-21.04, REQ-21.05)', () => {
   });
 });
 
+describe('the monthly breakdown (REQ-21.08)', () => {
+  const lastMonth = () => {
+    const d = new Date(`${today().slice(0, 7)}-01T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - 1);
+    return d.toISOString().slice(0, 7);
+  };
+  const pay = async (c, amount, paymentDate) =>
+    expectStatus(await admin.post(`/customers/${c.id}/payments`, { amount, paymentMethod: 'cash', paymentDate }), 200, 'payment');
+  const monthly = { subject: 'Your {month} statement', body: 'Hello {name},\n\n{breakdown}' };
+
+  test("the client's example: each bill and each payment of the month, by day, and the total owed", async () => {
+    const m = lastMonth();
+    const c = await customer();
+    const day = (d) => `${m}-${String(d).padStart(2, '0')}`;
+    await bill(c, 200, day(2));
+    await bill(c, 100, day(3));
+    await pay(c, 150, day(4));
+    for (const [d, amount] of [[5, 30], [6, 30], [7, 20], [8, 30]]) await bill(c, amount, day(d));
+    await pay(c, 50, day(9));
+    await bill(c, 30, day(10));
+    await bill(c, 30, day(11));
+    await pay(c, 20, day(12));
+    const st = row(await recipients({ kind: 'monthly', month: m }), c).statement;
+    assert.deepEqual([st.before, st.bills, st.received, st.total], [0, 470, 220, 250]);
+    assert.deepEqual(st.lines.map((l) => l.bill || -l.received), [200, 100, -150, 30, 30, 20, 30, -50, 30, 30, -20]);
+
+    expectStatus(await admin.post('/customer-messages', { kind: 'monthly', month: m, customerIds: [c.id], ...monthly }), 201);
+    const [mail] = await until(() => mailsTo(c.email).length && mailsTo(c.email), 'the email');
+    const name = new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    assert.equal(mail.subject, `Your ${name} statement`);
+    assert.match(mail.text, /Date\s+Bills\s+Received/);
+    assert.match(mail.text, new RegExp(`${dayText(day(4))}\\s+\\$150\\.00`));
+    assert.match(mail.text, /This month\s+\$470\.00\s+\$220\.00/);
+    assert.match(mail.text, /Total owed: \$250\.00/);
+    assert.match(mail.raw, /<table/, 'the html part has the table');
+  });
+
+  test('what was owed before the month comes first, and what happened after it is not in the total', async () => {
+    const m = lastMonth();
+    const c = await customer();
+    await bill(c, 40, daysAgo(70));
+    await bill(c, 100, `${m}-15`);
+    await pay(c, 60, `${m}-20`);
+    await bill(c, 25, today());
+    await pay(c, 10, today());
+    const st = row(await recipients({ kind: 'monthly', month: m }), c).statement;
+    assert.deepEqual([st.before, st.bills, st.received, st.total], [40, 100, 60, 80]);
+    const now = row(await recipients({ kind: 'monthly' }), c).statement;
+    assert.equal(now.total, 95, 'this month ends at what is owed now');
+  });
+
+  test('a customer with nothing that month and nothing owed does not get one; a later month or no {breakdown} is refused', async () => {
+    const c = await customer();
+    assert.equal(row(await recipients({ kind: 'monthly', month: lastMonth() }), c).reason, 'Nothing that month and owes nothing');
+    const next = new Date(`${today().slice(0, 7)}-01T00:00:00Z`);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    assert.equal((await admin.get('/customer-messages/recipients', { kind: 'monthly', month: next.toISOString().slice(0, 7) })).status, 422);
+    const r = await admin.post('/customer-messages', { kind: 'monthly', all: true, subject: 'x', body: 'Hello {name}' });
+    assert.match(r.body.errors.body, /Keep \{breakdown\} in the message/);
+  });
+});
+
 describe('what was sent (REQ-21.06)', () => {
   test('each send is listed with its counts, and its customers with where each email went', async () => {
     const c = await customer();

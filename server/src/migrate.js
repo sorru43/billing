@@ -1247,6 +1247,11 @@ CREATE TABLE IF NOT EXISTS customer_messages (
 );
 CREATE INDEX IF NOT EXISTS customer_messages_batch_idx ON customer_messages(batch_id);
 CREATE INDEX IF NOT EXISTS customer_messages_due_idx ON customer_messages(send_after) WHERE status = 'pending';
+-- A monthly breakdown (REQ-21.08) carries its table as HTML; the body is its plain-text copy.
+ALTER TABLE customer_messages ADD COLUMN IF NOT EXISTS html text NOT NULL DEFAULT '';
+ALTER TABLE customer_message_batches ADD COLUMN IF NOT EXISTS month text;
+ALTER TABLE customer_message_batches DROP CONSTRAINT IF EXISTS customer_message_batches_kind_check;
+ALTER TABLE customer_message_batches ADD CONSTRAINT customer_message_batches_kind_check CHECK (kind IN ('balance', 'come_back', 'monthly'));
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the
