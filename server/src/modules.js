@@ -14,6 +14,8 @@ export const MODULE_GROUPS = [
     children: [
       { slug: 'products', moduleName: 'Products' },
       { slug: 'customers', moduleName: 'Customers' },
+      // REQ-21: email all customers, or the ones ticked, what they owe or that it has been a while. No existing role has it.
+      { slug: 'customer_messages', moduleName: 'Customer Messages', actions: ['view', 'create'], note: 'View: the page and what was sent. Create: send.' },
       // Without it, staff search invoices and customers instead of seeing the lists (REQ-14.01).
       { slug: 'full_lists', moduleName: 'See full invoice and customer lists', actions: ['view'], note: 'Without it the Invoices and Customers pages are search only, and the customer list has no Invoices Total / Paid.' },
       // REQ-11.10: cost, the minimum selling price and cost values.
@@ -132,7 +134,7 @@ export const ACTIONS = ['view', 'create', 'edit', 'delete'];
 export const MONEY_MODULES = [
   'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_prices', 'payment_history', 'payment_clearance',
   'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff', 'staff_attendance',
-  'sell_below_minimum', 'product_cost', 'dashboard_money',
+  'sell_below_minimum', 'product_cost', 'dashboard_money', 'customer_messages',
   'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',
 ];
 export const NO_MONEY = "A Location Manager doesn't see billing or money; ask office staff";

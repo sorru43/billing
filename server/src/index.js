@@ -44,6 +44,8 @@ import stockRoutes from './routes/stock.js';
 import inventoryRoutes from './routes/inventory.js';
 import { stockMismatches } from './stock.js';
 import { startBalanceEmailJob } from './balanceEmail.js';
+import { startCustomerMessageJob } from './customerMessages.js';
+import customerMessageRoutes from './routes/customerMessages.js';
 import { query } from './db.js';
 
 const app = express();
@@ -90,6 +92,7 @@ api.use('/matrices', matrixRoutes);
 api.use('/categories', categoryRoutes);
 api.use('/brands', brandRoutes);
 api.use('/customers', customerRoutes);
+api.use('/customer-messages', noMoney, customerMessageRoutes);
 api.use('/invoices', invoiceRoutes);
 api.use('/rule-approvals', ruleApprovalRoutes);
 api.use('/price-approvals', priceApprovalRoutes);
@@ -162,4 +165,6 @@ app.listen(config.port, '127.0.0.1', () => {
   setInterval(checkStock, 24 * 60 * 60 * 1000).unref();
   // Customer balance emails go out a short while after the change that caused them.
   startBalanceEmailJob();
+  // Emails sent from Customer Messages go out a few at a time.
+  startCustomerMessageJob();
 });
