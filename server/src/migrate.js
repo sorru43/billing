@@ -1214,6 +1214,44 @@ CREATE TABLE IF NOT EXISTS staff_day_corrections (
   FOREIGN KEY (staff_id, work_day) REFERENCES staff_days(staff_id, work_day) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS staff_day_corrections_day_idx ON staff_day_corrections(staff_id, work_day);
+
+-- 2026-12-17: Customer Messages (REQ-21). An email sent by hand to many customers at once: what they owe,
+-- or that it has been a while since they last bought. Each customer's email is written out when it is
+-- queued (the amounts as they were then) and a job sends them a few at a time (customerMessages.js).
+CREATE TABLE IF NOT EXISTS customer_message_batches (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind        text NOT NULL CHECK (kind IN ('balance', 'come_back')),
+  subject     text NOT NULL,
+  body        text NOT NULL,
+  as_of       date,
+  idle_days   int,
+  created_by  uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS customer_messages (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  batch_id    uuid NOT NULL REFERENCES customer_message_batches(id) ON DELETE CASCADE,
+  customer_id uuid REFERENCES customers(id) ON DELETE SET NULL,
+  customer_name text NOT NULL,
+  recipient   text NOT NULL,               -- the customer's own address
+  sent_to     text NOT NULL DEFAULT '',    -- where it went (CUSTOMER_EMAIL_TO on the demo and staging)
+  subject     text NOT NULL,
+  body        text NOT NULL,
+  status      text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed')),
+  send_after  timestamptz NOT NULL DEFAULT now(),
+  attempts    int NOT NULL DEFAULT 0,
+  claimed_at  timestamptz,
+  last_error  text NOT NULL DEFAULT '',
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  sent_at     timestamptz
+);
+CREATE INDEX IF NOT EXISTS customer_messages_batch_idx ON customer_messages(batch_id);
+CREATE INDEX IF NOT EXISTS customer_messages_due_idx ON customer_messages(send_after) WHERE status = 'pending';
+-- A monthly breakdown (REQ-21.08) carries its table as HTML; the body is its plain-text copy.
+ALTER TABLE customer_messages ADD COLUMN IF NOT EXISTS html text NOT NULL DEFAULT '';
+ALTER TABLE customer_message_batches ADD COLUMN IF NOT EXISTS month text;
+ALTER TABLE customer_message_batches DROP CONSTRAINT IF EXISTS customer_message_batches_kind_check;
+ALTER TABLE customer_message_batches ADD CONSTRAINT customer_message_batches_kind_check CHECK (kind IN ('balance', 'come_back', 'monthly'));
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

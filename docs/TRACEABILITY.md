@@ -317,6 +317,14 @@ Added on the owner's instruction of 2026-12-05. Tests are in `api/invoice-cancel
 | REQ-19.12 | Done | `balanceEmail.js` balanceOnlyEmail, `routes/invoices.js` GET/POST /:id/email, `routes/quotations.js` GET/POST /:id/email, `pages/EmailInvoiceModal.jsx` | api/customer-email-content "the Email button follows \"What the email sends\"" (4 tests); ui/balance-email "Email on an invoice with Balance only says the balance goes, not the PDF" |
 | REQ-20.01 | Done | text across `web/src` and `server/src` (screens, `pdf.js`, `reminders.js`, `routes/reports.js`, messages) | the API and UI suites that read these texts (payment-clearance, pending-payments, vendor cheques, reports) |
 | REQ-20.02 | Done | `pages/InvoiceCreate.jsx`, `pages/Login.jsx`, `components/ui.jsx` DateInput | ui/balance-email "the login and the bill offer nothing the browser saved; Remember me starts unticked" |
+| REQ-21.01 | Done | `customerMessages.js` queueMessages, `routes/customerMessages.js` POST /, `pages/CustomerMessages.jsx` | api/customer-messages "to all: …", "to the ones ticked: …"; ui/customer-messages "unpaid balance to the ticked customer, …" |
+| REQ-21.02 | Done | `customerMessages.js` recipients | api/customer-messages "who an unpaid balance message is for" (3 tests) |
+| REQ-21.03 | Done | `customerMessages.js` recipients | api/customer-messages "a customer whose last bill is older than the days chosen gets it; …", "\"it has been a while\" fills in the day of the last purchase"; ui/customer-messages "\"It's been a while\" lists who …" |
+| REQ-21.04 | Done | `customerMessages.js` compose, unknownPlaceholders, `routes/customerMessages.js` messageSchema, POST /preview | api/customer-messages "the preview is the email the first customer gets", "a text with a placeholder that does not exist, …" |
+| REQ-21.05 | Done | `customerMessages.js` recipients, sendDueCustomerMessages, startCustomerMessageJob | api/customer-messages "a customer who owes gets it; …", "a send the mail server refuses waits and is tried again" |
+| REQ-21.06 | Done | `customerMessages.js` batches, batchMessages, `pages/CustomerMessages.jsx` BatchModal | api/customer-messages "each send is listed with its counts, …"; ui/customer-messages |
+| REQ-21.08 | Done | `customerMessages.js` linesFrom, statement, breakdownText, breakdownHtml, `routes/customerMessages.js` month, `pages/CustomerMessages.jsx` | api/customer-messages "the monthly breakdown" (3 tests, one the client's example); ui/customer-messages "Monthly breakdown shows each customer's month as a table, …" |
+| REQ-21.07 | Done | `modules.js` customer_messages (and MONEY_MODULES), `index.js` noMoney | api/customer-messages "no role has it until given; …"; ui/customer-messages "staff without it …" |
 
 ## Differences from the plan's wording
 

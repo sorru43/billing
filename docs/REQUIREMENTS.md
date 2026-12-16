@@ -344,6 +344,21 @@ Source: client feedback point 11 (11a–11f).
 | REQ-20.01 | Every screen, PDF, email, report and message says "check", not "cheque" (US spelling). Stored values, links and the French texts stay as they are. | M |
 | REQ-20.02 | The browser offers nothing saved on a bill or a quotation (customer name, phone, address, email, notes) or on the login page (email and password); "Remember me" starts unticked, so a login lasts the working day unless ticked. | M |
 
+## 21. Customer Messages
+
+Asked for by the client on 17 December: "Send Email / messages to all customers or selected customers", with the choice of "unpaid balance as of date" or a message that it has "been long time since purchased with us".
+
+| ID | Requirement | Priority |
+|---|---|---|
+| REQ-21.01 | A Customer Messages page sends an email to every customer the message applies to, or only to the customers ticked. Each customer gets their own email. | M |
+| REQ-21.02 | "Unpaid balance": each customer's amount still unpaid on bills dated up to a chosen day (today by default, never later), counted as the balance email counts it (checks waiting to clear count as paid). A customer who owes nothing on those bills does not get it. | M |
+| REQ-21.03 | "It's been a while": customers whose last bill is older than the days chosen (30, 60, 90, 180 or 365) get it, with the day of that bill. Customers who bought since, or never bought, do not. | M |
+| REQ-21.04 | The subject and the text can be changed before sending; {name}, {company}, {balance}, {date} and {last_purchase} are filled in for each customer. An unknown placeholder is refused, and an unpaid balance message must keep {balance}. A preview shows what the first customer gets. | M |
+| REQ-21.05 | A customer with no email address, or turned off for emails on their record, gets nothing, and the page says why. The emails go out a few at a time; one the mail server refuses is tried again twice. | M |
+| REQ-21.06 | The page lists each send (when, who sent it, the message, how many customers, sent / waiting / not sent) and, for each one, every customer's email with its status. | M |
+| REQ-21.08 | "Monthly breakdown": for a chosen month (this one or the 11 before), each customer's bills and what was received, by day, with the month's totals, what was owed from before the month, and the total owed at its end, as in the client's example (bills 200, 100, … ; received 150, 50, 20; total owed 250). A customer with nothing that month and nothing owed does not get it; the message must keep {breakdown}. Asked for by the client on 17 December. | M |
+| REQ-21.07 | A permission of its own, "Customer Messages": view (the page and what was sent) and create (send). No existing role has it; a Location Manager never does. | M |
+
 ## Open questions
 
 From the plan, still to confirm with the client:
@@ -378,3 +393,4 @@ From the plan, still to confirm with the client:
 | 2026-12-08 | REQ-1.03 reworded: Deposited is now a status of its own between Pending and Cleared (REQ-13.05), where it was a date noted on a pending cheque. REQ-1.19 and open question 1 marked answered by REQ-13.04. |
 | 2026-12-08 | REQ-15.02 wording: the reason and note are needed on a count that changes the stock; a count that matches it writes nothing. REQ-8.13: an adjustment is now a typed count (REQ-15.01), no longer a signed change. |
 | 2026-12-15 | Client changes of 15 December: REQ-19.08 widened (right away, 30 seconds), REQ-19.12 and section 20 added. |
+| 2026-12-17 | Section 21 added: Customer Messages, from the client's request of 17 December. |
