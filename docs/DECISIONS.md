@@ -188,6 +188,22 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **The sender.** `email.senderGmail` and `email.senderPasswordEnc` (AES-256-GCM with SETTINGS_ENC_KEY, secrets.js) make emails go through smtp.gmail.com:465 as that address; without them the server's SMTP_* stay in use. The login is checked with Gmail before saving (nothing is sent); the password is 16 letters (spaces dropped), never sent back, and a blank one keeps the saved password for the same address. A password that no longer decrypts (another SETTINGS_ENC_KEY) falls back to the server's account. POST /email/test sends one short email from the account in use. Only Gmail is offered because that is the account the owner gave; GMAIL_SMTP_* exist only for tests. Rejected: any SMTP host in Settings, more to get wrong for no account anyone asked for.
 
+## 2026-12-17 · Customer Messages (REQ-21)
+
+**Why.** The client asked for a section to email all customers or the ones they pick: either the unpaid balance as of a date, or a message to customers who have not bought for a long time.
+
+**Email only.** "Messages" could also mean SMS or WhatsApp. The app has no SMS or WhatsApp provider, and either needs an account with one (Twilio, the WhatsApp Business API) and a cost per message. Email goes through the account already set up in Settings → Email. Rejected for now: SMS and WhatsApp, to be added on the client's word with a provider.
+
+**"Balance as of a date"** is what is still unpaid today on the bills dated up to that day, less the customer's credit and less checks waiting to clear, the same count as the balance email (REQ-19.03). A balance "as it stood" on a past day would need every payment, return and archived invoice replayed to that day; the client's use is collecting on older bills, which this answers. The date cannot be later than today.
+
+**"It's been a while"** reads the last bill from the sales records, which stay after a paid invoice is archived and deleted, so a customer whose invoices were archived is not taken for one who never bought. A customer who never bought does not get it: there is no "last time" to speak of.
+
+**Who gets nothing.** A customer with no address, or turned off for emails on their record (REQ-19.06), is left out and shown with the reason. The switch on the record says "automatic emails", but a customer who asked for no emails would not expect a message sent to everyone either.
+
+**Written out when sent.** Each customer's email is written when Send is pressed, so what goes is what the preview showed, and the list keeps it. A job sends 10 at a time every 5 seconds: Gmail and most mail servers refuse a burst, and a send to hundreds still finishes in minutes. A refused email is tried again after 5 and 30 minutes, then marked not sent; one the mail server may have taken without confirming is not sent again, as with the balance email. `CUSTOMER_EMAIL_TO` redirects these too, so the demo and staging never email a real customer.
+
+**Who may.** A permission row of its own (view / create), on no existing role, and kept from a Location Manager with the other money rows, since the page shows what customers owe.
+
 ## 2026-12-15 · Client changes of 15 December: check, the wait, the Email button, nothing saved (REQ-19.08, 19.12, 20.01, 20.02)
 
 **Why.** The client asked to say "check" instead of "cheque", to send the balance email right away or in under a minute, to have the Email button on an invoice or quote send the balance when Settings is on Balance only, and for nothing typed on a bill or at the login to be offered again by the browser.
