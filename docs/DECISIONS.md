@@ -202,6 +202,8 @@ Changing stock by hand stays on Stock adjustments create, and cheque statuses fo
 
 **Written out when sent.** Each customer's email is written when Send is pressed, so what goes is what the preview showed, and the list keeps it. A job sends 10 at a time every 5 seconds: Gmail and most mail servers refuse a burst, and a send to hundreds still finishes in minutes. A refused email is tried again after 5 and 30 minutes, then marked not sent; one the mail server may have taken without confirming is not sent again, as with the balance email. `CUSTOMER_EMAIL_TO` redirects these too, so the demo and staging never email a real customer.
 
+**Monthly breakdown (REQ-21.08).** The lines are the month's bills (from the sales records, so archived invoices still count, and charges such as a bounced check's fee) and what came in (payments, a check waiting to clear included, and credit for returned goods). Refunds paid back are left out: they change no balance. What was owed before the month is worked back from what is owed now: less every bill since the month began, plus everything received since. That way the opening line, the month's lines and the total always add up, also for a past month with payments after it. The email carries the breakdown as a table (HTML) with a lined-up plain-text copy. Invoice numbers are not shown, as in the client's example and the Balance only choice for emails.
+
 **Who may.** A permission row of its own (view / create), on no existing role, and kept from a Location Manager with the other money rows, since the page shows what customers owe.
 
 ## 2026-12-15 · Client changes of 15 December: check, the wait, the Email button, nothing saved (REQ-19.08, 19.12, 20.01, 20.02)

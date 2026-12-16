@@ -356,6 +356,7 @@ Asked for by the client on 17 December: "Send Email / messages to all customers 
 | REQ-21.04 | The subject and the text can be changed before sending; {name}, {company}, {balance}, {date} and {last_purchase} are filled in for each customer. An unknown placeholder is refused, and an unpaid balance message must keep {balance}. A preview shows what the first customer gets. | M |
 | REQ-21.05 | A customer with no email address, or turned off for emails on their record, gets nothing, and the page says why. The emails go out a few at a time; one the mail server refuses is tried again twice. | M |
 | REQ-21.06 | The page lists each send (when, who sent it, the message, how many customers, sent / waiting / not sent) and, for each one, every customer's email with its status. | M |
+| REQ-21.08 | "Monthly breakdown": for a chosen month (this one or the 11 before), each customer's bills and what was received, by day, with the month's totals, what was owed from before the month, and the total owed at its end, as in the client's example (bills 200, 100, … ; received 150, 50, 20; total owed 250). A customer with nothing that month and nothing owed does not get it; the message must keep {breakdown}. Asked for by the client on 17 December. | M |
 | REQ-21.07 | A permission of its own, "Customer Messages": view (the page and what was sent) and create (send). No existing role has it; a Location Manager never does. | M |
 
 ## Open questions
