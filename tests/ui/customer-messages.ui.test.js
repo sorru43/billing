@@ -133,3 +133,27 @@ test('Customer Messages: staff without it do not see it in the menu; view only c
     await q.context().close();
   }
 });
+
+test('Customer Messages: Monthly breakdown shows each customer\'s month as a table, with the total owed', async () => {
+  await page.goto(`${srv.url}/admin/customer-messages`);
+  await page.getByTestId('message-who').getByText(/All customers it applies to \(\d+\)/).waitFor();
+  await page.getByText('Monthly breakdown').click();
+  assert.equal(await page.locator('#message-subject').inputValue(), 'Your {month} statement from {company}');
+  await page.getByTestId('message-who').getByText('Only the customers I tick').click();
+  await page.getByRole('checkbox', { name: 'Ava Owes' }).check();
+  const preview = page.getByTestId('message-preview');
+  await preview.locator('table').waitFor();
+  const table = await preview.locator('table').innerText();
+  assert.match(table, /Date\s+Bills\s+Received/);
+  assert.match(table, /This month\s+\$120\.00\s+\$0\.00/);
+  assert.match(await preview.innerText(), /Total owed \$120\.00/);
+  await shot(page, 'customer-messages-03-monthly');
+  const before = box.mails.length;
+  await page.getByRole('button', { name: 'Send to 1 customer' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Send' }).click();
+  await toast(page, /1 email on the way/);
+  await page.waitForFunction(() => document.querySelector('[data-testid="message-history"] tbody tr')?.innerText.includes('Monthly breakdown'));
+  for (const end = Date.now() + 20000; box.mails.length === before && Date.now() < end;) await page.waitForTimeout(200);
+  assert.match(box.mails.at(-1), /<table/);
+  noProblems();
+});

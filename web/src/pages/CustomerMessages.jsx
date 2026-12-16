@@ -26,6 +26,7 @@ export default function CustomerMessages() {
   const [kind, setKind] = useState('balance');
   const [asOf, setAsOf] = useState('');
   const [idleDays, setIdleDays] = useState(60);
+  const [month, setMonth] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [errors, setErrors] = useState({});
@@ -45,6 +46,7 @@ export default function CustomerMessages() {
     api.get('/customer-messages/templates').then((r) => {
       setSetup(r.data);
       setAsOf(r.data.today);
+      setMonth(r.data.months[0]);
       setSubject(r.data.templates.balance.subject);
       setBody(r.data.templates.balance.body);
     }).catch((e) => toast.error(e.message));
@@ -63,7 +65,11 @@ export default function CustomerMessages() {
     return () => clearInterval(timer);
   }, [waiting]);
 
-  const who = useMemo(() => (kind === 'balance' ? { kind, asOf } : { kind, idleDays }), [kind, asOf, idleDays]);
+  const who = useMemo(() => {
+    if (kind === 'balance') return { kind, asOf };
+    if (kind === 'monthly') return { kind, month };
+    return { kind, idleDays };
+  }, [kind, asOf, idleDays, month]);
   useEffect(() => {
     if (!setup || (kind === 'balance' && !asOf)) return;
     setList(null);
@@ -149,10 +155,11 @@ export default function CustomerMessages() {
 
       <section className={card} data-testid="message-kind">
         <h2 className="font-semibold text-gray-900">1. What to send</h2>
-        <div className="grid md:grid-cols-2 gap-3">
+        <div className="grid md:grid-cols-3 gap-3">
           {[
             ['balance', 'Unpaid balance', 'What each customer still owes on bills up to a date.'],
             ['come_back', "It's been a while", "To customers who haven't bought for some time."],
+            ['monthly', 'Monthly breakdown', "A month's bills and payments, line by line, and the total owed."],
           ].map(([k, title, help]) => (
             <label key={k} className={`border rounded-lg p-3 cursor-pointer ${kind === k ? 'border-purple-600 bg-purple-50' : 'border-gray-200'}`}>
               <input type="radio" name="message-kind" value={k} checked={kind === k} onChange={() => chooseKind(k)} className="mr-2 accent-purple-600" />
@@ -161,7 +168,19 @@ export default function CustomerMessages() {
             </label>
           ))}
         </div>
-        {kind === 'balance' ? (
+        {kind === 'monthly' && (
+          <div className="max-w-xs">
+            <Field label="Month" htmlFor="month" error={errors.month}>
+              <select id="month" value={month} onChange={(e) => setMonth(e.target.value)} className={inputCls}>
+                {setup.months.map((m) => (
+                  <option key={m} value={m}>{new Date(`${m}-01T00:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</option>
+                ))}
+              </select>
+            </Field>
+            <p className="text-xs text-gray-500 mt-1">Checks waiting to clear count as received. The total owed is at the end of the month.</p>
+          </div>
+        )}
+        {kind === 'monthly' ? null : kind === 'balance' ? (
           <div className="max-w-xs">
             <Field label="Balance as of" htmlFor="as-of" error={errors.asOf}>
               <DateInput id="as-of" value={asOf} max={setup.today} onChange={setAsOf} />
@@ -216,7 +235,7 @@ export default function CustomerMessages() {
                 </th>
                 <th className={th}>Customer</th>
                 <th className={th}>Email</th>
-                <th className={th}>{kind === 'balance' ? 'Owes' : 'Last purchase'}</th>
+                <th className={th}>{kind === 'come_back' ? 'Last purchase' : 'Owes'}</th>
                 <th className={th}>Note</th>
               </tr>
             </thead>
@@ -236,7 +255,7 @@ export default function CustomerMessages() {
                   </td>
                   <td className={`${td} text-gray-900 font-medium`}>{c.name}</td>
                   <td className={td}>{c.email || '-'}</td>
-                  <td className={td}>{kind === 'balance' ? money(c.balance) : formatDate(c.lastPurchase)}</td>
+                  <td className={td}>{kind === 'come_back' ? formatDate(c.lastPurchase) : money(c.balance)}</td>
                   <td className={td}>{c.reason}</td>
                 </tr>
               ))}
@@ -280,7 +299,8 @@ export default function CustomerMessages() {
               <>
                 <p className="text-gray-600">To: {preview.customer.name} &lt;{preview.customer.email}&gt;</p>
                 <p className="text-gray-900 font-semibold my-2">{preview.subject}</p>
-                <p className="whitespace-pre-wrap text-gray-800">{preview.text}</p>
+                {/* written and escaped by the server (customerMessages.js compose) */}
+                <div className="text-gray-800" dangerouslySetInnerHTML={{ __html: preview.html }} />
               </>
             )}
           </div>
@@ -323,7 +343,9 @@ export default function CustomerMessages() {
                   <td className={`${td} text-gray-900`}>
                     {b.subject}
                     <span className="block text-xs text-gray-500">
-                      {b.kind === 'balance' ? `Unpaid balance as of ${formatDate(b.asOf)}` : `Not bought for ${b.idleDays} days`}
+                      {b.kind === 'balance' && `Unpaid balance as of ${formatDate(b.asOf)}`}
+                      {b.kind === 'come_back' && `Not bought for ${b.idleDays} days`}
+                      {b.kind === 'monthly' && `Monthly breakdown, ${b.monthName}`}
                     </span>
                   </td>
                   <td className={td}>{b.sentBy || '-'}</td>
@@ -393,7 +415,9 @@ function BatchModal({ batch, onClose }) {
           {reading && (
             <div className="border border-gray-200 rounded-lg p-3 bg-gray-50 text-sm">
               <p className="text-gray-900 font-semibold mb-2">{reading.subject}</p>
-              <p className="whitespace-pre-wrap text-gray-800">{reading.body}</p>
+              {reading.html
+                ? <div className="text-gray-800" dangerouslySetInnerHTML={{ __html: reading.html }} />
+                : <p className="whitespace-pre-wrap text-gray-800">{reading.body}</p>}
             </div>
           )}
         </div>
