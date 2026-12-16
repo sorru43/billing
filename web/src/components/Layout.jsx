@@ -1,7 +1,7 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Mail, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, Logo } from '../auth.jsx';
@@ -26,6 +26,7 @@ const MENU = [
     ],
   },
   { type: 'link', to: '/admin/customers', icon: <Contact size={16} />, key: 'nav.customers', title: 'Customers', slug: 'customers' },
+  { type: 'link', to: '/admin/customer-messages', icon: <Mail size={16} />, key: 'nav.customer_messages', title: 'Customer Messages', slug: 'customer_messages' },
   {
     type: 'link',
     to: '/admin/invoices',

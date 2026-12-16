@@ -51,6 +51,7 @@ import Users from './pages/Users.jsx';
 import Reports from './pages/Reports.jsx';
 import PriceApprovals from './pages/PriceApprovals.jsx';
 import ImportExport from './pages/ImportExport.jsx';
+import CustomerMessages from './pages/CustomerMessages.jsx';
 import { CompanySettings, Profile } from './pages/Settings.jsx';
 
 function RequireAuth({ children }) {
@@ -151,6 +152,7 @@ export default function App() {
               <Route path="brands" element={g('categories', <Brands />)} />
               <Route path="customers" element={g('customers', <Customers />)} />
               <Route path="customers/:id" element={g('customers', <CustomerView />)} />
+              <Route path="customer-messages" element={g('customer_messages', <CustomerMessages />)} />
               <Route path="vendors" element={g('receiving', <Vendors />)} />
               <Route path="vendors/:id" element={g('receiving', <VendorView />)} />
               <Route path="purchase-orders" element={g('receiving', <PurchaseOrders />)} />
