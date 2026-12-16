@@ -95,7 +95,9 @@ function LowStockModal({ isOpen, onClose, onAdd, deliverTo }) {
   const belowDebounced = useDebounced(below, 300);
 
   useEffect(() => {
-    if (!isOpen) return;
+    // closed, the list is dropped: opened again (for another delivery location, say) it shows Loading, not
+    // the last list for a moment before the new one replaces it
+    if (!isOpen) return setItems(null);
     setQty({});
     setSeen({});
     api.get('/categories/options').then((r) => setCategories(r.data)).catch(() => {});
