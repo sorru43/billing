@@ -290,7 +290,8 @@ export const translations = {
     // Login
     'login.welcome': 'Welcome Back',
     'login.signin_desc': 'Sign in to access the dashboard',
-    'login.email': 'Username or Email',
+    'login.email': 'Employee code or email',
+    'home.no_pages': 'Your role has no pages yet. Ask your admin.',
     'login.password': 'Password',
     'login.remember': 'Remember me',
     'login.button': 'Login',
@@ -622,7 +623,8 @@ export const translations = {
     // Login
     'login.welcome': 'Bienvenue',
     'login.signin_desc': 'Connectez-vous pour accéder au tableau de bord',
-    'login.email': "Nom d'utilisateur ou email",
+    'login.email': 'Code employé ou email',
+    'home.no_pages': "Votre rôle n'a encore aucune page. Demandez à votre administrateur.",
     'login.password': 'Mot de passe',
     'login.remember': 'Se souvenir de moi',
     'login.button': 'Connexion',

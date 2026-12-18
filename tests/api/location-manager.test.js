@@ -155,12 +155,12 @@ describe('Create manager login', () => {
     assert.equal(short.status, 422);
     assert.match(short.body.errors.password, /at least 10/);
     const none = await admin.post(`/locations/${loc.id}/manager-login`, loginBody({ username: '' }));
-    assert.match(none.body.errors.username, /username .* or an email/);
+    assert.match(none.body.errors.username, /employee code or an email/);
     const first = loginBody();
     expectStatus(await admin.post(`/locations/${loc.id}/manager-login`, first), 201);
     const again = await admin.post(`/locations/${loc.id}/manager-login`, loginBody({ username: first.username }));
     assert.equal(again.status, 422);
-    assert.match(again.body.errors.username, /already has this username/);
+    assert.match(again.body.errors.username, /already has this employee code/);
 
     const locEditor = await fx.staff(admin, srv.url, { locations: { view: true, edit: true } });
     assert.equal((await locEditor.post(`/locations/${loc.id}/manager-login`, loginBody())).status, 403);
@@ -855,18 +855,20 @@ describe('staff tied to a location', () => {
     }
   });
 
-  test('staff who may edit users cannot change their own location or role', async () => {
+  test('staff who may edit users cannot change their own location, role or anything else of their own login', async () => {
     const self = await tied(shop, { users: { view: true, edit: true } });
     const me = (await srv.db.query(`SELECT id, first_name, last_name, username, email, phone, role_id FROM users WHERE username = $1`, [self.username])).rows[0];
     const body = (extra) => ({ firstName: me.first_name, lastName: me.last_name || '', username: me.username, email: me.email || '', phone: me.phone || '', roleId: me.role_id, status: true, ...extra });
     const moved = await self.put(`/users/${me.id}`, body({ locationId: wh1.id }));
     assert.equal(moved.status, 403);
-    assert.equal(moved.message, 'Ask an admin to change your own location or role');
+    assert.equal(moved.message, 'Ask your admin to change your name, login or password');
     assert.equal((await self.put(`/users/${me.id}`, body({ locationId: '' }))).status, 403, 'nor untie');
     const other = (await admin.get('/roles', { limit: 100 })).data.roles.find((r) => r.id !== me.role_id && r.roleName === 'Location Manager');
     assert.equal((await self.put(`/users/${me.id}`, body({ roleId: other.id }))).status, 403);
-    expectStatus(await self.put(`/users/${me.id}`, body({ firstName: 'Renamed', locationId: shop.id })), 200, 'the same location and role pass');
-    assert.equal((await srv.db.query(`SELECT location_id FROM users WHERE id = $1`, [me.id])).rows[0].location_id, shop.id);
+    expectStatus(await self.put(`/users/${me.id}`, body({ firstName: 'Renamed', locationId: shop.id })), 403, 'nor their own name');
+    const row = (await srv.db.query(`SELECT location_id, first_name FROM users WHERE id = $1`, [me.id])).rows[0];
+    assert.equal(row.location_id, shop.id);
+    assert.equal(row.first_name, me.first_name);
   });
 
   const sale = (prod, quantity) => ({
@@ -1084,7 +1086,8 @@ describe('staff tied to a location', () => {
       assert.equal(row.first_name, 'Near', 'the clerk is unchanged');
       assert.ok((await mgr.get('/roles/options')).data.every((x) => !x.assignable), 'no role to give');
       const me = (await mgr.get('/auth/me')).data.user;
-      expectStatus(await mgr.put(`/users/${me.id}`, { firstName: 'Own', username: me.username, roleId: me.roleId, status: true, locationId: shop.id }), 200, 'their own profile');
+      // nor their own: staff have no profile, an admin changes their name, login and password
+      expectStatus(await mgr.put(`/users/${me.id}`, { firstName: 'Own', username: me.username, roleId: me.roleId, status: true, locationId: shop.id }), 403, 'their own login');
     } finally {
       await mgr.restore();
     }
@@ -1791,7 +1794,7 @@ describe('staff tied to a location', () => {
       assert.equal(may(plain), true, 'a role they may give, though turned off');
       assert.equal(may(strong), false, 'stronger staff');
       assert.equal(may(mgr), false, 'the Location Manager');
-      assert.equal(may(clerk), true, 'themselves');
+      assert.equal(may(clerk), false, 'themselves: staff change no login of their own');
       assert.ok(expectStatus(await admin.get('/users', { limit: 100 }), 200).data.users.every((x) => x.mayChange === true), 'the admin may change anyone');
     } finally {
       await mgr.restore();

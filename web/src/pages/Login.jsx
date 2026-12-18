@@ -51,11 +51,11 @@ export default function Login() {
           <p className="text-sm text-gray-500 mt-1">{t('login.signin_desc', 'Sign in to access the dashboard')}</p>
         </div>
         {error && <div className="p-3 text-sm text-red-700 bg-red-100 border border-red-300 rounded-lg">{error}</div>}
-        {/* the shop asked that the browser offer no saved login: the email and password are typed every time */}
+        {/* the shop asked that the browser offer no saved login: the employee code (or email) and password are typed every time */}
         <form onSubmit={submit} className="space-y-4" autoComplete="off">
           <div>
             <label htmlFor="email" className="block text-sm font-medium text-gray-700">
-              {t('login.email', 'Email Address')}
+              {t('login.email', 'Employee code or email')}
             </label>
             <input id="email" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required className={`${input} mt-1`} />
           </div>

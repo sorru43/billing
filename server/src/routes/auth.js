@@ -30,7 +30,7 @@ const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);
 // "email" is the login name: an email, or a staff username / employee code (usernames have no "@",
 // so the two never clash). The field keeps its old name so older browser tabs still sign in.
 const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().min(1, 'Enter your username or email').max(200),
+  email: z.string().trim().toLowerCase().min(1, 'Enter your employee code or email').max(200),
   password: z.string().min(1).max(200),
   remember: z.boolean().optional(),
 });
@@ -78,12 +78,17 @@ r.get('/me', requireAuth, h(async (req, res) => {
   });
 }));
 
+// Staff have no profile: their name, email, employee code and password are set, and the password
+// reset, by an admin on the Users page (routes/users.js). Only the admin account changes its own here.
+const ownAccount = (req, res, next) =>
+  req.user.user_type === 1 ? next() : fail(res, 403, 'Ask your admin to change your name, login or password');
+
 const passwordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
   newPassword: z.string().min(10, 'Use at least 10 characters').max(200),
 });
 
-r.put('/password', requireAuth, h(async (req, res) => {
+r.put('/password', requireAuth, ownAccount, h(async (req, res) => {
   const body = validate(passwordSchema, req.body, res);
   if (!body) return;
   if (!(await bcrypt.compare(body.currentPassword, req.user.password_hash))) {
@@ -121,7 +126,7 @@ const profileSchema = z.object({
   phone: z.string().trim().max(30).default(''),
 });
 
-r.put('/profile', requireAuth, h(async (req, res) => {
+r.put('/profile', requireAuth, ownAccount, h(async (req, res) => {
   const body = validate(profileSchema, req.body, res);
   if (!body) return;
   const { rows } = await query(
@@ -137,7 +142,7 @@ const emailSchema = z.object({
 });
 
 // Change the login email. Needs the current password, like a password change.
-r.put('/email', requireAuth, h(async (req, res) => {
+r.put('/email', requireAuth, ownAccount, h(async (req, res) => {
   const body = validate(emailSchema, req.body, res);
   if (!body) return;
   if (!(await bcrypt.compare(body.currentPassword, req.user.password_hash))) {

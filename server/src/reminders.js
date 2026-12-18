@@ -58,12 +58,13 @@ export async function approvalTryNotices(req) {
   if (!rows.length) return [];
   const whose = (x) => (x.approver_id === req.user.id ? 'your' : `${x.approver_name || 'an approver'}'s`);
   const each = rows.map((x) => `${x.tries} at ${whose(x)} by ${x.staff_name || 'a staff member'}`);
-  // one entry on the bell however many staff tried; the admin goes to Users (where a PIN is replaced)
+  // one entry on the bell however many staff tried; the admin goes to Users (where a PIN is replaced),
+  // staff have no page of their own to go to
   return [{
     type: 'approval_tries',
     count: rows.length,
     text: `Wrong tries at an approval PIN or password in the last day: ${each.join('; ')}`,
-    link: isAdmin ? '/admin/users' : '/admin/settings/profile',
+    link: isAdmin ? '/admin/users' : '/admin',
   }];
 }
 
