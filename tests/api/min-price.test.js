@@ -444,7 +444,7 @@ describe('approval on the spot', () => {
     await guess('000004');
     const mine = await notice(target);
     assert.match(mine.text, /5 at your by Staff/);
-    assert.equal(mine.link, '/admin/settings/profile');
+    assert.equal(mine.link, '/admin');
     const seen = await notice(admin);
     assert.match(seen.text, /5 at Staff's by Staff/);
     assert.equal(seen.link, '/admin/users');
