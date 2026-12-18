@@ -133,7 +133,12 @@ r.get('/goods', requirePerm('inventory', 'view'), h(async (req, res) => {
   if (b.brand) f.add('p.brand_id = $?', b.brand);
   if (b.matrix) f.add('p.matrix_id = $?', b.matrix);
   if (b.barcode) f.add('p.barcode = ANY($?::text[])', barcodeVariants(b.barcode));
-  if (search) f.add('(p.name ILIKE $? OR p.barcode ILIKE $?)', likeEscape(search));
+  if (search) {
+    // a scanned code also matches its other UPC/EAN form
+    f.params.push(likeEscape(search), barcodeVariants(search));
+    const n = f.params.length;
+    f.conds.push(`(p.name ILIKE $${n - 1} OR p.barcode ILIKE $${n - 1} OR p.barcode = ANY($${n}::text[]))`);
+  }
   if (b.stock === 'low') f.conds.push('held.low');
   if (b.stock === 'out') f.conds.push('coalesce(held.qty, 0) <= 0');
   const from = `FROM products p ${HELD}`;

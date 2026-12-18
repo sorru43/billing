@@ -445,10 +445,15 @@ r.post('/rule-approvals', h(async (req, res) => {
   ok(res, { id: result.approval.id, status: result.approval.status }, 'Approval requested. An admin will see it now.', 201);
 }));
 
-r.get('/:id', requirePerm('invoices', 'view'), h(async (req, res) => {
+// A cashier who can make invoices but not view them reads their own new invoice only while its window
+// is open (the "Invoice saved" popup prints it from this, like the PDF route).
+r.get('/:id', viewOrCreate, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const { rows } = await query(`SELECT i.*, ${CANCEL_LEFT_SQL} FROM invoices i WHERE i.id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
+  if (!can(req, 'invoices', 'view') && !(await hasOpenWindow(rows[0].id, req.user.id))) {
+    return fail(res, 403, 'You do not have permission to do this');
+  }
   // No View on this status (Unpaid / Paid): only its own creator's open window lets them in.
   if (!canOnInvoice(req, rows[0].status, 'view') && !(await hasOpenWindow(rows[0].id, req.user.id))) {
     return fail(res, 403, noAccessMessage(rows[0].status));

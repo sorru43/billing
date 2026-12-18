@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { query, tx } from '../db.js';
 import { requirePerm, can, writesQuotes } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
+import { barcodeVariants } from '../barcodeLookup.js';
 import { variantName, MAX_VALUES, MAX_VARIANTS } from '../matrixGroups.js';
 import { LOWER_MARGIN_REFUSED, mayLowerMargin, lowersMargin, LOWER_COST_REFUSED, mayLowerCost, lowersCost } from '../minPrice.js';
 import { setStockAt, stockAt, receiveLocation, FORM_CHANGE_REFUSED, OPENING_BELOW_ZERO, unitsElsewhere, elsewhereMessage, onTheWayRefusal } from '../stock.js';
@@ -155,8 +156,12 @@ export async function loadMatrix(id, { locationId = null } = {}) {
 
 r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const { limit, page, offset, search } = paging(req);
-  const params = search ? [likeEscape(search)] : [];
-  const where = search ? `WHERE m.name ILIKE $1 OR c.name ILIKE $1 OR m.attr1_name ILIKE $1 OR m.attr2_name ILIKE $1` : '';
+  // A scanned variant barcode finds its matrix (12-digit UPC and 13-digit EAN forms are the same code).
+  const params = search ? [likeEscape(search), barcodeVariants(search)] : [];
+  const where = search
+    ? `WHERE m.name ILIKE $1 OR c.name ILIKE $1 OR m.attr1_name ILIKE $1 OR m.attr2_name ILIKE $1
+         OR EXISTS (SELECT 1 FROM products v WHERE v.matrix_id = m.id AND (v.barcode = ANY($2::text[]) OR v.barcode ILIKE $1 OR v.name ILIKE $1))`
+    : '';
   const total = (await query(`SELECT count(*)::int n FROM product_matrices m LEFT JOIN categories c ON c.id = m.category_id ${where}`, params)).rows[0].n;
   const scope = await stockScope(req);
   const qty = scope ? ownQtySql(`$${params.length + 1}`) : 'p.quantity';

@@ -81,7 +81,7 @@ export default function StockByLocation() {
           <FileSpreadsheet size={14} /> Export to Excel
         </a>
       </PageHeader>
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search name or barcode..." limit={list.limit} onLimit={list.setLimit}>
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search name or barcode..." scan limit={list.limit} onLimit={list.setLimit}>
         <div className="flex flex-wrap gap-2 md:contents" data-testid="stock-filters">
           {!own && select('location', 'Location', 'All locations', allLocations)}
           {select('category', 'Category', 'All categories', cats)}

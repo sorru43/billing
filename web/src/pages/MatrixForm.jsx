@@ -95,15 +95,33 @@ export default function MatrixForm() {
     api.get('/categories/options').then((r) => setCategories(r.data)).catch(() => {});
     api.get('/brands/options').then((r) => setBrands(r.data)).catch(() => {});
     if (!id) return;
-    api
-      .get(`/matrices/${id}`)
-      .then(({ data }) => {
-        setForm({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, data[k] ?? EMPTY[k]])), category_id: data.category_id || '', brand_id: data.brand_id || '' });
-        setVariants(Object.fromEntries(data.variants.map((v) => [keyOf(v.option1, v.option2), { ...v, low_stock_alert: v.low_stock_alert ?? '', include: true }])));
-      })
+    loadMatrix(id)
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  async function loadMatrix(matrixId) {
+    const { data } = await api.get(`/matrices/${matrixId}`);
+    setForm({ ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, data[k] ?? EMPTY[k]])), category_id: data.category_id || '', brand_id: data.brand_id || '' });
+    setVariants(Object.fromEntries(data.variants.map((v) => [keyOf(v.option1, v.option2), { ...v, low_stock_alert: v.low_stock_alert ?? '', include: true }])));
+  }
+
+  // Enter never saves the form: barcodes are scanned into the variant grid one after another, and a
+  // scanner ends each code with Enter. In the grid, Enter moves down to the same column of the next
+  // variant (so the next scan lands in the next barcode box); elsewhere it does nothing. Save is the button.
+  const enterMoves = (e) => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
+    e.preventDefault();
+    const cell = e.target.closest('td');
+    const nextRow = cell?.parentElement?.nextElementSibling;
+    if (!nextRow) return;
+    const target = nextRow.cells[cell.cellIndex]?.querySelector('input:not([type=checkbox]):not(:disabled)');
+    if (target) {
+      target.focus();
+      target.select?.();
+    }
+  };
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const two = Boolean(form.attr2_name.trim());
@@ -169,10 +187,16 @@ export default function MatrixForm() {
       }),
     });
     try {
-      if (id) await api.put(`/matrices/${id}`, body);
-      else await api.post('/matrices', body);
+      // Saving keeps this page open: an edit reloads the saved item (new variants get their ids),
+      // a new item opens as an edit of itself, so the next Save updates it instead of making another.
+      if (id) {
+        await api.put(`/matrices/${id}`, body);
+        await loadMatrix(id);
+      } else {
+        const { data } = await api.post('/matrices', body);
+        navigate(`/admin/matrix/edit/${data.id}`, { replace: true });
+      }
       toast.success(id ? 'Matrix item updated' : 'Matrix item created');
-      navigate('/admin/matrix');
     } catch (err) {
       setErrors(err.errors || {});
       toast.error(err.message);
@@ -236,7 +260,7 @@ export default function MatrixForm() {
       <p className="text-sm text-gray-500 mb-4">
         One item with variations (for example Flavor × Size). Each variant gets its own barcode and stock, and shows as a grid on invoices.
       </p>
-      <form onSubmit={submit} className="space-y-6">
+      <form onSubmit={submit} onKeyDown={enterMoves} className="space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Field label="Item Name" required htmlFor="name" error={errors.name}>
             <input id="name" required maxLength={150} value={form.name} onChange={set('name')} className={inputCls} placeholder="e.g. Vape Juice 60ml" />

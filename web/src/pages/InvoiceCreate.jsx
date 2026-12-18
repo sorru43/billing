@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare, CirclePlus, Clock, CreditCard, FileCheck, Landmark, Grid3x3, HelpCircle, Maximize2, Minimize2, Printer, Send, Smartphone, Trash2, XCircle } from 'lucide-react';
@@ -15,6 +16,8 @@ import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
 import { BelowMinimumPopup } from '../components/BelowMinimum.jsx';
 import { LicenceNote } from '../components/Licences.jsx';
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
+import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
+import PrintWatermark from '../components/Watermark.jsx';
 
 const LEVELS = [
   { value: 'selling', label: 'Selling Price', field: 'selling_price' },
@@ -131,7 +134,10 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
             const code = q.trim();
             const r = await api.get('/products/search', { q }).catch(() => null);
             const found = (r?.data || []).filter((p) => !hideMatrix || !p.isMatrix);
-            const exact = found.find((p) => p.barcode && p.barcode === code) || (found.length === 1 ? found[0] : null);
+            // A 12-digit UPC and its 13-digit EAN form (leading 0) are the same code.
+            const bare = (c) => String(c).replace(/^0+/, '');
+            const exact = found.find((p) => p.barcode && (p.barcode === code || (/^\d+$/.test(code) && bare(p.barcode) === bare(code))))
+              || (found.length === 1 ? found[0] : null);
             if (exact) pick(exact);
             else if (!found.length && /^[0-9]{6,14}$/.test(code)) {
               // Not a product: the barcode list may still know it. Users without scan access just get nothing.
@@ -817,10 +823,58 @@ export function InvoicePaymentModal({
 }
 
 // Shown to staff who can make invoices but not open the invoice list: print it here, then start the next one.
-// The PDF opens only while the creator's window on the invoice is open (it closes after printing).
+// Print opens the print window straight away, like a quotation's Print (not the PDF in a new tab): the
+// invoice is fetched while the creator's window on it is still open, then marked printed (that closes the
+// window for a cashier without "See past invoices"), then printed. The PDF link stays for saving a copy.
 function SavedInvoiceModal({ saved, money, onNext }) {
   const { t } = useI18n();
+  const { company } = useAuth();
+  const printSettings = usePrintSettings();
+  const [doc, setDoc] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setDoc(null), [saved]);
+
+  // Once the copy is on the page (and has measured itself), mark it printed and open the print window.
+  useEffect(() => {
+    if (!doc) return undefined;
+    let live = true;
+    const frame = requestAnimationFrame(() => requestAnimationFrame(async () => {
+      if (!live) return;
+      try {
+        await api.post(`/invoices/${doc.id}/printed`);
+      } catch (e) {
+        toast.error(e.message);
+        setBusy(false);
+        return;
+      }
+      document.body.classList.add('printing-doc');
+      const done = () => {
+        document.body.classList.remove('printing-doc');
+        window.removeEventListener('afterprint', done);
+        setBusy(false);
+      };
+      window.addEventListener('afterprint', done);
+      window.print();
+    }));
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [doc]);
+
   if (!saved) return null;
+
+  const print = async () => {
+    setBusy(true);
+    try {
+      const { data } = doc ? { data: doc } : await api.get(`/invoices/${saved.id}`);
+      setDoc({ ...data }); // a new object: printing again runs the effect again
+    } catch (e) {
+      toast.error(e.message);
+      setBusy(false);
+    }
+  };
+
   return (
     <Modal isOpen onClose={onNext} title={t('inv.saved_title', 'Invoice saved')} size="md">
       <div className="space-y-4 text-center">
@@ -835,14 +889,15 @@ function SavedInvoiceModal({ saved, money, onNext }) {
           {t('inv.saved_print_once', 'Print it now. After printing, an admin has to approve access to open it again.')}
         </p>
         <div className="flex flex-col sm:flex-row gap-2 justify-center">
-          <a
-            href={`/api/invoices/${saved.id}/pdf`}
-            target="_blank"
-            rel="noopener"
-            className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-purple-600 text-white font-semibold hover:bg-gray-950"
+          <button
+            type="button"
+            onClick={print}
+            disabled={busy}
+            autoFocus
+            className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-purple-600 text-white font-semibold hover:bg-gray-950 cursor-pointer disabled:opacity-70"
           >
-            <Printer size={16} /> {t('inv.print_pdf', 'Print / PDF')}
-          </a>
+            <Printer size={16} /> {t('inv.print', 'Print')}
+          </button>
           <button
             type="button"
             onClick={onNext}
@@ -851,7 +906,18 @@ function SavedInvoiceModal({ saved, money, onNext }) {
             <CirclePlus size={16} /> {t('inv.start_next', 'Start next invoice')}
           </button>
         </div>
+        <a href={`/api/invoices/${saved.id}/pdf`} target="_blank" rel="noopener" className="inline-block text-xs font-semibold text-purple-600 hover:underline">
+          {t('inv.open_pdf', 'Open as PDF')}
+        </a>
       </div>
+      {doc &&
+        createPortal(
+          <div className="print-doc">
+            <CompactInvoicePrint inv={doc} company={company} settings={printSettings} />
+            <PrintWatermark doc="invoice" />
+          </div>,
+          document.body,
+        )}
     </Modal>
   );
 }

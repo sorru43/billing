@@ -49,7 +49,7 @@ export default function Matrices() {
   return (
     <div className="space-y-4">
       <PageHeader title="Matrix Items" actionLabel={can('products', 'create') && 'New Matrix Item'} onAction={() => navigate('/admin/matrix/new')} />
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by name, category, attribute..." limit={list.limit} onLimit={list.setLimit} />
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search name, barcode, category..." scan limit={list.limit} onLimit={list.setLimit} />
       <Table headers={headers}>
         {!list.loading &&
           list.rows.map((m, i) => (
