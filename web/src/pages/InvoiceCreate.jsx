@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare, CirclePlus, Clock, CreditCard, FileCheck, Landmark, Grid3x3, HelpCircle, Maximize2, Minimize2, Printer, Send, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare, CirclePlus, Clock, CreditCard, FileCheck, Landmark, Grid3x3, HelpCircle, Maximize2, Minimize2, Printer, Send, Smartphone, Trash2, XCircle, Zap } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney, Logo } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
@@ -18,6 +18,7 @@ import { LicenceNote } from '../components/Licences.jsx';
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
 import PrintWatermark from '../components/Watermark.jsx';
+import FastInvoiceLayout from '../components/FastInvoice.jsx';
 
 const LEVELS = [
   { value: 'selling', label: 'Selling Price', field: 'selling_price' },
@@ -193,7 +194,8 @@ export function ProductPicker({ value, onPick, error, hideMatrix = false }) {
 }
 
 // Search saved customers and fill the Bill To block (and their default price level) in one click.
-function CustomerPicker({ onPick }) {
+// inputRef, className, placeholder: the Fast invoice page puts the box in its Bill To card (F2 focuses it).
+function CustomerPicker({ onPick, inputRef, className = 'relative sm:col-span-2', placeholder = 'Search saved customers by name, company, email or phone...' }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState([]);
@@ -213,10 +215,11 @@ function CustomerPicker({ onPick }) {
   }, []);
 
   return (
-    <div className="relative sm:col-span-2" ref={ref}>
+    <div className={className} ref={ref}>
       <input autoComplete="off"
+        ref={inputRef}
         className={smallCls}
-        placeholder="Search saved customers by name, company, email or phone..."
+        placeholder={placeholder}
         value={q}
         onFocus={() => setOpen(true)}
         onChange={(e) => (setQ(e.target.value), setOpen(true))}
@@ -826,7 +829,9 @@ export function InvoicePaymentModal({
 // Print opens the print window straight away, like a quotation's Print (not the PDF in a new tab): the
 // invoice is fetched while the creator's window on it is still open, then marked printed (that closes the
 // window for a cashier without "See past invoices"), then printed. The PDF link stays for saving a copy.
-function SavedInvoiceModal({ saved, money, onNext }) {
+// The Fast invoice page shows it to everyone, so the next invoice starts on the same screen: canOpen adds a
+// link to the invoice for staff who may open it, and saved.autoPrint (Save & Print, F10) prints straight away.
+function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
   const { t } = useI18n();
   const { company } = useAuth();
   const printSettings = usePrintSettings();
@@ -862,8 +867,6 @@ function SavedInvoiceModal({ saved, money, onNext }) {
     };
   }, [doc]);
 
-  if (!saved) return null;
-
   const print = async () => {
     setBusy(true);
     try {
@@ -874,6 +877,13 @@ function SavedInvoiceModal({ saved, money, onNext }) {
       setBusy(false);
     }
   };
+  // Save & Print: the print window opens by itself, once per saved invoice.
+  useEffect(() => {
+    if (saved?.autoPrint) print();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
+
+  if (!saved) return null;
 
   return (
     <Modal isOpen onClose={onNext} title={t('inv.saved_title', 'Invoice saved')} size="md">
@@ -885,9 +895,11 @@ function SavedInvoiceModal({ saved, money, onNext }) {
             {saved.customerName} · {money(saved.total)}
           </p>
         </div>
-        <p className="text-xs text-gray-500">
-          {t('inv.saved_print_once', 'Print it now. After printing, an admin has to approve access to open it again.')}
-        </p>
+        {!canOpen && (
+          <p className="text-xs text-gray-500">
+            {t('inv.saved_print_once', 'Print it now. After printing, an admin has to approve access to open it again.')}
+          </p>
+        )}
         <div className="flex flex-col sm:flex-row gap-2 justify-center">
           <button
             type="button"
@@ -909,6 +921,11 @@ function SavedInvoiceModal({ saved, money, onNext }) {
         <a href={`/api/invoices/${saved.id}/pdf`} target="_blank" rel="noopener" className="inline-block text-xs font-semibold text-purple-600 hover:underline">
           {t('inv.open_pdf', 'Open as PDF')}
         </a>
+        {canOpen && (
+          <Link to={`/admin/invoices/view/${saved.id}`} className="ml-4 inline-block text-xs font-semibold text-purple-600 hover:underline">
+            {t('fast.open_invoice', 'Open the invoice')}
+          </Link>
+        )}
       </div>
       {doc &&
         createPortal(
@@ -970,13 +987,16 @@ const NO_PRICES = { products: new Map(), matrices: new Map(), rise: new Map() };
 // until / Terms, stock for information only, and the credit limit / licences only as the server's warnings.
 // /admin/invoices/create-invoice?fromQuote=<id>: a new invoice filled from an approved quotation (its prices
 // stand as quoted; its customer stays). Saving it converts the quotation.
-export default function InvoiceCreate({ kind = 'invoice' }) {
+// layout "fast" (/admin/invoices/fast): the same new invoice on one keyboard-and-scanner page
+// (components/FastInvoice.jsx draws it). Every rule, check, popup and the save itself are the ones here.
+export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) {
   const isQuote = kind === 'quote';
   const navigate = useNavigate();
   const { id: editId } = useParams();
   const editing = Boolean(editId);
   const [searchParams] = useSearchParams();
   const fromQuote = !isQuote && !editing ? searchParams.get('fromQuote') : null;
+  const fast = layout === 'fast' && !isQuote && !editing;
   // fetched now so the payment step opens with Settings → Payments already known, not the defaults
   usePaymentSettings();
   const [quoteInfo, setQuoteInfo] = useState(null); // converting: { id, number, customerId }
@@ -1063,6 +1083,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   // a save the server refused for a sales rule (credit limit): { body, sent, payment }
   const [ruleRefusal, setRuleRefusal] = useState(null);
   const [grid, setGrid] = useState(null); // { matrixId, rowKey } while the matrix grid is open
+  const [find, setFind] = useState(null); // Fast invoice: the find-item search (F3) is open, with this text
   const [allowOversell, setAllowOversell] = useState(false); // admin setting: sell more than is in stock
   const [custPrices, setCustPrices] = useState(NO_PRICES);
   const [saved, setSaved] = useState(null); // create-only staff: the invoice just made, to print
@@ -1187,8 +1208,8 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   rowsRef.current = rows;
   // Back to the scan box once the popup closes (or the items step is back), so the next scan goes in.
   useEffect(() => {
-    if (scanMode && !scanProblem && step === 'items') scanBoxRef.current?.focus();
-  }, [scanMode, scanProblem, step]);
+    if ((scanMode || fast) && !scanProblem && step === 'items') scanBoxRef.current?.focus();
+  }, [scanMode, fast, scanProblem, step]);
   // A scan on the payment step must not type a barcode into a payment amount: it goes back to the
   // items and adds the item there.
   const noBoxRef = useRef(null);
@@ -1375,6 +1396,9 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       } else if (data.listed) {
         // On the store's barcode list (reference only): say what the item is.
         scanFailed({ kind: 'notFound', code, listed: data.listed }, `${t('scan.not_in_products', 'Not in your products')}: ${data.listed.name} (${code})`);
+      } else if (fast && /[^0-9]/.test(code)) {
+        // Fast invoice: text typed in the code cell that is no barcode is a name to look for
+        setFind(code);
       } else {
         scanFailed({ kind: 'notFound', code }, `${t('scan.not_found', 'Product not found')}: ${code}`);
       }
@@ -1390,6 +1414,14 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
     if (!code) return;
     setScanProblem(null); // the next scan closes the last popup
     scanQueue.current = scanQueue.current.then(() => lookupScan(code)).catch(() => {});
+  };
+
+  // Fast invoice, find item (F3): a product is added as a scan of it would be (+1, the stock rule, the
+  // beep); a matrix item opens its grid.
+  const pickFound = (p) => {
+    setFind(null);
+    if (p.isMatrix) setGrid({ matrixId: p.id, rowKey: null });
+    else addScanned(p);
   };
 
   const addCreatedProduct = (p) => {
@@ -1447,6 +1479,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
     const filled = validateInvoice();
     if (!filled) {
       if (step !== 'items') goStep('items'); // show what's missing
+      setPaymentModalOpen(false);
       return;
     }
     setSaving(true);
@@ -1490,7 +1523,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
         // held for an approver: nothing to print or pay yet
         toast.info(message, { autoClose: 7000 });
         setPaymentModalOpen(false);
-        if (can('invoices', 'view')) navigate(`/admin/invoices/view/${data.id}`);
+        if (can('invoices', 'view') && !fast) navigate(`/admin/invoices/view/${data.id}`);
         else startNext();
         return;
       }
@@ -1499,9 +1532,12 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
       toast.success(`Invoice ${data.invoiceNumber} created${kept ? `. ${kept} price${kept === 1 ? '' : 's'} saved as ${data.customerName}'s own` : ''}${pendingNote}`, { autoClose: pendingNote ? 7000 : 3000 });
       setPaymentModalOpen(false);
       // Staff who can make invoices but not open the invoice list print it from here.
-      if (can('invoices', 'view')) navigate(`/admin/invoices/view/${data.id}`);
-      else setSaved({ id: data.id, invoiceNumber: data.invoiceNumber, total: Number(data.total), customerName: data.customerName });
+      // The Fast invoice page stays where it is for the next customer, so everyone gets the popup there.
+      if (can('invoices', 'view') && !fast) navigate(`/admin/invoices/view/${data.id}`);
+      else setSaved({ id: data.id, invoiceNumber: data.invoiceNumber, total: Number(data.total), customerName: data.customerName, autoPrint: fast && printAfterSave.current });
     } catch (err) {
+      // Fast invoice: its payment window closes so the popup or the marked line can be seen (the amounts stay)
+      setPaymentModalOpen(false);
       // a sales rule (credit limit) stopped it: the popup explains and offers what is allowed
       if (err.status === 409 && err.body?.problems?.length) {
         // a new save starts a fresh popup; saving again from the popup keeps its state (the request, the note)
@@ -1550,6 +1586,17 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
     loadNextNumber();
   };
 
+  // Fast invoice, Save & Print (F10): saved as Not Paid like "Save as Unpaid", then the print window opens.
+  // The wish to print lasts for that save and what the rule popups send again; opening the payment ends it.
+  const printAfterSave = useRef(false);
+  const saveAndPrint = () => {
+    printAfterSave.current = true;
+    handleSaveUnpaid();
+  };
+  const openPayment = () => {
+    printAfterSave.current = false;
+    if (validateInvoice()) setPaymentModalOpen(true);
+  };
   const handleSaveUnpaid = (e) => {
     if (e) e.preventDefault();
     handleSave({
@@ -1587,6 +1634,120 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
   // first would be overwritten when it arrives.
   if ((editing && !editInfo) || (fromQuote && !quoteInfo)) return <Loader className="h-64" />;
 
+  // The popups both layouts share: the matrix grid, the saved invoice, the rule popups, a failed scan.
+  const dialogs = (
+    <>
+      <MatrixGridModal
+        matrixId={grid?.matrixId}
+        priceField={level.field}
+        priceOf={(v) => priceOf(v, grid?.matrixId).rate}
+        onClose={() => setGrid(null)}
+        onAdd={addFromGrid}
+        allowOversell={allowOversell || isQuote}
+      />
+      <SavedInvoiceModal saved={saved} money={money} onNext={startNext} canOpen={fast && can('invoices', 'view')} />
+      {/* a sales rule (credit limit) stopped the save: block / warn / admin approval */}
+      <BelowMinimumPopup
+        key={`low-${ruleRefusal?.key || 'none'}`}
+        refusal={ruleRefusal?.body?.belowMinimum ? ruleRefusal.body : null}
+        what={isQuote ? 'quotation' : 'invoice'}
+        resend={(extra, { pending }) => (pending && !isQuote
+          ? handleSave({ isNotPaid: true }, { ...ruleRefusal?.extra, ...extra, status: 'unpaid' })
+          : handleSave(ruleRefusal?.payment, { ...ruleRefusal?.extra, ...extra }))}
+        onClose={() => setRuleRefusal(null)}
+        lineLabel={(n) => {
+          const key = lines.filter((l) => l.product)[n - 1]?.key;
+          const at = key ? lines.findIndex((l) => l.key === key) : -1;
+          return at >= 0 ? at + 1 : n;
+        }}
+      />
+      <SalesRulePopup
+        key={ruleRefusal?.key || 'none'}
+        refusal={ruleRefusal?.body?.belowMinimum ? null : ruleRefusal?.body}
+        sent={ruleRefusal?.sent}
+        editId={editing ? editId : null}
+        resend={(extra) => handleSave(ruleRefusal?.payment, extra)}
+        onClose={() => setRuleRefusal(null)}
+        lineLabel={(n) => {
+          // the server counts the filled lines; the screen may have blank rows between them
+          const key = lines.filter((l) => l.product)[n - 1]?.key;
+          const at = key ? lines.findIndex((l) => l.key === key) : -1;
+          return at >= 0 ? at + 1 : n;
+        }}
+        onRemoveLines={(lineNumbers) => {
+          // the popup's line numbers count the filled lines that were sent, in order
+          const filled = lines.filter((l) => l.product);
+          const drop = new Set(lineNumbers.map((n) => filled[n - 1]?.key).filter(Boolean));
+          setRows((rs) => { const left = rs.filter((r) => !drop.has(r.key)); return left.length ? left : [newRow()]; });
+          setRuleRefusal(null);
+          if (step !== 'items') goStep('items');
+          toast.info(`${drop.size} line${drop.size === 1 ? '' : 's'} removed. Check the invoice and save again.`);
+        }}
+      />
+      <ScanProblemModal problem={scanProblem} onClose={() => setScanProblem(null)} canCreate={can('products', 'create')} onCreated={addCreatedProduct} />
+    </>
+  );
+
+  if (fast) {
+    return (
+      <FastInvoiceLayout
+        topRef={topRef}
+        dialogs={dialogs}
+        number={number}
+        form={form}
+        setForm={setForm}
+        levelLabel={level.label}
+        quoteInfo={quoteInfo}
+        customerLocked={customerLocked}
+        customerPicker={(inputRef) => (
+          <CustomerPicker onPick={pickCustomer} inputRef={inputRef} className="relative" placeholder={t('fast.customer_search', 'Search customer: name, company, phone...')} />
+        )}
+        typeCustomerName={typeCustomerName}
+        customPrices={custPrices.products.size + custPrices.matrices.size}
+        creditBar={form.customerId ? <CreditBar customerId={form.customerId} extra={total} /> : null}
+        licenceNote={form.customerId ? <LicenceNote customerId={form.customerId} /> : null}
+        locationSelect={pickLocation ? (
+          <LocationSelect
+            id="inv-location"
+            value={locationId}
+            onChange={setLocationId}
+            locations={locations}
+            sellingOnly
+            className={`${smallCls} bg-white ${errors.locationId ? 'border-red-500' : ''}`}
+          />
+        ) : null}
+        lines={lines}
+        errors={errors}
+        total={total}
+        stockOf={stockOf}
+        allowOversell={allowOversell}
+        canPrice={canPrice}
+        setRow={setRow}
+        typeRate={matrixPrice.type}
+        priceOption={(l) => <MatrixPriceOption option={matrixPrice.optionFor(l)} />}
+        removeRow={(key) => setRows((rs) => (rs.length > 1 ? rs.filter((r) => r.key !== key) : [newRow()]))}
+        onScan={handleScan}
+        scanBoxRef={scanBoxRef}
+        scanStatus={scanStatus}
+        scanBusy={scanBusy}
+        scanSound={scanSound}
+        setScanSound={setScanSound}
+        find={find}
+        setFind={setFind}
+        pickFound={pickFound}
+        payOpen={paymentModalOpen}
+        openPayment={openPayment}
+        closePayment={() => setPaymentModalOpen(false)}
+        paymentSection={<InvoicePaymentSection total={total} payment={payment} setPayment={setPayment} money={money} customerId={form.customerId} />}
+        savePaid={() => handleSave()}
+        saveAndPrint={saveAndPrint}
+        saving={saving}
+        overlayOpen={Boolean(grid || saved || ruleRefusal || scanProblem)}
+        fullScreenButton={fullScreenButton}
+      />
+    );
+  }
+
   return (
     <div ref={topRef} className="md:p-4 min-h-screen border border-gray-200 rounded">
       {/* the shop asked that nothing typed on a bill is offered again by the browser */}
@@ -1600,6 +1761,16 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
               {!editing && step === 'payment' && <span className="text-gray-400 font-semibold"> · {t('inv.payment', 'Payment')}</span>}
             </h1>
             <div className="flex items-center gap-3">
+              {!isQuote && !editing && !quoteInfo && (
+                <Link
+                  to="/admin/invoices/fast"
+                  className="no-print inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-purple-700 border border-purple-200 bg-purple-50 rounded-lg hover:bg-purple-100"
+                  title={t('fast.switch_hint', 'One page for the scanner and keyboard')}
+                >
+                  <Zap size={16} />
+                  <span className="hidden sm:inline">{t('nav.fast_invoice', 'Fast invoice')}</span>
+                </Link>
+              )}
               {fullScreenButton}
               <Logo kind="invoice" alt="" />
             </div>
@@ -2004,54 +2175,7 @@ export default function InvoiceCreate({ kind = 'invoice' }) {
           )}
         </div>
       </form>
-      <MatrixGridModal
-        matrixId={grid?.matrixId}
-        priceField={level.field}
-        priceOf={(v) => priceOf(v, grid?.matrixId).rate}
-        onClose={() => setGrid(null)}
-        onAdd={addFromGrid}
-        allowOversell={allowOversell || isQuote}
-      />
-      <SavedInvoiceModal saved={saved} money={money} onNext={startNext} />
-      {/* a sales rule (credit limit) stopped the save: block / warn / admin approval */}
-      <BelowMinimumPopup
-        key={`low-${ruleRefusal?.key || 'none'}`}
-        refusal={ruleRefusal?.body?.belowMinimum ? ruleRefusal.body : null}
-        what={isQuote ? 'quotation' : 'invoice'}
-        resend={(extra, { pending }) => (pending && !isQuote
-          ? handleSave({ isNotPaid: true }, { ...ruleRefusal?.extra, ...extra, status: 'unpaid' })
-          : handleSave(ruleRefusal?.payment, { ...ruleRefusal?.extra, ...extra }))}
-        onClose={() => setRuleRefusal(null)}
-        lineLabel={(n) => {
-          const key = lines.filter((l) => l.product)[n - 1]?.key;
-          const at = key ? lines.findIndex((l) => l.key === key) : -1;
-          return at >= 0 ? at + 1 : n;
-        }}
-      />
-      <SalesRulePopup
-        key={ruleRefusal?.key || 'none'}
-        refusal={ruleRefusal?.body?.belowMinimum ? null : ruleRefusal?.body}
-        sent={ruleRefusal?.sent}
-        editId={editing ? editId : null}
-        resend={(extra) => handleSave(ruleRefusal?.payment, extra)}
-        onClose={() => setRuleRefusal(null)}
-        lineLabel={(n) => {
-          // the server counts the filled lines; the screen may have blank rows between them
-          const key = lines.filter((l) => l.product)[n - 1]?.key;
-          const at = key ? lines.findIndex((l) => l.key === key) : -1;
-          return at >= 0 ? at + 1 : n;
-        }}
-        onRemoveLines={(lineNumbers) => {
-          // the popup's line numbers count the filled lines that were sent, in order
-          const filled = lines.filter((l) => l.product);
-          const drop = new Set(lineNumbers.map((n) => filled[n - 1]?.key).filter(Boolean));
-          setRows((rs) => { const left = rs.filter((r) => !drop.has(r.key)); return left.length ? left : [newRow()]; });
-          setRuleRefusal(null);
-          if (step !== 'items') goStep('items');
-          toast.info(`${drop.size} line${drop.size === 1 ? '' : 's'} removed. Check the invoice and save again.`);
-        }}
-      />
-      <ScanProblemModal problem={scanProblem} onClose={() => setScanProblem(null)} canCreate={can('products', 'create')} onCreated={addCreatedProduct} />
+      {dialogs}
     </div>
   );
 }

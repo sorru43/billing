@@ -1,7 +1,7 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Mail, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound,
+  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Mail, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound, Zap,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, Logo } from '../auth.jsx';
@@ -38,6 +38,8 @@ const MENU = [
     createKey: 'nav.new_invoice',
     createTitle: 'New Invoice',
   },
+  // the New Invoice screen on one page for the scanner and keyboard: for whoever may make invoices
+  { type: 'link', to: '/admin/invoices/fast', icon: <Zap size={16} />, key: 'nav.fast_invoice', title: 'Fast invoice', check: (can) => can('invoices', 'create') },
   {
     type: 'link',
     to: '/admin/quotations',
@@ -246,7 +248,9 @@ function Sidebar({ isOpen }) {
             );
           }
           if (item.type === 'link') {
-            const active = item.to === '/admin' ? pathname === '/admin' || pathname === '/admin/dashboard' : pathname.startsWith(item.to);
+            // a longer link that is the page itself wins (Fast invoice is under /admin/invoices too)
+            const active = item.to === '/admin' ? pathname === '/admin' || pathname === '/admin/dashboard'
+              : pathname.startsWith(item.to) && !items.some((o) => o.type === 'link' && o.to !== item.to && o.to.startsWith(item.to) && pathname.startsWith(o.to));
             return (
               <div key={item.to} className="relative group">
                 <Link to={item.to} className={linkCls(active)}>
@@ -345,6 +349,7 @@ function Header({ toggleSidebar }) {
   const [menu, setMenu] = useState(false);
   const quickItems = [
     can('invoices', 'create') && { label: t('nav.new_invoice', 'New Invoice'), icon: <ReceiptText size={18} />, to: '/admin/invoices/create-invoice' },
+    can('invoices', 'create') && { label: t('nav.fast_invoice', 'Fast invoice'), icon: <Zap size={18} />, to: '/admin/invoices/fast' },
     can('products', 'create') && { label: t('nav.new_product', 'New Product'), icon: <Box size={18} />, to: '/admin/products/new' },
   ].filter(Boolean);
 
