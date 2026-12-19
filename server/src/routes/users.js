@@ -16,7 +16,7 @@ const r = Router();
 const username = z
   .string()
   .trim()
-  .max(50, 'Username is too long (max 50)')
+  .max(50, 'Employee code is too long (max 50)')
   .regex(/^[A-Za-z0-9._-]+$/, 'Use letters, numbers, dot, dash or underscore (no spaces)')
   .optional()
   .or(z.literal(''))
@@ -46,7 +46,7 @@ const base = {
   // billing staff unless Settings say otherwise) sees only its stock. Left out on an edit = unchanged.
   locationId: z.string().uuid('Choose a location').or(z.literal('')).or(z.null()).transform((v) => v || null).optional(),
 };
-const needLogin = [(b) => Boolean(b.username || b.email), { message: 'Enter a username (or employee code) or an email', path: ['username'] }];
+const needLogin = [(b) => Boolean(b.username || b.email), { message: 'Enter an employee code or an email', path: ['username'] }];
 const createSchema = z.object({ ...base, password }).refine(...needLogin);
 // The sign-in details of a new user whose role and location are set by the caller (routes/locations.js
 // "Create manager login"), under the same rules as here.
@@ -70,7 +70,7 @@ export function taken(e, res) {
     return true;
   }
   if (e.code !== '23505') return false;
-  if (e.constraint === 'users_username_uq') fail(res, 422, 'Username already in use', { username: 'Another user already has this username' });
+  if (e.constraint === 'users_username_uq') fail(res, 422, 'Employee code already in use', { username: 'Another user already has this employee code' });
   else fail(res, 422, 'Email already in use', { email: 'A user with this email already exists' });
   return true;
 }
@@ -95,7 +95,7 @@ r.get('/', requirePerm('users', 'view'), h(async (req, res) => {
   // mayChange: whether this user may edit, reset or delete the row (the rule tiedRefusal applies)
   const mine = own ? await assignableRoleIds(req) : null;
   const manager = own ? await getSetting('location_manager_role') : null;
-  const mayChange = (u) => !managerOnOthers(req, u.id) && !tiedRule(req, own, u, mine, manager);
+  const mayChange = (u) => !onSelf(req, u.id) && !managerOnOthers(req, u.id) && !tiedRule(req, own, u, mine, manager);
   ok(res, { users: rows.map((u) => ({ ...publicUser(u), mayChange: mayChange(u) })), pagination: pagination(total, page, limit) });
 }));
 
@@ -120,10 +120,16 @@ const ADMIN_MAKES_MANAGERS = 'Only an admin can make a Location Manager';
 const WITHIN_RIGHTS = 'You can only give a role with rights you have yourself';
 const STRONGER_STAFF = 'You can only change staff whose rights you have yourself';
 
-// A Location Manager runs stock: they add, change, reset or delete no login but their own profile and
-// password, whatever Users rights their role was given.
+// A Location Manager runs stock: they add, change, reset or delete no login, whatever Users rights
+// their role was given.
 const NO_LOGINS = "A Location Manager can't add or change logins; ask office staff";
 const managerOnOthers = (req, id) => req.user.user_type !== 1 && req.user.is_location_manager === true && id !== req.user.id;
+
+// Staff never change their own name, email, employee code or password (nor move, untie or re-role
+// themselves, which would widen what they see), whatever Users rights their role holds: an admin (or
+// other staff with Users rights) does it for them (routes/auth.js refuses the same).
+const NOT_YOURSELF = 'Ask your admin to change your name, login or password';
+const onSelf = (req, id) => req.user.user_type !== 1 && id === req.user.id;
 
 // A Location Manager not tied to a location would see every location's stock.
 const NEEDS_LOCATION = 'A Location Manager must be tied to a location';
@@ -186,6 +192,7 @@ const NOT_FOUND = { status: 404, message: 'User not found' };
 
 r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
+  if (onSelf(req, req.params.id)) return fail(res, 403, NOT_YOURSELF);
   if (managerOnOthers(req, req.params.id)) return fail(res, 403, NO_LOGINS);
   const b = validate(updateSchema, req.body, res);
   if (!b) return;
@@ -199,11 +206,6 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
       const refused = await tiedRefusal(req, stored);
       if (refused) return { status: 403, message: refused };
       const current = stored.location_id ?? null;
-      // staff can't move, untie or re-role themselves: that would widen what they see
-      if (req.params.id === req.user.id && req.user.user_type !== 1
-          && ((b.locationId !== undefined && b.locationId !== current) || b.roleId !== stored.role_id)) {
-        return { status: 403, message: 'Ask an admin to change your own location or role' };
-      }
       const locationAfter = b.locationId === undefined ? current : b.locationId;
       if (own && locationAfter !== own) return { status: 403, message: OWN_STAFF_ONLY };
       if (own && b.roleId !== stored.role_id) {
@@ -241,10 +243,11 @@ r.put('/:id', requirePerm('users', 'edit'), h(async (req, res) => {
   }
 }));
 
-// Admin sets a new password for a staff user at any time (no old password needed). It signs them out
-// everywhere, so the new password is needed on their next sign-in.
+// Admin resets a staff user's password at any time (no old password needed). It signs them out
+// everywhere (token_version), so the new password is needed on their next sign-in.
 r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'User not found');
+  if (onSelf(req, req.params.id)) return fail(res, 403, NOT_YOURSELF);
   if (managerOnOthers(req, req.params.id)) return fail(res, 403, NO_LOGINS);
   const b = validate(z.object({ password }), req.body, res);
   if (!b) return;
@@ -262,7 +265,7 @@ r.put('/:id/password', requirePerm('users', 'edit'), h(async (req, res) => {
   });
   if (result.status) return fail(res, result.status, result.message);
   const u = result.user;
-  ok(res, null, `Password changed for ${[u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || u.email}. They are signed out and need the new password.`);
+  ok(res, null, `Password reset for ${[u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || u.email}. They are signed out and need the new password.`);
 }));
 
 // The admin sets (or, with a blank, removes) a staff member's approval PIN (minPrice.js). Admin only:

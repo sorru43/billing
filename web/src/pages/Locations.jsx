@@ -183,7 +183,7 @@ function ManagerLoginModal({ location, onClose, onSaved }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {input('firstName', 'First name', { required: true, maxLength: 100 })}
           {input('lastName', 'Last name', { maxLength: 100 })}
-          {input('username', 'Username / Employee code', { required: !f.email, maxLength: 50, pattern: '[A-Za-z0-9._\\-]+', title: 'Letters, numbers, dot, dash or underscore (no spaces)' })}
+          {input('username', 'Employee code', { required: !f.email, maxLength: 50, pattern: '[A-Za-z0-9._\\-]+', title: 'Letters, numbers, dot, dash or underscore (no spaces)' })}
           {input('email', 'Email (optional)', { type: 'email', maxLength: 200 })}
           {input('phone', 'Phone', { maxLength: 30 })}
           {input('password', 'Password', { required: true, type: 'password', minLength: 10, maxLength: 200, autoComplete: 'new-password' })}

@@ -7,6 +7,7 @@ import { useAuth, useMoney, formatDate } from '../auth.jsx';
 import EmailPoModal from '../components/EmailPoModal.jsx';
 import { CancelButton, DateInput, Field, Modal, SubmitButton, inputCls, useDebounced } from '../components/ui.jsx';
 import { ProductPicker } from './InvoiceCreate.jsx';
+import { useI18n } from '../i18n.jsx';
 import { LocationSelect, OwnLocationNote, useLocationOptions } from '../components/Locations.jsx';
 
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -322,6 +323,81 @@ function CreatedModal({ pos, onDone, onSent }) {
   );
 }
 
+// Asked when a product is picked from the search: how many to order, with what is in stock now (the
+// count the search gives: this user's own location when they are tied to one, else the product's total).
+// Enter adds the line, Escape cancels. Mounted once per pick, so the quantity starts at 1 each time.
+function QuantityPopup({ ask, onAdd, onClose }) {
+  const { t } = useI18n();
+  const [qty, setQty] = useState('1');
+  const { product } = ask;
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const n = Number(qty);
+  const valid = Number.isInteger(n) && n >= 1;
+  const add = () => valid && onAdd(n);
+  return (
+    <Modal isOpen onClose={onClose} title={t('po.qty_title', 'Order quantity')} size="md">
+      <div className="space-y-4">
+        <div>
+          <p className="text-gray-950 font-medium" data-testid="po-qty-product">{product.name}</p>
+          {product.barcode && <p className="text-xs text-gray-500">{product.barcode}</p>}
+        </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <p className="text-gray-700">
+            {t('po.qty_in_stock', 'In stock now')}:{' '}
+            <span data-testid="po-qty-stock" className={`font-semibold ${product.quantity <= 0 ? 'text-red-600' : 'text-gray-950'}`}>{product.quantity}</span>
+          </p>
+          {ask.onOrder > 0 && (
+            <p className="text-gray-700">
+              {t('po.qty_on_order', 'Already on this order')}:{' '}
+              <span data-testid="po-qty-on-order" className="font-semibold text-gray-950">{ask.onOrder}</span>
+            </p>
+          )}
+        </div>
+        <div>
+          <label htmlFor="po-qty" className="block text-xs font-semibold text-gray-600 mb-1">
+            {ask.onOrder > 0 ? t('po.qty_add_more', 'Quantity to add') : t('po.qty_label', 'Quantity to order')}
+          </label>
+          <input
+            id="po-qty"
+            type="number"
+            min={1}
+            step={1}
+            autoFocus
+            value={qty}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setQty(e.target.value)}
+            onKeyDown={(e) => {
+              // not a form of its own: the page is one, and Enter here must not save the order
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              if (!e.repeat) add();
+            }}
+            className={`${smallCls} ${valid ? '' : 'border-red-500'}`}
+          />
+          {!valid && <p className="text-xs text-red-600 mt-1">{t('po.qty_invalid', 'Type a whole number, 1 or more')}</p>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-gray-200 pt-3">
+          <button type="button" onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50 cursor-pointer">
+            {t('action.cancel', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={!valid}
+            onClick={add}
+            className="px-4 py-2 bg-purple-600 hover:bg-gray-950 text-white rounded-md text-sm cursor-pointer disabled:opacity-50 disabled:cursor-default"
+          >
+            {t('po.qty_add', 'Add to order')}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export default function PurchaseOrderCreate() {
   // a Location Manager gets vendor names and dates from the history, never a cost (the server sends none)
   const { seesCost, ownLocation } = useAuth();
@@ -344,6 +420,16 @@ export default function PurchaseOrderCreate() {
   const [vendors, setVendors] = useState([]); // all active vendors, for "move to"
   const [created, setCreated] = useState(null);
   const asked = useRef(new Set());
+  // The product just picked from a search box, waiting for its quantity: { product, rowKey, onOrder }.
+  const [asking, setAsking] = useState(null);
+  // Which search box gets the cursor once the popup closes: { key } (a line's own), or the next empty one.
+  const [focusOn, setFocusOn] = useState(null);
+  const pageRef = useRef(null);
+  useEffect(() => {
+    if (!focusOn) return;
+    const box = (name) => pageRef.current?.querySelector(`[data-po-search="${name}"] input`);
+    (box(focusOn.key) || box('blank') || box('adder'))?.focus();
+  }, [focusOn]);
 
   useEffect(() => {
     const id = params.get('vendorId');
@@ -403,24 +489,35 @@ export default function PurchaseOrderCreate() {
       return withBlank(next);
     });
 
+  // A product picked from a search box (a line's own, or the split adder with no line): the popup asks how
+  // many. Returns true so the box goes back to showing its own line until the quantity is confirmed.
   const pickProduct = (key, p) => {
-    const same = rows.find((r) => r.key !== key && r.product?.id === p.id);
-    if (same) {
-      setRow(same.key, { quantity: (Number(same.quantity) || 0) + 1 });
-      toast.info(`${p.name}: quantity +1`, { autoClose: 1200 });
-      return true;
-    }
-    setRows((rs) => withBlank(rs.map((r) => (r.key === key ? { ...r, product: p, cost: Number(p.cost) || 0, vendorId: null, manual: false } : r))));
-    return false;
-  };
-  // Split mode adder: always a new line (or +1 on an existing one); the picker clears itself.
-  const addOne = (p) => {
     const same = rows.find((r) => r.product?.id === p.id);
-    if (same) {
-      setRow(same.key, { quantity: (Number(same.quantity) || 0) + 1 });
-      toast.info(`${p.name}: quantity +1`, { autoClose: 1200 });
-    } else addProducts([{ product: p, quantity: 1 }]);
+    setAsking({ product: p, rowKey: key, onOrder: same ? Number(same.quantity) || 0 : 0 });
     return true;
+  };
+  const addOne = (p) => pickProduct(null, p);
+  // The popup's answer. A product already on the order gets the quantity added to its line; otherwise it
+  // fills the line it was searched from (or a new one), and the cursor goes to the next search box.
+  const addAsked = (quantity) => {
+    const { product: p, rowKey } = asking;
+    setRows((rs) => {
+      const same = rs.find((r) => r.product?.id === p.id);
+      if (same) return rs.map((r) => (r === same ? { ...r, quantity: (Number(r.quantity) || 0) + quantity } : r));
+      if (rs.some((r) => r.key === rowKey)) {
+        return withBlank(rs.map((r) => (r.key === rowKey ? { ...r, product: p, quantity, cost: Number(p.cost) || 0, vendorId: null, manual: false } : r)));
+      }
+      const blank = rs.findIndex((r) => !r.product);
+      const row = { ...newRow(), product: p, quantity, cost: Number(p.cost) || 0 };
+      return withBlank(blank >= 0 ? rs.map((r, i) => (i === blank ? { ...row, key: r.key } : r)) : [...rs, row]);
+    });
+    if (asking.onOrder > 0) toast.info(`${p.name}: quantity +${quantity}`, { autoClose: 1200 });
+    setAsking(null);
+    setFocusOn({});
+  };
+  const cancelAsked = () => {
+    setFocusOn({ key: asking.rowKey });
+    setAsking(null);
   };
 
   const moveRow = (row, vendorId) => {
@@ -552,7 +649,7 @@ export default function PurchaseOrderCreate() {
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4 max-w-6xl">
+    <form ref={pageRef} onSubmit={submit} className="space-y-4 max-w-6xl">
       <div className="flex flex-wrap justify-between items-center gap-2">
         <div>
           <h1 className="text-2xl font-bold text-gray-950">New Purchase Order</h1>
@@ -630,7 +727,7 @@ export default function PurchaseOrderCreate() {
               <tbody>
                 {lines.map((l) => (
                   <tr key={l.key} className="border-t border-gray-100 align-top">
-                    <td className="p-2">
+                    <td className="p-2" data-po-search={l.product ? l.key : 'blank'}>
                       <ProductPicker hideMatrix value={l.product} onPick={(p) => pickProduct(l.key, p)} error={errors[`${l.key}.productId`]} />
                     </td>
                     {stockCell(l)}
@@ -664,7 +761,7 @@ export default function PurchaseOrderCreate() {
       ) : (
         <div className="space-y-4">
           <div className="bg-white border border-gray-200 rounded-md p-3 flex flex-wrap items-start gap-3">
-            <div className="flex-1 min-w-[16rem]">
+            <div className="flex-1 min-w-[16rem]" data-po-search="adder">
               <p className="text-xs font-semibold text-gray-600 mb-1">Add product (search or scan)</p>
               <ProductPicker hideMatrix value={null} onPick={addOne} />
             </div>
@@ -758,6 +855,7 @@ export default function PurchaseOrderCreate() {
         )}
       </div>
 
+      {asking && <QuantityPopup ask={asking} onAdd={addAsked} onClose={cancelAsked} />}
       <LowStockModal isOpen={lowOpen} onClose={() => setLowOpen(false)} onAdd={addProducts} deliverTo={ownLocation || locationId} />
       <CreatedModal
         pos={created}

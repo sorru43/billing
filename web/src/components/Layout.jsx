@@ -139,7 +139,8 @@ const MENU = [
     title: 'Settings',
     children: [
       { to: '/admin/settings/company-settings', key: 'nav.company_settings', title: 'Company Settings', slug: 'settings' },
-      { to: '/admin/settings/profile', key: 'nav.profile', title: 'Profile', slug: null },
+      // the admin's own profile; staff have none (their name, login and password come from the admin on Users)
+      { to: '/admin/settings/profile', key: 'nav.profile', title: 'Profile', slug: null, adminOnly: true },
     ],
   },
 ];
@@ -158,7 +159,8 @@ const addBtnCls = (group) =>
 function Sidebar({ isOpen }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { can, logout } = useAuth();
+  const { can, logout, user } = useAuth();
+  const isAdmin = user?.user_type === 1;
   const { t } = useI18n();
 
   const items = useMemo(() => {
@@ -173,14 +175,14 @@ function Sidebar({ isOpen }) {
         return null;
       }
       if (item.type === 'collapsible') {
-        const children = item.children.filter((c) => (!c.slug || can(c.slug)) && (!c.also || can(c.also)));
+        const children = item.children.filter((c) => (!c.slug || can(c.slug)) && (!c.also || can(c.also)) && (!c.adminOnly || isAdmin));
         return children.length ? { ...item, children } : null;
       }
       return item;
     }).filter(Boolean);
     // Drop section headers that have nothing under them.
     return visible.filter((item, i) => item.type !== 'header' || (visible[i + 1] && visible[i + 1].type !== 'header'));
-  }, [can]);
+  }, [can, isAdmin]);
 
   // How many sales below the minimum price wait for this approver: asked again on each page and every minute.
   const approves = can('sell_below_minimum');
@@ -328,12 +330,14 @@ function Sidebar({ isOpen }) {
                 className="text-purple-600 p-2 rounded-lg cursor-pointer bg-gray-200 hover:bg-gray-300 transition-all"
               />
             )}
-            <CircleUserRound
-              size={36}
-              onClick={() => navigate('/admin/settings/profile')}
-              aria-label="Profile"
-              className="text-purple-600 p-2 rounded-lg cursor-pointer bg-gray-200 hover:bg-gray-300 transition-all"
-            />
+            {isAdmin && (
+              <CircleUserRound
+                size={36}
+                onClick={() => navigate('/admin/settings/profile')}
+                aria-label="Profile"
+                className="text-purple-600 p-2 rounded-lg cursor-pointer bg-gray-200 hover:bg-gray-300 transition-all"
+              />
+            )}
           </div>
         </div>
       )}
@@ -410,10 +414,12 @@ function Header({ toggleSidebar }) {
             >
               <div className="px-4 py-3">
                 <p className="text-sm font-medium text-gray-950 truncate">{`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}</p>
-                <p className="text-sm text-gray-500 truncate">{user?.email || user?.username}</p>
+                <p className="text-sm text-gray-500 truncate">{user?.user_type === 1 ? user?.email || user?.username : user?.username || user?.email}</p>
                 {user?.roleName && <p className="text-xs text-purple-600 truncate mt-0.5">{user.roleName}</p>}
               </div>
               <div className="py-1">
+                {/* staff have no profile and change no login: only the admin gets these two */}
+                {user?.user_type === 1 && <>
                 <Link
                   to="/admin/settings/profile"
                   onClick={() => setMenu(false)}
@@ -430,8 +436,9 @@ function Header({ toggleSidebar }) {
                   role="menuitem"
                 >
                   <KeyRound className="w-4 h-4 mr-3 text-gray-400" />
-                  Change Login
+                  {t('dash.change_login', 'Change Login')}
                 </Link>
+                </>}
                 <button
                   onClick={logout}
                   className="w-[calc(100%-1rem)] flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-md mx-2 transition-colors duration-200 cursor-pointer"

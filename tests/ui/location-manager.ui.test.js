@@ -56,7 +56,7 @@ test('Warehouses & Shops: Create manager login makes a login tied to the shop, s
   const form = page.getByTestId('manager-login-form');
   await form.getByLabel('First name').fill('Maya');
   await form.getByLabel('Last name').fill('Ortiz');
-  await form.getByLabel('Username / Employee code').fill(MANAGER.username);
+  await form.getByLabel('Employee code').fill(MANAGER.username);
   await form.getByLabel('Password').fill(MANAGER.password);
   await shot(page, 'mgr-01-create-login');
   await form.getByRole('button', { name: 'Create Login' }).click();
@@ -536,7 +536,7 @@ test('a tied clerk managing users gets no row actions on a Location Manager or o
     assert.equal(await actions(plain.username).count(), 1, 'staff whose role they may give');
     assert.equal(await actions(mgr.username).count(), 0, 'not the Location Manager');
     assert.equal(await actions(strong.username).count(), 0, 'not stronger staff');
-    assert.equal(await actions(clerk.username).count(), 1, 'their own row');
+    assert.equal(await actions(clerk.username).count(), 0, 'nor their own row: staff change no login of their own');
   } finally {
     await pg.close();
     await mgr.restore();
@@ -659,7 +659,7 @@ test('staff without the Dashboard but with Stock by Location land on it', async 
   }
 });
 
-test('a Location Manager given every Users right gets no New User, Edit, Change Password or Delete', async () => {
+test('a Location Manager given every Users right gets no New User, Edit, Reset Password or Delete', async () => {
   const all = { view: true, create: true, edit: true, delete: true };
   const mgr = await fx.locationManager(api, srv.url, shop, { users: all });
   const pg = await newPage(browser);

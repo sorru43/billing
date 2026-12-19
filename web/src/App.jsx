@@ -2,7 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { AuthProvider, useAuth } from './auth.jsx';
-import { LanguageProvider } from './i18n.jsx';
+import { LanguageProvider, useI18n } from './i18n.jsx';
 import Layout from './components/Layout.jsx';
 import { Loader } from './components/ui.jsx';
 import Login from './pages/Login.jsx';
@@ -71,7 +71,7 @@ function Guard({ slug, action = 'view', check, children }) {
 
 // Staff without dashboard access land on the first page they can open.
 function Home() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const order = [
     ['dashboard', null],
     ['invoices', '/admin/invoices'],
@@ -97,8 +97,24 @@ function Home() {
   if ((!first || first[0] !== 'dashboard') && !can('invoices') && can('invoices', 'create')) {
     return <Navigate to="/admin/invoices/create-invoice" replace />;
   }
-  if (!first) return <Navigate to="/admin/settings/profile" replace />;
+  // the admin has every page; staff whose role opens none have no page of their own (no staff profile)
+  if (!first) return user?.user_type === 1 ? <Navigate to="/admin/settings/profile" replace /> : <NoPages />;
   return first[1] ? <Navigate to={first[1]} replace /> : <Dashboard />;
+}
+
+function NoPages() {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col items-center justify-center h-full py-24 text-center" data-testid="no-pages">
+      <p className="text-lg text-gray-600">{t('home.no_pages', 'Your role has no pages yet. Ask your admin.')}</p>
+    </div>
+  );
+}
+
+// The profile (name, login email, password) is the admin's alone: staff get theirs from the admin on Users.
+function AdminOnly({ children }) {
+  const { user } = useAuth();
+  return user?.user_type === 1 ? children : <Navigate to="/admin" replace />;
 }
 
 function Unauthorized() {
@@ -211,7 +227,7 @@ export default function App() {
               <Route path="users" element={g('users', <Users />)} />
               <Route path="reports" element={g('reports', <Reports />)} />
               <Route path="settings/company-settings" element={g('settings', <CompanySettings />)} />
-              <Route path="settings/profile" element={<Profile />} />
+              <Route path="settings/profile" element={<AdminOnly><Profile /></AdminOnly>} />
               <Route path="unauthorized" element={<Unauthorized />} />
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </Route>
