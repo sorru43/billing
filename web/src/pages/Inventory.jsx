@@ -253,7 +253,7 @@ function Goods({ cards, locations, perLocation, twoStep, onChanged }) {
         onSound={setSound}
         busy={Boolean(scanned) && list.loading}
       />
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search name or SKU / barcode..." limit={list.limit} onLimit={list.setLimit}>
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search name or SKU / barcode..." scan limit={list.limit} onLimit={list.setLimit}>
         <div className="flex flex-wrap gap-2" data-testid="inv-filters">
           <select aria-label="Stock" value={list.filter('stock')} onChange={(e) => list.setFilter('stock', e.target.value)} className={selectCls}>
             <option value="">All goods</option>

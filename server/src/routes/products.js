@@ -91,8 +91,8 @@ r.get('/', requirePerm('products', 'view'), h(async (req, res) => {
   const conds = [];
   const params = [];
   if (search) {
-    params.push(likeEscape(search));
-    conds.push(`(p.name ILIKE $1 OR p.barcode ILIKE $1 OR c.name ILIKE $1 OR b.name ILIKE $1)`);
+    params.push(likeEscape(search), barcodeVariants(search));
+    conds.push(`(p.name ILIKE $1 OR p.barcode ILIKE $1 OR p.barcode = ANY($2::text[]) OR c.name ILIKE $1 OR b.name ILIKE $1)`);
   }
   if (req.query.category && isUuid(req.query.category)) {
     params.push(req.query.category);

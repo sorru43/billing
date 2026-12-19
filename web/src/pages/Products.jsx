@@ -133,7 +133,7 @@ export default function Products() {
       <ListToolbar
         search={list.search}
         onSearch={list.setSearch}
-        placeholder="Search by name, barcode, category, brand..."
+        placeholder="Search by name, barcode, category, brand..." scan
         limit={list.limit}
         onLimit={list.setLimit}
       />

@@ -186,6 +186,7 @@ const fieldCls = 'mt-1 h-10 w-full rounded-md border border-gray-300 px-3 text-s
 // autoFill: the barcode is on the store's barcode list, so fill in from it straight away.
 function QuickAddProduct({ code, onBack, onCreated, autoFill = false }) {
   const { t } = useI18n();
+  const { seesCost } = useAuth();
   const [form, setForm] = useState({ name: '', category_id: '', selling_price: '', quantity: '1', cost: '' });
   const [categories, setCategories] = useState(null);
   const [errors, setErrors] = useState({});

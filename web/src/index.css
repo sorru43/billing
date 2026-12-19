@@ -68,6 +68,9 @@
   body:has(.cp) .cp { margin: 0 !important; }
   /* back in the page from its place off screen (below) */
   body:has(.cp) .cp.print-only { position: static; left: auto; width: auto; visibility: visible; }
+  /* Print from the "Invoice saved" popup: only the invoice copy (InvoiceCreate SavedInvoiceModal) */
+  body.printing-doc > *:not(.print-doc) { display: none !important; }
+  body.printing-doc .print-doc .cp { margin: 0 8mm !important; }
 }
 
 /* "Page x of N" at the foot of every compact page, where the PDF has it. Browsers without page margin

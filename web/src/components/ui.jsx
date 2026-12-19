@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, CirclePlus, EllipsisVertical, LoaderCircle, Save, TriangleAlert, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CirclePlus, EllipsisVertical, LoaderCircle, Save, ScanBarcode, TriangleAlert, X } from 'lucide-react';
 import { useI18n } from '../i18n.jsx';
 
 // Classes below are copied from the original finance app so the replica looks identical.
@@ -67,17 +67,63 @@ export function PageHeader({ title, actionLabel, onAction, children }) {
   );
 }
 
-export function ListToolbar({ search, onSearch, placeholder = 'Search...', limit, onLimit, children }) {
+// The list search box. It keeps its own text and sends it to the page a moment after typing stops
+// (Enter sends it at once). A barcode scanner types a whole code in a few milliseconds: when every
+// keystroke went straight into the address bar, the box redrew from the lagging address and digits
+// were lost or came out in the wrong order.
+// scan: the box also takes barcodes (shows the scanner icon).
+export function SearchBox({ search, onSearch, placeholder = 'Search...', scan = false, className = '' }) {
+  const [text, setText] = useState(search);
+  const pending = useRef(null);
+  const sent = useRef(search);
+  const latest = useRef(onSearch);
+  latest.current = onSearch;
+  // Changed from outside (back button, a link with ?search=): show it, unless the user is mid-typing.
+  useEffect(() => {
+    if (pending.current === null && search !== sent.current) setText(search);
+    sent.current = search;
+  }, [search]);
+  useEffect(() => () => clearTimeout(pending.current), []);
+  const send = (v) => {
+    clearTimeout(pending.current);
+    pending.current = null;
+    sent.current = v;
+    latest.current(v);
+  };
+  const change = (v) => {
+    setText(v);
+    clearTimeout(pending.current);
+    pending.current = setTimeout(() => send(v), 250);
+  };
+  return (
+    <div className={`relative w-full md:w-1/3 ${className}`}>
+      {scan && <ScanBarcode size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-purple-600 pointer-events-none" aria-hidden="true" />}
+      <input
+        type="text"
+        placeholder={placeholder}
+        value={text}
+        autoComplete="off"
+        onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const v = e.currentTarget.value.trim();
+            setText(v);
+            send(v);
+          }
+        }}
+        title={scan ? 'Type to search, or scan a barcode' : undefined}
+        className={`border border-gray-300 rounded-md py-2 w-full focus:outline-none focus:ring-2 focus:ring-purple-600 text-gray-950 ${scan ? 'pl-10 pr-4' : 'px-4'}`}
+      />
+    </div>
+  );
+}
+
+export function ListToolbar({ search, onSearch, placeholder = 'Search...', limit, onLimit, scan = false, children }) {
   return (
     <div className="flex flex-col md:flex-row justify-between gap-4">
       <div className="flex flex-col md:flex-row gap-2 w-full">
-        <input
-          type="text"
-          placeholder={placeholder}
-          value={search}
-          onChange={(e) => onSearch(e.target.value)}
-          className="border border-gray-300 rounded-md px-4 py-2 w-full md:w-1/3 focus:outline-none focus:ring-2 focus:ring-purple-600 text-gray-950"
-        />
+        <SearchBox search={search} onSearch={onSearch} placeholder={placeholder} scan={scan} />
         {children}
       </div>
       <select

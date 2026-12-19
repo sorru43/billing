@@ -55,7 +55,7 @@ export default function Transfers() {
     <div className="space-y-4">
       <PageHeader title="Stock Transfers" actionLabel={can('transfers', 'create') && 'New Transfer'} onAction={() => navigate('/admin/transfers/new')} />
       <Notices />
-      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by transfer #, product or notes..." limit={list.limit} onLimit={list.setLimit}>
+      <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by transfer #, product or notes..." scan limit={list.limit} onLimit={list.setLimit}>
         {locSelect('from', 'From', 'From anywhere')}
         {locSelect('to', 'To', 'To anywhere')}
         <select aria-label="Status" value={list.filter('status')} onChange={(e) => list.setFilter('status', e.target.value)} className={selectCls}>

@@ -18,7 +18,7 @@ const makePassword = () => {
 export default function Users() {
   const { can: canDo, user: me, ownLocation, seesPrices } = useAuth();
   // a Location Manager (the one role without prices) adds or changes no login, whatever their role holds
-  // (server users.js); their own profile and password are under Profile
+  // (server users.js). Staff have no profile: nobody but the admin's own account changes itself.
   const can = (slug, action = 'view') => canDo(slug, action) && (action === 'view' || seesPrices);
   const list = useList('/users', 'users');
   const [roles, setRoles] = useState([]);
@@ -29,7 +29,7 @@ export default function Users() {
   const [showPw, setShowPw] = useState(false);
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  // Admin sets a new password for a staff user (no old password needed).
+  // Admin resets a staff user's password (no old password needed); it signs them out everywhere.
   const [pwFor, setPwFor] = useState(null); // { user, password, error }
   const [pwSaving, setPwSaving] = useState(false);
   // The admin sets a staff member's approval PIN: with it they approve a sale below the minimum price on
@@ -57,7 +57,7 @@ export default function Users() {
 
   const actions = [
     can('users', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (u) => (setErrors({}), setEditing({ ...EMPTY, ...u, locationId: u.locationId || '', savedLocationId: u.locationId || '', savedRoleId: u.roleId, password: '' })) },
-    can('users', 'edit') && { label: 'Change Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
+    can('users', 'edit') && { label: 'Reset Password', icon: <KeyRound size={14} />, onClick: (u) => (setShowPw(true), setPwFor({ user: u, password: '', error: '' })) },
     me?.user_type === 1 && { label: 'Approval PIN', icon: <Hash size={14} />, onClick: (u) => setPinFor({ user: u, pin: '', error: '' }) },
     can('users', 'delete') && { label: 'Delete', icon: <Trash2 size={14} />, onClick: setToDelete },
   ].filter(Boolean);
@@ -137,7 +137,7 @@ export default function Users() {
                 <span className={`text-xs font-semibold ${u.status ? 'text-emerald-700' : 'text-gray-500'}`}>{u.status ? 'Active' : 'Disabled'}</span>,
                 formatDate(u.createdAt),
               ]}
-              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id) && !(a.label === 'Approval PIN' && u.user_type === 1) && (u.id === me?.id || u.mayChange !== false))}
+              actions={actions.filter((a) => !(a.label === 'Delete' && u.id === me?.id) && !(a.label === 'Approval PIN' && u.user_type === 1) && u.mayChange !== false)}
             />
           ))}
         <TableState loading={list.loading} empty={!list.rows.length} colSpan={headers.length} emptyText="No Users Found" />
@@ -154,7 +154,7 @@ export default function Users() {
               <Field label="Last Name" htmlFor="u-last" error={errors.lastName}>
                 <input id="u-last" maxLength={100} value={editing.lastName} onChange={set('lastName')} className={inputCls} />
               </Field>
-              <Field label="Username / Employee code" required={!editing.email} htmlFor="u-username" error={errors.username}>
+              <Field label="Employee code" required={!editing.email} htmlFor="u-username" error={errors.username}>
                 <input
                   id="u-username"
                   required={!editing.email}
@@ -165,13 +165,13 @@ export default function Users() {
                   onChange={set('username')}
                   className={inputCls}
                   autoComplete="off"
-                  placeholder="e.g. 1023 or maria"
+                  placeholder="e.g. 1023"
                 />
-                <p className="text-xs text-gray-500 mt-1">What they type to sign in. No spaces.</p>
+                <p className="text-xs text-gray-500 mt-1">What they type to sign in, with the password you give them. No spaces.</p>
               </Field>
               <Field label="Email (optional)" htmlFor="u-email" error={errors.email}>
                 <input id="u-email" type="email" maxLength={200} value={editing.email || ''} onChange={set('email')} className={inputCls} autoComplete="off" />
-                <p className="text-xs text-gray-500 mt-1">They can also sign in with it.</p>
+                <p className="text-xs text-gray-500 mt-1">Not needed. If set, they can also sign in with it.</p>
               </Field>
               <Field label="Phone" htmlFor="u-phone" error={errors.phone}>
                 <input id="u-phone" maxLength={30} value={editing.phone} onChange={set('phone')} className={inputCls} />
@@ -210,7 +210,7 @@ export default function Users() {
                     {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">At least 10 characters.</p>
+                <p className="text-xs text-gray-500 mt-1">At least 10 characters. Only you can change it later: staff can't.</p>
               </Field>
             </div>
             <div className="flex items-center gap-3">
@@ -225,7 +225,7 @@ export default function Users() {
           </form>
         )}
       </Modal>
-      <Modal isOpen={Boolean(pwFor)} onClose={() => setPwFor(null)} title="Change Password" size="md">
+      <Modal isOpen={Boolean(pwFor)} onClose={() => setPwFor(null)} title="Reset Password" size="md">
         {pwFor && (
           <form onSubmit={savePassword} className="space-y-4">
             <p className="text-sm text-gray-600">
@@ -263,7 +263,7 @@ export default function Users() {
             </Field>
             <div className="flex justify-end gap-2">
               <CancelButton onClick={() => setPwFor(null)} />
-              <SubmitButton isLoading={pwSaving}>{pwSaving ? 'Saving...' : 'Change Password'}</SubmitButton>
+              <SubmitButton isLoading={pwSaving}>{pwSaving ? 'Saving...' : 'Reset Password'}</SubmitButton>
             </div>
           </form>
         )}

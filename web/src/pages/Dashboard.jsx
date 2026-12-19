@@ -109,12 +109,15 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-4">
           <img src="/static/dashboard-img.svg" alt="" className="hidden md:block h-24" />
-          <Link
-            to="/admin/settings/profile#change-login"
-            className="flex items-center gap-2 bg-white text-purple-600 font-semibold text-sm px-3 py-2 rounded-lg hover:bg-gray-100 transition whitespace-nowrap"
-          >
-            <KeyRound size={16} /> {t('dash.change_login', 'Change Login')}
-          </Link>
+          {/* staff have no profile: the admin gives and resets their login on Users */}
+          {user?.user_type === 1 && (
+            <Link
+              to="/admin/settings/profile#change-login"
+              className="flex items-center gap-2 bg-white text-purple-600 font-semibold text-sm px-3 py-2 rounded-lg hover:bg-gray-100 transition whitespace-nowrap"
+            >
+              <KeyRound size={16} /> {t('dash.change_login', 'Change Login')}
+            </Link>
+          )}
         </div>
       </div>
 
