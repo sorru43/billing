@@ -282,6 +282,11 @@ test('F10 saves it unpaid and prints: the lines, totals and stock as the API has
   assert.match(page.url(), /\/admin\/invoices\/fast$/);
   assert.equal(await lines().count(), 0);
   assert.equal(await page.getByLabel('Customer name').inputValue(), '');
+  // the next number loads after the form clears
+  await page.waitForFunction((n) => {
+    const box = document.querySelector('input[aria-label="Invoice Number"]');
+    return box && box.value && box.value !== n;
+  }, made.invoiceNumber, { timeout: 10000 }).catch(() => {});
   assert.notEqual(await page.getByLabel('Invoice Number').inputValue(), made.invoiceNumber);
   noProblems();
 });
