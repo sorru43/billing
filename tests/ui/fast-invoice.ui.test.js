@@ -115,8 +115,8 @@ test('the page: in the menu, linked from New Invoice, opens with the cursor in t
   await onBox();
   assert.match(await page.getByLabel('Invoice Number').inputValue(), /^INV_\d+$/);
   assert.equal(await page.getByLabel('Price Level').inputValue(), 'Selling Price');
-  assert.deepEqual(await page.locator('[data-testid="fast-grid"] thead th').allInnerTexts().then((a) => a.map((s) => s.trim().toUpperCase()).slice(0, 7)),
-    ['ITEM CODE', 'DESCRIPTION', 'TAX', 'QTY', 'IN STOCK', 'UNIT PRICE', 'EXTENDED']);
+  assert.deepEqual(await page.locator('[data-testid="fast-grid"] thead th').allInnerTexts().then((a) => a.map((s) => s.trim().toUpperCase()).slice(0, 8)),
+    ['#', 'ITEM CODE', 'DESCRIPTION', 'TAX', 'QTY', 'IN STOCK', 'UNIT PRICE', 'EXTENDED']);
   assert.match(await page.getByTestId('fast-keys').innerText(), /F2[\s\S]*F3[\s\S]*Enter[\s\S]*Tab[\s\S]*Ctrl[\s\S]*F9[\s\S]*F10/);
   assert.equal(await lines().count(), 0);
   await built(page, 'empty');

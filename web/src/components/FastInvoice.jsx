@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { Loader2, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { Loader2, ScanBarcode, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
@@ -19,7 +19,7 @@ const labelCls = 'block text-[11px] font-bold uppercase tracking-wider text-gray
 const boxCls =
   'h-10 w-full rounded border border-gray-200 px-2 text-sm text-gray-700 focus:outline-none focus:ring-1 focus:ring-purple-600 focus:border-purple-600';
 const cellCls =
-  'h-9 w-full rounded border border-transparent bg-transparent px-2 text-right font-mono text-[15px] text-gray-950 hover:border-gray-300 focus:border-purple-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-purple-600 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+  'h-8 w-full rounded-md border border-transparent bg-transparent px-2 text-right font-mono text-[15px] tabular-nums text-gray-950 hover:border-gray-300 focus:border-purple-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-purple-600 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 const kbdCls = 'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-bold';
 
 function Kbd({ children, className = 'border-gray-300 bg-white text-gray-700 shadow-2xs' }) {
@@ -44,11 +44,11 @@ function BalanceLine({ customerId }) {
   }, [customerId]);
   if (!st) return null;
   return (
-    <p className="text-xs text-gray-600" data-testid="fast-balance">
+    <span className="text-xs text-gray-600" data-testid="fast-balance">
       {t('fast.balance', 'Balance')} <span className="font-semibold text-gray-950">{money(st.outstanding)}</span>
       {st.limit != null && st.type === 'invoice_count' && <> · {t('fast.credit_limit', 'Credit limit')} {st.limit} {t('fast.open_invoices', 'open invoices')}</>}
       {st.limit != null && st.type !== 'invoice_count' && <> · {t('fast.credit_limit', 'Credit limit')} {money(st.limit)}</>}
-    </p>
+    </span>
   );
 }
 
@@ -245,45 +245,51 @@ export default function FastInvoiceLayout({
   };
 
   const rowError = (l) => errors[`${l.key}.productId`] || errors[`${l.key}.quantity`] || errors[`${l.key}.rate`];
-  const th = 'px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider';
+  const th = 'px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-gray-300';
+  const field = 'flex items-center gap-2 whitespace-nowrap text-xs font-medium text-gray-500';
+  const chip = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium';
 
   return (
     <div ref={topRef} style={{ '--fast-top': `${top}px` }} className="flex min-h-[calc(100dvh-var(--fast-top))] flex-col gap-3 lg:h-[calc(100dvh-var(--fast-top))]" data-testid="fast-invoice">
-      {/* top bar: price level, date, invoice number */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-2xl font-bold text-gray-950">
+      {/* 1 · toolbar: title, the invoice's own fields, sound and full screen */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-xs">
+        <div className="mr-auto flex items-baseline gap-3">
+          <h1 className="text-xl font-bold tracking-tight text-gray-950">
             {quoteInfo ? `${t('nav.fast_invoice', 'Fast invoice')} · ${quoteInfo.number}` : t('nav.fast_invoice', 'Fast invoice')}
           </h1>
           {!quoteInfo && (
-            <Link to="/admin/invoices/create-invoice" className="text-sm font-semibold text-purple-600 hover:underline">
+            <Link to="/admin/invoices/create-invoice" className="text-xs font-semibold text-gray-500 hover:text-purple-600 hover:underline">
               {t('fast.classic', 'Classic view')}
             </Link>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-500">
-          <label className="flex items-center gap-2 whitespace-nowrap">
-            {t('inv.price_level', 'Price Level')}
-            <input readOnly tabIndex={-1} aria-label={t('inv.price_level', 'Price Level')} value={levelLabel} title={t('fast.level_hint', "Set on the customer; a walk-in pays the Selling price")} className={`${boxCls} w-44 bg-gray-50`} />
-          </label>
-          <label className="flex items-center gap-2 whitespace-nowrap">
-            {t('fast.date', 'Date')}
-            <DateInput required aria-label={t('inv.invoice_date', 'Invoice Date')} value={form.invoiceDate} onChange={(v) => setForm((f) => ({ ...f, invoiceDate: v }))} className={`${boxCls} w-40`} />
-          </label>
-          <label className="flex items-center gap-2 whitespace-nowrap">
-            {t('fast.invoice_no', 'Invoice #')}
-            <input readOnly tabIndex={-1} aria-label={t('inv.invoice_number', 'Invoice Number')} value={number} title="Assigned automatically when saved" className={`${boxCls} w-36 bg-gray-50 font-mono`} />
-          </label>
+        <label className={field}>
+          {t('inv.price_level', 'Price Level')}
+          <input readOnly tabIndex={-1} aria-label={t('inv.price_level', 'Price Level')} value={levelLabel} title={t('fast.level_hint', "Set on the customer; a walk-in pays the Selling price")} className="h-9 w-32 rounded-md border-0 bg-gray-100 px-2.5 text-sm font-semibold text-gray-800 focus:outline-none" />
+        </label>
+        <label className={field}>
+          {t('fast.date', 'Date')}
+          <DateInput required aria-label={t('inv.invoice_date', 'Invoice Date')} value={form.invoiceDate} onChange={(v) => setForm((f) => ({ ...f, invoiceDate: v }))} className={`${boxCls} h-9 w-[8.5rem]`} />
+        </label>
+        <label className={field} htmlFor="fast-due">
+          {t('inv.due_date', 'Due Date')}
+          <DateInput id="fast-due" min={form.invoiceDate} value={form.dueDate} onChange={(v) => setForm((f) => ({ ...f, dueDate: v }))} className={`${boxCls} h-9 w-[8.5rem]`} />
+        </label>
+        <label className={field}>
+          {t('fast.invoice_no', 'Invoice #')}
+          <input readOnly tabIndex={-1} aria-label={t('inv.invoice_number', 'Invoice Number')} value={number} title="Assigned automatically when saved" className="h-9 w-28 rounded-md border-0 bg-gray-100 px-2.5 font-mono text-sm font-semibold text-gray-800 focus:outline-none" />
+        </label>
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setScanSound(!scanSound)}
             title={scanSound ? t('scan.sound_off', 'Turn scan beep off') : t('scan.sound_on', 'Turn scan beep on')}
             aria-label={scanSound ? t('scan.sound_off', 'Turn scan beep off') : t('scan.sound_on', 'Turn scan beep on')}
-            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
           >
             {scanSound ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
-          {fullScreenButton}
+          <span className="[&_span]:hidden 2xl:[&_span]:inline" title={t('inv.full_screen', 'Full screen')}>{fullScreenButton}</span>
         </div>
       </div>
 
@@ -294,13 +300,13 @@ export default function FastInvoiceLayout({
         </div>
       )}
 
-      {/* bill to, the customer's account, and the invoice's few fields */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <div className="space-y-1.5 rounded-lg border border-gray-200 bg-white p-3 lg:col-span-5" data-testid="fast-bill-to">
-          <p className={`${labelCls} flex items-center gap-2`}>
+      {/* 2 · bill to: find a saved customer or type a walk-in name; their account on the same strip */}
+      <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-xs" data-testid="fast-bill-to">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className={`${labelCls} flex w-20 shrink-0 items-center gap-1.5 whitespace-nowrap`}>
             {t('fast.bill_to', 'Bill to')} <Kbd>F2</Kbd>
-          </p>
-          {!customerLocked && customerPicker(customerRef)}
+          </span>
+          {!customerLocked && <div className="min-w-[240px] flex-1 [&_input]:h-10">{customerPicker(customerRef)}</div>}
           <input
             autoComplete="off"
             ref={customerLocked ? customerRef : undefined}
@@ -311,83 +317,92 @@ export default function FastInvoiceLayout({
             readOnly={customerLocked}
             onChange={typeCustomerName}
             onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), focusBox())}
-            className={`${boxCls} text-base font-bold text-gray-950 ${customerLocked ? 'bg-gray-50' : ''} ${errors.customerName ? 'border-red-500' : ''}`}
+            className={`${boxCls} min-w-[240px] flex-1 text-base font-bold text-gray-950 ${customerLocked ? 'bg-gray-50' : ''} ${errors.customerName ? 'border-red-500' : ''}`}
           />
-          {errors.customerName && <p className="text-xs text-red-600">{errors.customerName}</p>}
-          {errors.customerEmail && <p className="text-xs text-red-600">{errors.customerEmail}</p>}
-          {form.customerAddress && <p className="whitespace-pre-line text-xs text-gray-600">{form.customerAddress}</p>}
-          {(form.customerPhone || form.customerEmail) && <p className="text-xs text-gray-600">{[form.customerPhone, form.customerEmail].filter(Boolean).join(' · ')}</p>}
-          <BalanceLine customerId={form.customerId} />
-        </div>
-        <div className="space-y-1.5 rounded-lg border border-gray-200 bg-white p-3 lg:col-span-4" data-testid="fast-account">
-          <p className={labelCls}>{t('fast.account', 'Account')}</p>
-          {!form.customerId && <p className="text-sm text-gray-500">{t('fast.walk_in', 'Walk-in customer: no saved account. Press F2 to pick a saved customer.')}</p>}
-          {form.customerId && (
-            <p className="text-sm text-gray-600">
-              {t('inv.price_level', 'Price Level')}: <span className="font-semibold text-gray-950">{levelLabel}</span>
-            </p>
-          )}
-          {form.customerId && customPrices > 0 && (
-            <p className="text-xs text-emerald-700">{customPrices} custom price(s) for this customer are applied to matching items</p>
-          )}
-          {creditBar}
-          {licenceNote}
-        </div>
-        <div className="grid grid-cols-2 content-start gap-3 lg:col-span-3">
           {locationSelect && (
-            <div className="col-span-2">
+            <div className="flex items-center gap-2">
               <label htmlFor="inv-location" className={labelCls}>{t('inv.location', 'Sell from')}</label>
-              {locationSelect}
-              {errors.locationId && <p className="mt-1 text-xs text-red-600">{errors.locationId}</p>}
+              <div className="w-48">{locationSelect}</div>
             </div>
           )}
-          <div className="col-span-2">
-            <label htmlFor="fast-due" className={labelCls}>{t('inv.due_date', 'Due Date')}</label>
-            <DateInput id="fast-due" min={form.invoiceDate} value={form.dueDate} onChange={(v) => setForm((f) => ({ ...f, dueDate: v }))} className={boxCls} />
-          </div>
         </div>
+        {(errors.customerName || errors.customerEmail || errors.locationId) && (
+          <p className="mt-1 pl-[92px] text-xs text-red-600">{errors.customerName || errors.customerEmail || errors.locationId}</p>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-0 text-xs text-gray-600 sm:pl-[92px]" data-testid="fast-account">
+          {!form.customerId && <span className="text-gray-400">{t('fast.walk_in', 'Walk-in customer: no saved account. Press F2 to pick a saved customer.')}</span>}
+          {form.customerAddress && <span className="truncate">{form.customerAddress.replace(/\n/g, ', ')}</span>}
+          {(form.customerPhone || form.customerEmail) && <span>{[form.customerPhone, form.customerEmail].filter(Boolean).join(' · ')}</span>}
+          <BalanceLine customerId={form.customerId} />
+          {form.customerId && customPrices > 0 && (
+            <span className={`${chip} bg-emerald-50 text-emerald-700`}>{customPrices} custom price(s)</span>
+          )}
+        </div>
+        {(creditBar || licenceNote) && (
+          <div className="mt-2 grid gap-2 sm:pl-[92px] lg:grid-cols-2">
+            {creditBar}
+            {licenceNote}
+          </div>
+        )}
       </div>
 
-      {/* the lines */}
-      <div ref={gridRef} className="min-h-64 flex-1 overflow-auto rounded-lg border border-gray-200 bg-white">
-        <table className="w-full min-w-[820px] text-sm" data-testid="fast-grid">
+      {/* 3 · the lines */}
+      <div ref={gridRef} className="min-h-64 flex-1 overflow-auto rounded-xl border border-gray-200 bg-white shadow-xs">
+        <table className="w-full min-w-[860px] text-sm" data-testid="fast-grid">
           <thead>
-            <tr className="sticky top-0 z-10 bg-black text-left text-white">
-              <th className={`${th} w-44 rounded-tl-lg`}>{t('fast.item_code', 'Item code')}</th>
+            <tr className="sticky top-0 z-10 bg-gray-900 text-left">
+              <th className={`${th} w-12 text-center`}>#</th>
+              <th className={`${th} w-40`}>{t('fast.item_code', 'Item code')}</th>
               <th className={th}>{t('inv.description', 'Description')}</th>
-              <th className={`${th} w-16 text-center`}>{t('fast.tax', 'Tax')}</th>
+              <th className={`${th} w-14 text-center`}>{t('fast.tax', 'Tax')}</th>
               <th className={`${th} w-24 text-right`}>{t('fast.qty', 'Qty')}</th>
               <th className={`${th} w-24 text-right`}>{t('fast.in_stock', 'In stock')}</th>
-              <th className={`${th} w-36 text-right`}>{t('fast.unit_price', 'Unit price')}</th>
+              <th className={`${th} w-40 text-right`}>{t('fast.unit_price', 'Unit price')}</th>
               <th className={`${th} w-32 text-right`}>{t('fast.extended', 'Extended')}</th>
-              <th className={`${th} w-10 rounded-tr-lg`}><span className="sr-only">{t('action.actions', 'Action')}</span></th>
+              <th className={`${th} w-10`}><span className="sr-only">{t('action.actions', 'Action')}</span></th>
             </tr>
           </thead>
           <tbody>
-            {filled.map((l) => {
+            {filled.map((l, n) => {
               const stock = stockOf(l.product);
               const short = Number(l.quantity) > stock;
               const low = stock <= Number(l.product.alertLevel ?? 0);
               const err = rowError(l);
+              const on = active === l.key;
               return (
                 <tr
                   key={l.key}
                   data-testid="fast-line"
                   onFocus={() => setActive(l.key)}
                   onBlur={() => setActive((k) => (k === l.key ? null : k))}
-                  className={`group border-b border-gray-100 align-top ${active === l.key ? 'bg-purple-50' : ''}`}
+                  className={`group border-b border-gray-100 transition-colors ${on ? 'bg-purple-50 shadow-[inset_3px_0_0_var(--color-purple-600)]' : n % 2 ? 'bg-gray-50/60 hover:bg-gray-100/70' : 'hover:bg-gray-100/70'}`}
                 >
-                  <td className="px-3 py-2.5 font-mono text-[15px] text-gray-950">{l.product.barcode || '–'}</td>
-                  <td className="px-3 py-2.5 text-[15px] text-gray-950">
-                    {l.product.name}
-                    {short && (
-                      <span className={`ml-2 text-xs ${allowOversell ? 'text-amber-700' : 'text-red-600'}`}>
-                        {allowOversell ? 'selling more than in stock' : 'not enough stock'}
-                      </span>
-                    )}
+                  <td className="px-3 py-1.5 text-center text-xs tabular-nums text-gray-400">{n + 1}</td>
+                  <td className="px-3 py-1.5 font-mono text-sm text-gray-600">{l.product.barcode || '–'}</td>
+                  <td className="px-3 py-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-[15px] font-medium text-gray-950">{l.product.name}</span>
+                      {short && (
+                        <span className={`${chip} ${allowOversell ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
+                          {allowOversell ? 'selling more than in stock' : 'not enough stock'}
+                        </span>
+                      )}
+                      {l.source === 'customer' && (
+                        <span className={`${chip} bg-emerald-50 text-emerald-700`}>
+                          {t('inv.customer_price', 'Customer price')}{l.rise > 0 && ` · ${t('inv.cost_up', 'cost up')} ${l.rise}%`}
+                        </span>
+                      )}
+                      {(l.discount > 0 || l.taxRate > 0) && (
+                        <span className={`${chip} bg-gray-100 text-gray-600`} data-testid="line-extras">
+                          {l.discount > 0 && `Discount −${money(l.discount)}`}
+                          {l.discount > 0 && l.taxRate > 0 && ' · '}
+                          {l.taxRate > 0 && `Tax ${l.taxRate}%`}
+                        </span>
+                      )}
+                    </div>
                     {err && <p className="text-xs text-red-600" data-testid="fast-line-error">{err}</p>}
                   </td>
-                  <td className="px-3 py-2.5 text-center text-gray-500">{l.taxRate > 0 ? `${l.taxRate}%` : '–'}</td>
+                  <td className="px-3 py-1.5 text-center text-xs text-gray-500">{l.taxRate > 0 ? `${l.taxRate}%` : '–'}</td>
                   <td className="px-1 py-1">
                     <input
                       autoComplete="off"
@@ -401,68 +416,63 @@ export default function FastInvoiceLayout({
                       onFocus={(e) => e.target.select()}
                       onChange={(e) => setRow(l.key, { quantity: e.target.value })}
                       onKeyDown={cellKey(l, 'qty')}
-                      className={`${cellCls} ${errors[`${l.key}.quantity`] ? 'border-red-500' : ''}`}
+                      className={`${cellCls} font-semibold ${errors[`${l.key}.quantity`] ? 'border-red-500' : ''}`}
                     />
                   </td>
-                  <td className={`px-3 py-2.5 text-right font-mono text-[15px] ${short && !allowOversell ? 'font-semibold text-red-600' : low || short ? 'text-red-600' : 'text-gray-500'}`} data-testid="fast-stock">
-                    {stock}
+                  <td className="px-3 py-1.5 text-right" data-testid="fast-stock">
+                    <span className={`rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums ${short && !allowOversell ? 'bg-red-100 font-bold text-red-700' : low || short ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-600'}`}>
+                      {stock}
+                    </span>
                   </td>
                   <td className="px-1 py-1">
-                    <input
-                      autoComplete="off"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      aria-label={`${t('fast.unit_price', 'Unit price')}: ${l.product.name}`}
-                      data-row={l.key}
-                      data-col="rate"
-                      value={typing === l.key ? l.rate : fixed2(l.rate)}
-                      readOnly={!canPrice}
-                      tabIndex={canPrice ? undefined : -1}
-                      title={canPrice ? undefined : t('inv.price_locked', "Your role can't change prices")}
-                      onFocus={(e) => (setTyping(l.key), e.target.select())}
-                      onBlur={() => setTyping((k) => (k === l.key ? null : k))}
-                      onChange={(e) => canPrice && typeRate(l.key, e.target.value)}
-                      onKeyDown={cellKey(l, 'rate')}
-                      className={`${cellCls} ${!canPrice ? 'cursor-not-allowed text-gray-600' : ''} ${l.source === 'customer' ? 'border-emerald-400 bg-emerald-50/40' : ''} ${errors[`${l.key}.rate`] ? 'border-red-500' : ''}`}
-                    />
-                    {(l.discount > 0 || l.taxRate > 0) && (
-                      <p className="mt-0.5 whitespace-nowrap text-right text-[11px] text-gray-600" data-testid="line-extras">
-                        {l.discount > 0 && `Discount −${money(l.discount)}`}
-                        {l.discount > 0 && l.taxRate > 0 && ' · '}
-                        {l.taxRate > 0 && `Tax ${l.taxRate}%`}
-                      </p>
-                    )}
-                    {l.source === 'customer' && (
-                      <p className="mt-0.5 whitespace-nowrap text-right text-[11px] text-emerald-700">
-                        {t('inv.customer_price', 'Customer price')}
-                        {l.rise > 0 && ` · ${t('inv.cost_up', 'cost up')} ${l.rise}%`}
-                      </p>
-                    )}
-                    {l.source === 'manual' && form.customerId && Number(l.rate) > 0 && (
-                      <label className="mt-0.5 flex cursor-pointer select-none items-center justify-end gap-1 whitespace-nowrap text-[11px] text-gray-600">
-                        <input
-                          autoComplete="off"
-                          type="checkbox"
-                          tabIndex={-1}
-                          checked={l.remember !== false}
-                          onChange={(e) => setRow(l.key, { remember: e.target.checked })}
-                          className="h-3 w-3 accent-purple-600"
-                        />
-                        {t('inv.remember_price', 'Keep as their price')}
-                      </label>
-                    )}
+                    <div className="flex items-center justify-end gap-1">
+                      {l.source === 'manual' && form.customerId && Number(l.rate) > 0 && (
+                        <label
+                          title={t('inv.remember_price', 'Keep as their price')}
+                          className={`flex h-7 shrink-0 cursor-pointer select-none items-center gap-1 rounded-md px-1.5 text-[11px] font-semibold ${l.remember !== false ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-500'}`}
+                        >
+                          <input
+                            autoComplete="off"
+                            type="checkbox"
+                            tabIndex={-1}
+                            aria-label={t('inv.remember_price', 'Keep as their price')}
+                            checked={l.remember !== false}
+                            onChange={(e) => setRow(l.key, { remember: e.target.checked })}
+                            className="h-3 w-3 accent-purple-600"
+                          />
+                          {t('fast.keep', 'Keep')}
+                        </label>
+                      )}
+                      <input
+                        autoComplete="off"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        aria-label={`${t('fast.unit_price', 'Unit price')}: ${l.product.name}`}
+                        data-row={l.key}
+                        data-col="rate"
+                        value={typing === l.key ? l.rate : fixed2(l.rate)}
+                        readOnly={!canPrice}
+                        tabIndex={canPrice ? undefined : -1}
+                        title={canPrice ? undefined : t('inv.price_locked', "Your role can't change prices")}
+                        onFocus={(e) => (setTyping(l.key), e.target.select())}
+                        onBlur={() => setTyping((k) => (k === l.key ? null : k))}
+                        onChange={(e) => canPrice && typeRate(l.key, e.target.value)}
+                        onKeyDown={cellKey(l, 'rate')}
+                        className={`${cellCls} w-24 ${!canPrice ? 'cursor-not-allowed text-gray-600' : ''} ${l.source === 'customer' ? 'text-emerald-700' : ''} ${errors[`${l.key}.rate`] ? 'border-red-500' : ''}`}
+                      />
+                    </div>
                     {priceOption(l)}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-[15px] font-bold text-gray-950" data-testid="fast-extended">{money(l.amount)}</td>
-                  <td className="px-1 py-2.5">
+                  <td className="px-3 py-1.5 text-right font-mono text-[15px] font-bold tabular-nums text-gray-950" data-testid="fast-extended">{money(l.amount)}</td>
+                  <td className="px-1 py-1.5 text-center">
                     <button
                       type="button"
                       tabIndex={-1}
                       aria-label="Remove row"
                       title={t('fast.remove_line', 'Remove line (Ctrl+Delete)')}
                       onClick={() => (removeRow(l.key), focusBox())}
-                      className="cursor-pointer text-gray-300 hover:text-red-600 group-hover:text-red-400"
+                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-gray-400 hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 size={15} />
                     </button>
@@ -470,32 +480,43 @@ export default function FastInvoiceLayout({
                 </tr>
               );
             })}
-            <tr className="border-b border-amber-100 bg-amber-50">
-              <td colSpan={2} className="relative px-1 py-1">
-                <input
-                  ref={scanBoxRef}
-                  autoFocus
-                  autoComplete="off"
-                  aria-label={t('fast.code_box', 'Item code')}
-                  placeholder={t('fast.code_hint', 'Scan or type the next item code…')}
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  onKeyDown={(e) => {
-                    // Enter ends a scan; some scanners send Tab instead.
-                    if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && code.trim())) {
-                      e.preventDefault();
-                      submitCode();
-                    } else if (e.key === 'ArrowUp' && filled.length) {
-                      e.preventDefault();
-                      focusCell(filled[filled.length - 1].key, 'qty');
-                    }
-                  }}
-                  className="h-10 w-full rounded border-2 border-transparent bg-transparent px-2 font-mono text-[15px] text-gray-950 placeholder:font-sans placeholder:text-gray-400 focus:border-purple-600 focus:bg-white focus:outline-none"
-                />
-                {scanBusy && <Loader2 size={16} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-purple-600" />}
-              </td>
-              <td colSpan={6} className={`px-3 py-2.5 text-sm ${!scanStatus ? 'text-gray-400' : scanStatus.ok ? 'font-semibold text-green-700' : 'font-semibold text-red-600'}`} aria-live="polite" data-testid="fast-scan-status">
-                {scanStatus ? scanStatus.text : t('fast.ready', 'Each scan adds 1; the same item again adds 1 more.')}
+            {/* the next line: the cursor waits here for the next scan */}
+            <tr>
+              <td className="px-3 py-2 text-center text-xs text-gray-300">{filled.length + 1}</td>
+              <td colSpan={8} className="px-2 py-2">
+                <div className="flex items-center gap-3">
+                  <div className="relative max-w-xl flex-1">
+                    <ScanBarcode size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-purple-600" />
+                    <input
+                      ref={scanBoxRef}
+                      autoFocus
+                      autoComplete="off"
+                      aria-label={t('fast.code_box', 'Item code')}
+                      placeholder={t('fast.code_hint', 'Scan or type the next item code…')}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      onKeyDown={(e) => {
+                        // Enter ends a scan; some scanners send Tab instead.
+                        if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && code.trim())) {
+                          e.preventDefault();
+                          submitCode();
+                        } else if (e.key === 'ArrowUp' && filled.length) {
+                          e.preventDefault();
+                          focusCell(filled[filled.length - 1].key, 'qty');
+                        }
+                      }}
+                      className="h-11 w-full rounded-lg border-2 border-dashed border-gray-300 bg-white pl-10 pr-9 font-mono text-[15px] text-gray-950 placeholder:font-sans placeholder:text-gray-400 focus:border-solid focus:border-purple-600 focus:outline-none focus:ring-4 focus:ring-purple-100"
+                    />
+                    {scanBusy && <Loader2 size={16} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-purple-600" />}
+                  </div>
+                  <p
+                    className={`min-w-0 flex-1 truncate text-sm ${!scanStatus ? 'text-gray-400' : scanStatus.ok ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}`}
+                    aria-live="polite"
+                    data-testid="fast-scan-status"
+                  >
+                    {scanStatus ? scanStatus.text : t('fast.ready', 'Each scan adds 1; the same item again adds 1 more.')}
+                  </p>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -503,65 +524,75 @@ export default function FastInvoiceLayout({
         {errors.items && <p className="px-3 py-2 text-sm text-red-600">{errors.items}</p>}
       </div>
 
-      {/* footer: counts and memo, totals, balance due, the two buttons */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="grid min-w-[280px] flex-1 grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1.5 lg:max-w-lg">
-          <span className={labelCls}>{t('fast.piece_count', 'Piece count')}</span>
-          <span className="font-mono text-base font-bold text-gray-950" data-testid="fast-pieces">{pieces}</span>
-          <span className={labelCls}>{t('fast.employee', 'Employee')}</span>
-          <span className="text-sm text-gray-950">{employee}</span>
-          <label htmlFor="fast-memo" className={labelCls}>{t('fast.memo', 'Memo')}</label>
-          <input
-            id="fast-memo"
-            autoComplete="off"
-            maxLength={5000}
-            placeholder={t('fast.memo_hint', 'Add a note...')}
-            value={form.notes}
-            onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), focusBox())}
-            className={boxCls}
-          />
+      {/* 4 · footer: counts and memo | totals, balance due, the two buttons */}
+      <div className="flex flex-wrap items-stretch gap-3 rounded-xl border border-gray-200 bg-white p-3 shadow-xs">
+        <div className="flex min-w-[300px] flex-1 flex-col justify-center gap-2">
+          <div className="flex items-center gap-6">
+            <div>
+              <p className={labelCls}>{t('fast.lines', 'Lines')}</p>
+              <p className="font-mono text-lg font-bold leading-tight text-gray-950">{filled.length}</p>
+            </div>
+            <div>
+              <p className={labelCls}>{t('fast.piece_count', 'Piece count')}</p>
+              <p className="font-mono text-lg font-bold leading-tight text-gray-950" data-testid="fast-pieces">{pieces}</p>
+            </div>
+            <div className="min-w-0">
+              <p className={labelCls}>{t('fast.employee', 'Employee')}</p>
+              <p className="truncate text-sm font-semibold leading-7 text-gray-950">{employee}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="fast-memo" className={labelCls}>{t('fast.memo', 'Memo')}</label>
+            <input
+              id="fast-memo"
+              autoComplete="off"
+              maxLength={5000}
+              placeholder={t('fast.memo_hint', 'Add a note...')}
+              value={form.notes}
+              onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), focusBox())}
+              className={`${boxCls} h-9 flex-1`}
+            />
+          </div>
         </div>
-        <div className="flex flex-wrap items-stretch gap-4">
-          <dl className="grid min-w-[200px] grid-cols-2 content-end gap-x-6 gap-y-1 text-sm text-gray-600">
-            <dt>{t('inv.subtotal', 'Subtotal')}</dt>
-            <dd className="text-right font-mono text-gray-950" data-testid="fast-subtotal">{money(net + discounts)}</dd>
-            {discounts > 0 && (
-              <>
-                <dt>{t('fast.discount', 'Discount')}</dt>
-                <dd className="text-right font-mono text-gray-950">−{money(discounts)}</dd>
-              </>
-            )}
-            <dt>{t('fast.taxes', 'Taxes')}</dt>
-            <dd className="text-right font-mono text-gray-950">{money(taxes)}</dd>
-          </dl>
-          <div className="min-w-[230px] rounded-xl bg-gray-950 px-5 py-3 text-white">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">{t('inv.balance_due', 'Balance Due')}</p>
-            <p className="text-right text-3xl font-extrabold tracking-tight" data-testid="fast-total">{money(total)}</p>
-          </div>
-          <div className="flex min-w-[200px] flex-col gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={saveAndPrint}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-purple-600 px-5 py-2.5 text-base font-bold text-white shadow-md transition-colors hover:bg-purple-700 active:bg-gray-950 disabled:opacity-60"
-            >
-              {saving ? t('action.saving', 'Saving...') : t('fast.save_print', 'Save & Print')} <Kbd className="border-white/50 text-white">F10</Kbd>
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={openPayment}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-base font-bold text-gray-950 transition-colors hover:bg-gray-100 disabled:opacity-60"
-            >
-              {t('fast.take_payment', 'Take payment')} <Kbd>F9</Kbd>
-            </button>
-          </div>
+        <dl className="grid min-w-[190px] grid-cols-[1fr_auto] content-center gap-x-6 gap-y-1 border-l border-gray-100 pl-4 text-sm text-gray-500">
+          <dt>{t('inv.subtotal', 'Subtotal')}</dt>
+          <dd className="text-right font-mono tabular-nums text-gray-950" data-testid="fast-subtotal">{money(net + discounts)}</dd>
+          {discounts > 0 && (
+            <>
+              <dt>{t('fast.discount', 'Discount')}</dt>
+              <dd className="text-right font-mono tabular-nums text-gray-950">−{money(discounts)}</dd>
+            </>
+          )}
+          <dt>{t('fast.taxes', 'Taxes')}</dt>
+          <dd className="text-right font-mono tabular-nums text-gray-950">{money(taxes)}</dd>
+        </dl>
+        <div className="flex min-w-[240px] flex-col justify-center rounded-lg bg-gray-950 px-5 py-2.5 text-white">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">{t('inv.balance_due', 'Balance Due')}</p>
+          <p className="text-right text-[34px] font-extrabold leading-tight tracking-tight tabular-nums" data-testid="fast-total">{money(total)}</p>
+        </div>
+        <div className="flex min-w-[210px] flex-col gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={saveAndPrint}
+            className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-purple-600 px-5 text-base font-bold text-white shadow-sm transition-colors hover:bg-purple-700 active:bg-gray-950 disabled:opacity-60"
+          >
+            {saving ? t('action.saving', 'Saving...') : t('fast.save_print', 'Save & Print')} <Kbd className="border-white/40 bg-white/10 text-white">F10</Kbd>
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={openPayment}
+            className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-5 text-sm font-bold text-gray-900 transition-colors hover:bg-gray-100 disabled:opacity-60"
+          >
+            {t('fast.take_payment', 'Take payment')} <Kbd>F9</Kbd>
+          </button>
         </div>
       </div>
 
       {/* the keys */}
-      <div className="no-print flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-gray-200 pt-2 text-xs text-gray-500" data-testid="fast-keys">
+      <div className="no-print flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-gray-500" data-testid="fast-keys">
         <span><Kbd>F2</Kbd> {t('fast.key_customer', 'Customer')}</span>
         <span><Kbd>F3</Kbd> {t('fast.find_item', 'Find item')}</span>
         <span><Kbd>Enter</Kbd> {t('fast.key_next_cell', 'Next cell')}</span>
