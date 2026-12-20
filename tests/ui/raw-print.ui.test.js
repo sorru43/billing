@@ -1,0 +1,134 @@
+// The quotation screen's "Raw print" in a headless browser: Settings → Raw Print picks the parts, the button
+// prints only those, and the normal Print stays complete. Chrome's print to PDF is read back.
+// Own database and port: billing_autotest_raw_print_ui on 3821.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { startServer, Api, ADMIN, expectStatus, today } from '../lib/harness.js';
+import * as fx from '../lib/fixtures.js';
+import { launch, newPage, loginUI, shot, toast } from '../lib/browser.js';
+import { pdfPages } from '../lib/pdf.js';
+
+let srv;
+let api;
+let browser;
+let page;
+let quote;
+let shop;
+
+before(async () => {
+  srv = await startServer({ name: 'billing_autotest_raw_print_ui', port: 3821 });
+  api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
+  shop = (await api.get('/settings/company')).data.companyName;
+  const cat = await fx.category(api, 'Raw Print Tobacco');
+  const prods = [];
+  for (const [i, name] of ['Raw Classic King Size Slim 50pk', 'Backwoods Honey Berry 5pk', 'Bic Classic Lighters 50ct Tray'].entries()) {
+    prods.push(expectStatus(await api.post('/products', { name, cost: 1, selling_price: 10 + i, top_customer_price: 10, jobber_price: 10, quantity: 500, category_id: cat.id, barcode: `8830000${100 + i}` }), 201).data);
+  }
+  const c = await fx.customer(api, { name: 'Raw Print Smoke Shop' });
+  quote = expectStatus(await api.post('/quotations', {
+    quoteDate: today(), customerName: c.name, customerId: c.id, customerAddress: '77 Harbor Rd\nSpringfield IL', priceLevel: 'selling',
+    notes: 'Deliver to the back door', items: prods.map((p, i) => ({ productId: p.id, quantity: 2 + i, rate: 10 + i })),
+  }), 201, 'quotation').data;
+  browser = await launch();
+  page = await newPage(browser);
+  await loginUI(page, srv.url, ADMIN.email, ADMIN.password);
+});
+after(async () => {
+  await browser?.close();
+  await srv?.stop();
+});
+
+const noProblems = () => assert.deepEqual(page.problems, [], 'no console errors or page errors');
+// Chrome's print of the page as it is now, read back; kept in SHOTS_DIR to look at
+async function printed(name) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.emulateMedia({ media: null });
+  const buf = await page.pdf({ format: 'A4', preferCSSPageSize: true, printBackground: true });
+  if (process.env.SHOTS_DIR) {
+    fs.mkdirSync(process.env.SHOTS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(process.env.SHOTS_DIR, `${name}.pdf`), buf);
+  }
+  return (await pdfPages(buf)).map((p) => p.text).join('\n');
+}
+async function openQuote() {
+  await page.goto(`${srv.url}/admin/quotations/view/${quote.id}`);
+  await page.getByText(quote.quoteNumber).first().waitFor();
+  await page.getByTestId('compact-print').waitFor({ state: 'attached' });
+  // the dialog can't open headless: Raw print's window.print() leaves the raw copy in place until "afterprint"
+  await page.evaluate(() => {
+    window.__prints = 0;
+    window.print = () => { window.__prints += 1; };
+  });
+}
+const finishPrint = () => page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+
+test('defaults: Raw print has the lines, prices and totals only; the normal Print keeps everything', async () => {
+  await openQuote();
+  const full = await printed('quote-normal-print');
+  for (const s of [shop, 'QUOTATION', quote.quoteNumber, 'Raw Print Smoke Shop', 'BILL TO', 'Deliver to the back door']) assert.ok(full.includes(s), `normal print has ${s}`);
+
+  await page.getByRole('button', { name: 'Raw print' }).click();
+  await page.waitForFunction(() => window.__prints === 1);
+  const raw = await printed('quote-raw-print-default');
+  for (const s of [shop, 'QUOTATION', quote.quoteNumber, 'Raw Print Smoke Shop', 'Harbor Rd', 'BILL TO', 'SHIP TO', 'Date:', 'Deliver to the back door']) {
+    assert.ok(!raw.includes(s), `"${s}" is not on the raw print`);
+  }
+  for (const s of ['Raw Classic King Size Slim 50pk', 'Bic Classic Lighters 50ct Tray', 'Unit Price', '8830000100', 'Total items: 3', 'Total']) assert.ok(raw.includes(s), `raw print has ${s}`);
+  // the quotation's own total: 2×10 + 3×11 + 4×12 = 101
+  assert.match(raw, /\$101\.00/);
+
+  await finishPrint();
+  const back = await printed('quote-after-raw');
+  assert.ok(back.includes(quote.quoteNumber), 'after printing, the normal copy is back');
+  noProblems();
+});
+
+test('Settings → Raw Print: the ticks decide what the button prints', async () => {
+  try {
+    await page.goto(`${srv.url}/admin/settings/company-settings`);
+    const box = page.getByTestId('raw-print-settings');
+    await box.getByLabel('Prices (Unit Price, Disc, Tax, Amount columns)').waitFor();
+    assert.equal(await box.getByLabel('Logo').isChecked(), false);
+    await box.getByLabel('Bill To (customer name, address, phone)').check();
+    await box.getByLabel('Prices (Unit Price, Disc, Tax, Amount columns)').uncheck();
+    await box.getByLabel('Item Code column').uncheck();
+    await box.getByLabel('Notes').check();
+    await box.getByRole('button', { name: /Save|Update/ }).click();
+    await toast(page, /Raw print settings saved/);
+    await box.scrollIntoViewIfNeeded();
+    await shot(page, 'raw-print-settings');
+    assert.equal((await api.get('/settings/raw-print')).data.billTo, true, 'saved');
+
+    await openQuote();
+    await page.getByRole('button', { name: 'Raw print' }).click();
+    await page.waitForFunction(() => window.__prints === 1);
+    const raw = await printed('quote-raw-print-custom');
+    for (const s of ['BILL TO', 'Raw Print Smoke Shop', 'Harbor Rd', 'Deliver to the back door', 'Backwoods Honey Berry 5pk']) assert.ok(raw.includes(s), `has ${s}`);
+    for (const s of ['SHIP TO', 'Unit Price', 'Amount', '8830000100', quote.quoteNumber, shop]) assert.ok(!raw.includes(s), `"${s}" is not printed`);
+    await finishPrint();
+    // the quotation itself still has every detail
+    const q = (await api.get(`/quotations/${quote.id}`)).data;
+    assert.equal(q.customerName, 'Raw Print Smoke Shop');
+    assert.equal(q.items.length, 3);
+  } finally {
+    expectStatus(await api.put('/settings/raw-print', { billTo: false, prices: true, itemCode: true, notes: false }), 200, 'reset');
+  }
+  noProblems();
+});
+
+test('staff without settings rights see Raw Print read-only', async () => {
+  const staff = await fx.staff(api, srv.url, { quotations: { view: true }, settings: { view: true } });
+  const p2 = await newPage(browser);
+  try {
+    await loginUI(p2, srv.url, staff.username, staff.password);
+    await p2.goto(`${srv.url}/admin/settings/company-settings`);
+    const box = p2.getByTestId('raw-print-settings');
+    await box.getByLabel('Logo').waitFor();
+    assert.equal(await box.getByLabel('Logo').isDisabled(), true);
+    assert.equal(await box.getByRole('button', { name: /Save|Update/ }).count(), 0);
+  } finally {
+    await p2.close();
+  }
+});

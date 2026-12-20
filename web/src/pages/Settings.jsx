@@ -6,7 +6,7 @@ import { useAuth, logoUrl } from '../auth.jsx';
 import { Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 import { Landmark } from 'lucide-react';
 import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMethods.jsx';
-import { resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
+import { RAW_PART_LIST, resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
 import { WatermarkArt, resetWatermarkSettings, watermarkCapped } from '../components/Watermark.jsx';
 import { LicenceTypesSettings } from '../components/Licences.jsx';
 import { StaffPaySettings } from '../components/StaffPay.jsx';
@@ -108,6 +108,7 @@ export function CompanySettings() {
       <ExpenseSettings editable={editable} />
       <StaffPaySettings editable={editable} />
       <PrintSettings editable={editable} />
+      <RawPrintSettings editable={editable} />
       <WatermarkSettings editable={editable} />
       <BarcodeLookupSettings editable={editable} />
     </div>
@@ -552,6 +553,59 @@ function PrintSettings({ editable }) {
                 <textarea id="print-terms" rows={3} maxLength={2000} value={s.terms} onChange={(e) => setS({ ...s, terms: e.target.value })} className={inputCls} placeholder="e.g. Goods remain our property until paid in full." />
               </Field>
             </div>
+          </fieldset>
+          {editable && (
+            <div className="flex justify-end">
+              <SubmitButton isLoading={saving} mode="edit" />
+            </div>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
+
+// Raw print: what the quotation screen's "Raw print" button puts on paper, a tick per part. The normal Print
+// and the PDF stay complete; the quotation itself keeps all its details.
+function RawPrintSettings({ editable }) {
+  const [s, setS] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.get('/settings/raw-print').then((r) => setS(r.data)).catch((e) => toast.error(e.message));
+  }, []);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const r = await api.put('/settings/raw-print', s);
+      setS(r.data);
+      toast.success(r.message);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="raw-print-settings">
+      <h3 className="text-xl font-bold text-gray-950 mb-1">Raw Print</h3>
+      <p className="text-sm text-gray-500 mb-4">
+        What the <span className="font-semibold text-gray-700">Raw print</span> button on a quotation puts on paper. Tick only what you want printed.
+        The normal Print and the PDF stay complete, and nothing is removed from the quotation itself.
+      </p>
+      {s === null ? (
+        <Loader className="h-16" />
+      ) : (
+        <form onSubmit={save} className="space-y-4">
+          <fieldset disabled={!editable || saving} className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+            <legend className="sr-only">Parts printed by Raw print</legend>
+            {RAW_PART_LIST.map(([k, label]) => (
+              <label key={k} className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={s[k]} onChange={(e) => setS({ ...s, [k]: e.target.checked })} className="h-4 w-4 accent-purple-600" />
+                {label}
+              </label>
+            ))}
+            <p className="text-xs text-gray-500 sm:col-span-2">Description and quantity always print.</p>
           </fieldset>
           {editable && (
             <div className="flex justify-end">

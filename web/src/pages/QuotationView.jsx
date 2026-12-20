@@ -83,12 +83,22 @@ export default function QuotationView() {
   const [emailing, setEmailing] = useState(false);
   const [decide, setDecide] = useState(null); // 'approved' | 'rejected' | 'extend'
   const [busy, setBusy] = useState(false);
+  // Raw print: Settings → Raw Print's parts while the page prints, then back to the full copy
+  const [raw, setRaw] = useState(null);
   const isAdmin = user?.user_type === 1;
 
   const load = useCallback(() => {
     api.get(`/quotations/${id}`).then((r) => setQ(r.data)).catch((e) => setError(e.message));
   }, [id]);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (!raw) return undefined;
+    const done = () => setRaw(null);
+    window.addEventListener('afterprint', done);
+    window.print();
+    return () => window.removeEventListener('afterprint', done);
+  }, [raw]);
+  const rawPrint = () => api.get('/settings/raw-print').then((r) => setRaw(r.data)).catch((e) => toast.error(e.message));
 
   if (error) {
     return (
@@ -146,6 +156,11 @@ export default function QuotationView() {
           {!held && (
             <button onClick={() => window.print()} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
               <Printer size={16} /> Print
+            </button>
+          )}
+          {!held && (
+            <button onClick={rawPrint} title="Print only the parts ticked in Settings → Raw Print" className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
+              <Printer size={16} /> Raw print
             </button>
           )}
           {mayEdit && !held && (
@@ -304,8 +319,8 @@ export default function QuotationView() {
         </div>
       </div>
 
-      <CompactInvoicePrint inv={printable} company={company} settings={printSettings} quote={{ validUntil: q.validUntil, terms: q.terms }} />
-      <PrintWatermark doc="quotation" />
+      <CompactInvoicePrint inv={printable} company={company} settings={printSettings} quote={{ validUntil: q.validUntil, terms: q.terms }} raw={raw} />
+      {(!raw || raw.watermark) && <PrintWatermark doc="quotation" />}
 
       <EmailInvoiceModal kind="quote" invoice={emailing ? q : null} onClose={() => setEmailing(false)} onSent={load} />
       {decide && <DecideModal decide={decide} quote={q} toInvoice={mayConvert} onClose={() => setDecide(null)}
