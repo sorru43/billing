@@ -175,8 +175,8 @@ r.put('/print', requirePerm('settings', 'edit'), h(async (req, res) => {
   ok(res, b, 'Print settings saved');
 }));
 
-// Raw print (printSettings.js RAW_PARTS): what the quotation screen's "Raw print" shows. Anyone signed in may
-// read it (the quotation screen prints with it); settings editors change it. Parts left out keep their value.
+// Raw print (printSettings.js RAW_PARTS): what "Raw print" on a quotation or invoice shows. Anyone signed in may
+// read it (those screens print with it); settings editors change it. Parts left out keep their value.
 r.get('/raw-print', h(async (req, res) => {
   ok(res, await rawPrintSettings());
 }));

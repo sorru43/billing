@@ -15,7 +15,7 @@ after(async () => {
   await srv?.stop();
 });
 
-const DEFAULT = { logo: false, company: false, title: false, number: false, dates: false, billTo: false, shipTo: false, caption: false, lineNo: true, itemCode: true, prices: true, counts: true, totals: true, notes: false, terms: false, watermark: false };
+const DEFAULT = { logo: false, company: false, title: false, number: false, dates: false, billTo: false, shipTo: false, caption: false, lineNo: true, itemCode: true, prices: true, counts: true, totals: true, payments: false, notes: false, terms: false, watermark: false };
 
 test('defaults: only the item lines, their prices and the totals', async () => {
   assert.deepEqual(expectStatus(await admin.get('/settings/raw-print'), 200).data, DEFAULT);
