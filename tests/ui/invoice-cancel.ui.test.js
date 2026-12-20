@@ -127,7 +127,7 @@ test('the invoice page: Cancel invoice while the 5 minutes last, gone by itself 
   for (const name of ['Cancel invoice', 'Edit', 'Email', 'Mark as Paid', 'Delete']) {
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
   }
-  assert.equal(await page.getByRole('button', { name: 'Print' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Print', exact: true }).count(), 1);
   assert.equal(await page.locator('.invoice-sheet').getByText('Balance Due').count(), 0, 'nothing is owed on it');
   // textContent: the printed copy is not shown on screen
   const printed = await page.getByTestId('compact-print').textContent();
@@ -155,7 +155,7 @@ test('no Cancel on an old or a paid invoice; Delete only on a paid one', async (
 
   for (const [inv, del] of [[old, 0], [part, 0], [paid, 1]]) {
     await page.goto(`${srv.url}/admin/invoices/view/${inv.id}`);
-    await page.getByRole('button', { name: 'Print' }).waitFor();
+    await page.getByRole('button', { name: 'Print', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Cancel invoice' }).count(), 0, `${inv.status}: no Cancel`);
     assert.equal(await page.getByRole('button', { name: 'Delete' }).count(), del, `${inv.status}: Delete`);
   }
