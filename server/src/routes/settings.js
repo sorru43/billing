@@ -15,7 +15,7 @@ import { salesRules, RULE_MODES } from '../rules.js';
 import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barcodeLookup.js';
 import { SOURCES } from '../barcodeProviders.js';
 import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
-import { printSettings, PRINT_LAYOUTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
+import { printSettings, rawPrintSettings, rawParts, PRINT_LAYOUTS, RAW_PARTS, SHOW_UNDER_NAME, TERMS_MAX } from '../printSettings.js';
 import { quotationSettings } from '../quotes.js';
 import { expenseSettings } from '../expenses.js';
 import { staffPaySettings, ROUND_TO } from '../staffPay.js';
@@ -173,6 +173,20 @@ r.put('/print', requirePerm('settings', 'edit'), h(async (req, res) => {
   if (!b) return;
   await setSetting('print', b);
   ok(res, b, 'Print settings saved');
+}));
+
+// Raw print (printSettings.js RAW_PARTS): what the quotation screen's "Raw print" shows. Anyone signed in may
+// read it (the quotation screen prints with it); settings editors change it. Parts left out keep their value.
+r.get('/raw-print', h(async (req, res) => {
+  ok(res, await rawPrintSettings());
+}));
+
+r.put('/raw-print', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object(Object.fromEntries(Object.keys(RAW_PARTS).map((k) => [k, z.boolean().optional()]))).strict(), req.body, res);
+  if (!b) return;
+  const value = rawParts({ ...(await rawPrintSettings()), ...b });
+  await setSetting('rawPrint', value);
+  ok(res, value, 'Raw print settings saved');
 }));
 
 // Sales rules (rules.js): what happens when an invoice crosses a customer's credit limit, and how long

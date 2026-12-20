@@ -21,6 +21,30 @@ export function usePrintSettings() {
   }, []);
   return s;
 }
+// Settings → Raw print: which parts the quotation screen's "Raw print" puts on paper (printSettings.js
+// RAW_PARTS on the server holds the same list and defaults).
+export const RAW_PART_LIST = [
+  ['logo', 'Logo'],
+  ['company', 'Shop name, address, phone, tax number'],
+  ['title', 'Title (QUOTATION / INVOICE)'],
+  ['number', 'Quotation / invoice number'],
+  ['dates', 'Date and valid-until / due date'],
+  ['billTo', 'Bill To (customer name, address, phone)'],
+  ['shipTo', 'Ship To'],
+  ['caption', 'Slim line over the items (shop · number · customer)'],
+  ['lineNo', 'Line number (#) column'],
+  ['itemCode', 'Item Code column'],
+  ['prices', 'Prices (Unit Price, Disc, Tax, Amount columns)'],
+  ['counts', 'Total items · Total qty'],
+  ['totals', 'Totals (Subtotal, Discount, Tax, Total)'],
+  ['notes', 'Notes'],
+  ['terms', 'Terms'],
+  ['watermark', 'Watermark'],
+];
+export const RAW_DEFAULT = { logo: false, company: false, title: false, number: false, dates: false, billTo: false, shipTo: false, caption: false, lineNo: true, itemCode: true, prices: true, counts: true, totals: true, notes: false, terms: false, watermark: false };
+// every part: the normal print
+const ALL_PARTS = Object.fromEntries(RAW_PART_LIST.map(([k]) => [k, true]));
+
 export const resetPrintSettings = (v) => {
   cached = v || null;
   loading = null;
@@ -82,8 +106,11 @@ function roomOnLastPage(root) {
 // at the foot of the last page (as in the PDF): a spacer above them takes up the room left there.
 // `quote`: { validUntil, terms } prints a quotation the same way (pdf.js does too): QUOTATION, "Valid until",
 // the quotation's own terms, and no paid / pending / balance lines.
-export default function CompactInvoicePrint({ inv, company, settings, quote = null }) {
-  const terms = quote ? quote.terms : settings.terms;
+// `raw`: Settings → Raw print (RAW_DEFAULT's shape) prints only the parts switched on; without it, all of them.
+export default function CompactInvoicePrint({ inv, company, settings, quote = null, raw = null }) {
+  const show = raw || ALL_PARTS;
+  const terms = show.terms ? (quote ? quote.terms : settings.terms) : '';
+  const notes = show.notes ? inv.notes : '';
   const noun = useClearanceNoun();
   const rootRef = useRef(null);
   const [lift, setLift] = useState(0);
@@ -91,7 +118,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
   const items = inv.items || [];
   const hasDisc = items.some((it) => Number(it.discount) > 0);
   const hasTax = items.some((it) => Number(it.tax) > 0);
-  const cols = 6 + (hasDisc ? 1 : 0) + (hasTax ? 1 : 0);
+  const cols = 2 + (show.lineNo ? 1 : 0) + (show.itemCode ? 1 : 0) + (show.prices ? 2 + (hasDisc ? 1 : 0) + (hasTax ? 1 : 0) : 0);
   const total = Number(inv.total) || 0;
   const paid = Number(inv.paidAmount) || 0;
   const due = inv.status === 'paid' || inv.status === 'cancelled' ? 0 : Math.max(0, Math.round((total - paid) * 100) / 100);
@@ -113,7 +140,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
   const keepFrom = Math.max(0, items.length - 3);
   // Notes / terms longer than about a page can't be kept in one piece: then the block isn't held
   // together and simply runs on after the lines (as in the PDF), instead of leaving a page empty.
-  const leftPt = 12 + [inv.notes, terms].reduce((a, t) => a + (String(t || '').trim() ? 13 + noteLines(t) * 9 : 0), 0);
+  const leftPt = 12 + [notes, terms].reduce((a, t) => a + (String(t || '').trim() ? 13 + noteLines(t) * 9 : 0), 0);
   const longEnd = leftPt > 600;
   // Measured after every render (and once the print font has loaded); a change of under 1 px is left alone.
   useLayoutEffect(() => {
@@ -131,8 +158,8 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
     const extra = extraOf(it);
     return (
       <tr key={i} className={i % 2 ? 'cp-z' : undefined}>
-        <td className="cp-fit cp-r cp-muted">{i + 1}</td>
-        <td className="cp-fit cp-muted"><div className="cp-code">{it.barcode || ''}</div></td>
+        {show.lineNo && <td className="cp-fit cp-r cp-muted">{i + 1}</td>}
+        {show.itemCode && <td className="cp-fit cp-muted"><div className="cp-code">{it.barcode || ''}</div></td>}
         <td className="cp-desc">
           <div className="cp-desc-in">
             <span className="cp-name">{[it.name, it.description].filter(Boolean).join(' — ')}</span>
@@ -140,21 +167,25 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
           </div>
         </td>
         <td className="cp-fit cp-r">{num(it.quantity, 0)}</td>
-        <td className="cp-fit cp-r">{num(it.rate)}</td>
-        {hasDisc && <td className="cp-fit cp-r">{Number(it.discount) > 0 ? num(it.discount) : ''}</td>}
-        {hasTax && <td className="cp-fit cp-r">{Number(it.tax) > 0 ? num(it.tax) : ''}</td>}
-        <td className="cp-fit cp-r">{num(it.amount)}</td>
+        {show.prices && (
+          <>
+            <td className="cp-fit cp-r">{num(it.rate)}</td>
+            {hasDisc && <td className="cp-fit cp-r">{Number(it.discount) > 0 ? num(it.discount) : ''}</td>}
+            {hasTax && <td className="cp-fit cp-r">{Number(it.tax) > 0 ? num(it.tax) : ''}</td>}
+            <td className="cp-fit cp-r">{num(it.amount)}</td>
+          </>
+        )}
       </tr>
     );
   };
 
   const notesBlock = (
     <div className="cp-notes">
-      <div className="cp-muted">Total items: {items.length} · Total qty: {num(totalQty, 0)}</div>
-      {String(inv.notes || '').trim() && (
+      {show.counts && <div className="cp-muted">Total items: {items.length} · Total qty: {num(totalQty, 0)}</div>}
+      {String(notes || '').trim() && (
         <>
           <h4>Notes</h4>
-          <p>{inv.notes}</p>
+          <p>{notes}</p>
         </>
       )}
       {String(terms || '').trim() && (
@@ -165,7 +196,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
       )}
     </div>
   );
-  const totalsBlock = (
+  const totalsBlock = show.totals && (
     <div className="cp-totals">
       <div className="cp-t"><span>Subtotal</span><span>{money(inv.subtotal)}</span></div>
       {Number(inv.discountTotal) > 0 && <div className="cp-t"><span>Discount</span><span>−{money(inv.discountTotal)}</span></div>}
@@ -190,60 +221,80 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
 
   return (
     <div ref={rootRef} className={`cp print-only${settings.wrapNames ? ' cp-wrap' : ''}`} data-testid="compact-print">
-      <div className="cp-head">
-        <div className="cp-from">
-          <Logo kind="invoice" className="cp-logo" />
-          <div className="cp-from-text">
-            <div className="cp-company">{company?.companyName}</div>
-            {lines(company?.address).map((a, i) => <div key={i} className="cp-muted">{a}</div>)}
-            {contact && <div className="cp-muted">{contact}</div>}
-            {company?.taxNumber && <div className="cp-muted">Tax No: {company.taxNumber}</div>}
+      {(show.logo || show.company || show.title || show.number || show.dates) && (
+        <div className="cp-head">
+          <div className="cp-from">
+            {show.logo && <Logo kind="invoice" className="cp-logo" />}
+            {show.company && (
+              <div className="cp-from-text">
+                <div className="cp-company">{company?.companyName}</div>
+                {lines(company?.address).map((a, i) => <div key={i} className="cp-muted">{a}</div>)}
+                {contact && <div className="cp-muted">{contact}</div>}
+                {company?.taxNumber && <div className="cp-muted">Tax No: {company.taxNumber}</div>}
+              </div>
+            )}
+          </div>
+          <div className="cp-meta">
+            {show.title && <div className="cp-title">{quote ? 'QUOTATION' : inv.status === 'cancelled' ? 'CANCELLED INVOICE' : 'INVOICE'}</div>}
+            {show.number && <div className="cp-number">{inv.invoiceNumber}</div>}
+            {show.dates && (
+              <>
+                <div className="cp-muted">Date: {formatDate(inv.invoiceDate)}</div>
+                {quote?.validUntil && <div className="cp-muted">Valid until: {formatDate(quote.validUntil)}</div>}
+                {inv.dueDate && <div className="cp-muted">Due: {formatDate(inv.dueDate)}</div>}
+              </>
+            )}
           </div>
         </div>
-        <div className="cp-meta">
-          <div className="cp-title">{quote ? 'QUOTATION' : inv.status === 'cancelled' ? 'CANCELLED INVOICE' : 'INVOICE'}</div>
-          <div className="cp-number">{inv.invoiceNumber}</div>
-          <div className="cp-muted">Date: {formatDate(inv.invoiceDate)}</div>
-          {quote?.validUntil && <div className="cp-muted">Valid until: {formatDate(quote.validUntil)}</div>}
-          {inv.dueDate && <div className="cp-muted">Due: {formatDate(inv.dueDate)}</div>}
-        </div>
-      </div>
+      )}
 
-      <div className="cp-boxes">
-        <div className="cp-box">
-          <h4>BILL TO</h4>
-          <div>{inv.customerName}</div>
-          {billTo.map((s, i) => <div key={i} className="cp-muted">{s}</div>)}
+      {(show.billTo || show.shipTo) && (
+        <div className="cp-boxes">
+          {show.billTo && (
+            <div className="cp-box">
+              <h4>BILL TO</h4>
+              <div>{inv.customerName}</div>
+              {billTo.map((s, i) => <div key={i} className="cp-muted">{s}</div>)}
+            </div>
+          )}
+          {show.shipTo && (
+            <div className="cp-box">
+              <h4>SHIP TO</h4>
+              <div>{inv.customerName}</div>
+              {address.map((s, i) => <div key={i} className="cp-muted">{s}</div>)}
+              {inv.soldFrom && <div className="cp-muted" data-testid="cp-sold-from">From: {inv.soldFrom}</div>}
+            </div>
+          )}
         </div>
-        <div className="cp-box">
-          <h4>SHIP TO</h4>
-          <div>{inv.customerName}</div>
-          {address.map((s, i) => <div key={i} className="cp-muted">{s}</div>)}
-          {inv.soldFrom && <div className="cp-muted" data-testid="cp-sold-from">From: {inv.soldFrom}</div>}
-        </div>
-      </div>
+      )}
 
       <table className="cp-table">
         <thead>
-          <tr className="cp-caption">
-            <th colSpan={cols}>
-              {/* the invoice number always shows in full; long names are cut first */}
-              <div className="cp-cap">
-                {company?.companyName && <><span className="cp-cap-name">{company.companyName}</span><span className="cp-cap-sep">{' · '}</span></>}
-                <span className="cp-cap-inv">{quote ? 'Quotation' : 'Invoice'} {inv.invoiceNumber}</span>
-                {inv.customerName && <><span className="cp-cap-sep">{' · '}</span><span className="cp-cap-name">{inv.customerName}</span></>}
-              </div>
-            </th>
-          </tr>
+          {show.caption && (
+            <tr className="cp-caption">
+              <th colSpan={cols}>
+                {/* the invoice number always shows in full; long names are cut first */}
+                <div className="cp-cap">
+                  {company?.companyName && <><span className="cp-cap-name">{company.companyName}</span><span className="cp-cap-sep">{' · '}</span></>}
+                  <span className="cp-cap-inv">{quote ? 'Quotation' : 'Invoice'} {inv.invoiceNumber}</span>
+                  {inv.customerName && <><span className="cp-cap-sep">{' · '}</span><span className="cp-cap-name">{inv.customerName}</span></>}
+                </div>
+              </th>
+            </tr>
+          )}
           <tr className="cp-cols">
-            <th className="cp-fit cp-r">#</th>
-            <th className="cp-fit">Item Code</th>
+            {show.lineNo && <th className="cp-fit cp-r">#</th>}
+            {show.itemCode && <th className="cp-fit">Item Code</th>}
             <th className="cp-desc">Description</th>
             <th className="cp-fit cp-r">Qty</th>
-            <th className="cp-fit cp-r">Unit Price</th>
-            {hasDisc && <th className="cp-fit cp-r">Disc</th>}
-            {hasTax && <th className="cp-fit cp-r">Tax</th>}
-            <th className="cp-fit cp-r">Amount</th>
+            {show.prices && (
+              <>
+                <th className="cp-fit cp-r">Unit Price</th>
+                {hasDisc && <th className="cp-fit cp-r">Disc</th>}
+                {hasTax && <th className="cp-fit cp-r">Tax</th>}
+                <th className="cp-fit cp-r">Amount</th>
+              </>
+            )}
           </tr>
         </thead>
         <tbody>{items.slice(0, keepFrom).map(row)}</tbody>
