@@ -49,14 +49,14 @@ const matrixFields = {
   description: z.string().max(5000).default(''),
   status: z.boolean().default(true),
   attr1_name: optName.min(1, 'Attribute name is required'),
-  attr1_values: z.array(optValue).min(1, 'Add at least one value').max(MAX_VALUES),
+  attr1_values: z.array(optValue).min(1, 'Add at least one value').max(MAX_VALUES, `At most ${MAX_VALUES} values`),
   attr2_name: optName.default(''),
-  attr2_values: z.array(optValue).max(MAX_VALUES).default([]),
+  attr2_values: z.array(optValue).max(MAX_VALUES, `At most ${MAX_VALUES} values`).default([]),
   cost: price('Cost'),
   selling_price: price('Selling price'),
   top_customer_price: price('Top customer price'),
   jobber_price: price('Jobber price'),
-  variants: z.array(variantSchema).min(1, 'Add at least one variant').max(MAX_VARIANTS),
+  variants: z.array(variantSchema).min(1, 'Add at least one variant').max(MAX_VARIANTS, `At most ${MAX_VARIANTS} variants in one matrix item`),
 };
 const checkMatrix = (b, ctx) => {
   const dup = (vals) => vals.find((v, i) => vals.findIndex((x) => x.toLowerCase() === v.toLowerCase()) !== i);
@@ -91,7 +91,7 @@ const checkMatrix = (b, ctx) => {
 // The price fields someone doesn't see (locationScope.js hiddenPrices: the cost, or all of them) are not
 // taken from them: see pricesFor below.
 const schemaWithout = (hidden) => z
-  .object({ ...matrixFields, variants: z.array(variantSchema.omit(omitPrices(hidden))).min(1, 'Add at least one variant').max(MAX_VARIANTS) })
+  .object({ ...matrixFields, variants: z.array(variantSchema.omit(omitPrices(hidden))).min(1, 'Add at least one variant').max(MAX_VARIANTS, `At most ${MAX_VARIANTS} variants in one matrix item`) })
   .omit(omitPrices(hidden))
   .superRefine(checkMatrix);
 

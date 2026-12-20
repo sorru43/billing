@@ -4,8 +4,10 @@
 
 import { setTotalStock, receiveLocation } from './stock.js';
 
-export const MAX_VALUES = 60; // per attribute (matrix editor limit)
-export const MAX_VARIANTS = 600;
+// Per attribute (e.g. 200 flavours), and variants in one matrix item. Two attributes multiply (each variant
+// is a product row), so the total stays capped: a slip can't make thousands of products at once.
+export const MAX_VALUES = 200;
+export const MAX_VARIANTS = 1000;
 const MAX_NAME = 150;
 const MAX_VALUE = 60;
 
