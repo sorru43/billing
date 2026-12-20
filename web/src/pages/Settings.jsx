@@ -565,8 +565,8 @@ function PrintSettings({ editable }) {
   );
 }
 
-// Raw print: what the quotation screen's "Raw print" button puts on paper, a tick per part. The normal Print
-// and the PDF stay complete; the quotation itself keeps all its details.
+// Raw print: what the "Raw print" button on a quotation or invoice puts on paper, a tick per part. The normal
+// Print and the PDF stay complete; the quotation / invoice itself keeps all its details.
 function RawPrintSettings({ editable }) {
   const [s, setS] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -590,8 +590,8 @@ function RawPrintSettings({ editable }) {
     <div className="bg-white p-6 rounded-lg border border-gray-200" data-testid="raw-print-settings">
       <h3 className="text-xl font-bold text-gray-950 mb-1">Raw Print</h3>
       <p className="text-sm text-gray-500 mb-4">
-        What the <span className="font-semibold text-gray-700">Raw print</span> button on a quotation puts on paper. Tick only what you want printed.
-        The normal Print and the PDF stay complete, and nothing is removed from the quotation itself.
+        What the <span className="font-semibold text-gray-700">Raw print</span> button on a quotation or an invoice puts on paper. Tick only what you
+        want printed. The normal Print and the PDF stay complete, and nothing is removed from the quotation or invoice itself.
       </p>
       {s === null ? (
         <Loader className="h-16" />

@@ -8,8 +8,9 @@ import { getSetting } from './settings.js';
 export const PRINT_LAYOUTS = ['compact', 'classic'];
 export const SHOW_UNDER_NAME = ['none', 'category', 'brand'];
 export const TERMS_MAX = 2000;
-// Raw print (settings key "rawPrint"): what the quotation screen's "Raw print" button puts on paper, one
-// true / false per part. The normal Print is never changed by it, and nothing is taken off the quotation.
+// Raw print (settings key "rawPrint"): what the "Raw print" button on a quotation or an invoice puts on
+// paper, one true / false per part. The normal Print and the PDF are never changed by it, and nothing is
+// taken off the quotation or invoice.
 // Parts, in the order Settings lists them, and what each is when never saved: by default only
 // the item lines with their prices and the totals.
 export const RAW_PARTS = {
@@ -26,6 +27,7 @@ export const RAW_PARTS = {
   prices: true, // Unit Price, Disc, Tax and Amount columns
   counts: true, // "Total items · Total qty"
   totals: true, // Subtotal, Discount, Tax, Total
+  payments: false, // on an invoice: paid, pending clearance, Balance Due, status
   notes: false, // the quotation's notes
   terms: false, // the quotation's terms
   watermark: false, // Settings → Watermark

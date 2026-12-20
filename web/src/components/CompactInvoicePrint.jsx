@@ -21,7 +21,7 @@ export function usePrintSettings() {
   }, []);
   return s;
 }
-// Settings → Raw print: which parts the quotation screen's "Raw print" puts on paper (printSettings.js
+// Settings → Raw print: which parts "Raw print" on a quotation or invoice puts on paper (printSettings.js
 // RAW_PARTS on the server holds the same list and defaults).
 export const RAW_PART_LIST = [
   ['logo', 'Logo'],
@@ -37,11 +37,12 @@ export const RAW_PART_LIST = [
   ['prices', 'Prices (Unit Price, Disc, Tax, Amount columns)'],
   ['counts', 'Total items · Total qty'],
   ['totals', 'Totals (Subtotal, Discount, Tax, Total)'],
+  ['payments', 'Invoice payments (paid, pending, Balance Due, status)'],
   ['notes', 'Notes'],
   ['terms', 'Terms'],
   ['watermark', 'Watermark'],
 ];
-export const RAW_DEFAULT = { logo: false, company: false, title: false, number: false, dates: false, billTo: false, shipTo: false, caption: false, lineNo: true, itemCode: true, prices: true, counts: true, totals: true, notes: false, terms: false, watermark: false };
+export const RAW_DEFAULT = { logo: false, company: false, title: false, number: false, dates: false, billTo: false, shipTo: false, caption: false, lineNo: true, itemCode: true, prices: true, counts: true, totals: true, payments: false, notes: false, terms: false, watermark: false };
 // every part: the normal print
 const ALL_PARTS = Object.fromEntries(RAW_PART_LIST.map(([k]) => [k, true]));
 
@@ -203,7 +204,7 @@ export default function CompactInvoicePrint({ inv, company, settings, quote = nu
       {Number(inv.taxTotal) > 0 && <div className="cp-t"><span>Tax</span><span>{money(inv.taxTotal)}</span></div>}
       <div className="cp-t cp-strong"><span>Total</span><span>{money(total)}</span></div>
       {/* a quotation asks for no money yet */}
-      {!quote && (
+      {!quote && show.payments && (
         <>
           {paid > 0 && <div className="cp-t"><span>Paid (cleared)</span><span>{money(paid)}</span></div>}
           {pending.map((p) => (

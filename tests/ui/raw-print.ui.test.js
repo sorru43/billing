@@ -16,13 +16,14 @@ let browser;
 let page;
 let quote;
 let shop;
+let prods;
 
 before(async () => {
   srv = await startServer({ name: 'billing_autotest_raw_print_ui', port: 3821 });
   api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   shop = (await api.get('/settings/company')).data.companyName;
   const cat = await fx.category(api, 'Raw Print Tobacco');
-  const prods = [];
+  prods = [];
   for (const [i, name] of ['Raw Classic King Size Slim 50pk', 'Backwoods Honey Berry 5pk', 'Bic Classic Lighters 50ct Tray'].entries()) {
     prods.push(expectStatus(await api.post('/products', { name, cost: 1, selling_price: 10 + i, top_customer_price: 10, jobber_price: 10, quantity: 500, category_id: cat.id, barcode: `8830000${100 + i}` }), 201).data);
   }
@@ -130,5 +131,91 @@ test('staff without settings rights see Raw Print read-only', async () => {
     assert.equal(await box.getByRole('button', { name: /Save|Update/ }).count(), 0);
   } finally {
     await p2.close();
+  }
+});
+
+// ---- the invoice screen: the same button and the same ticks ----------------------------------------------
+
+async function newInvoice(a = api, extra = {}) {
+  const list = prods;
+  return expectStatus(await a.post('/invoices', {
+    invoiceDate: today(), customerName: 'Raw Invoice Buyer', customerAddress: '5 Pier St\nPortland ME', priceLevel: 'selling',
+    items: list.slice(0, 2).map((p, i) => ({ productId: p.id, quantity: 5, rate: a === api ? 4 : 10 + i })), notes: 'Invoice note here', ...extra,
+  }), 201, 'invoice').data;
+}
+async function openInvoice(inv, p = page) {
+  await p.goto(`${srv.url}/admin/invoices/view/${inv.id}`);
+  await p.getByText(inv.invoiceNumber).first().waitFor();
+  await p.evaluate(() => {
+    window.__prints = 0;
+    window.print = () => { window.__prints += 1; };
+  });
+}
+
+test('invoice: Raw print keeps only the ticked parts; payment lines only when ticked; normal Print complete', async () => {
+  const inv = await newInvoice(api, { payment: { cash: 15 } });
+  await openInvoice(inv);
+  const full = await printed('invoice-normal-print');
+  for (const s of [shop, 'INVOICE', inv.invoiceNumber, 'Raw Invoice Buyer', 'BILL TO', 'Balance Due', 'Invoice note here']) assert.ok(full.includes(s), `normal print has ${s}`);
+
+  await page.getByRole('button', { name: 'Raw print' }).click();
+  await page.waitForFunction(() => window.__prints === 1);
+  const raw = await printed('invoice-raw-print-default');
+  for (const s of [shop, 'INVOICE', inv.invoiceNumber, 'Raw Invoice Buyer', 'Pier St', 'BILL TO', 'Date:', 'Balance Due', 'Paid', 'Invoice note here']) {
+    assert.ok(!raw.includes(s), `"${s}" is not on the raw print`);
+  }
+  assert.match(raw, /Total\s*\$40\.00/);
+  await finishPrint();
+
+  try {
+    expectStatus(await api.put('/settings/raw-print', { payments: true, number: true }), 200);
+    await openInvoice(inv);
+    await page.getByRole('button', { name: 'Raw print' }).click();
+    await page.waitForFunction(() => window.__prints === 1);
+    const withPay = await printed('invoice-raw-print-payments');
+    for (const s of ['Balance Due', inv.invoiceNumber, '$25.00']) assert.ok(withPay.includes(s), `has ${s}`);
+    assert.ok(!withPay.includes('Raw Invoice Buyer'), 'still no customer');
+    await finishPrint();
+  } finally {
+    expectStatus(await api.put('/settings/raw-print', { payments: false, number: false }), 200, 'reset');
+  }
+  noProblems();
+});
+
+test('invoice: with the Classic print layout, Raw print still prints only the ticked parts', async () => {
+  const inv = await newInvoice();
+  try {
+    expectStatus(await api.put('/settings/print', { layout: 'classic' }), 200);
+    await openInvoice(inv);
+    await page.locator('.invoice-sheet').waitFor();
+    assert.equal(await page.getByTestId('compact-print').count(), 0, 'classic: no compact copy until Raw print');
+    await page.getByRole('button', { name: 'Raw print' }).click();
+    await page.waitForFunction(() => window.__prints === 1);
+    const raw = await printed('invoice-raw-print-classic');
+    assert.ok(!raw.includes(inv.invoiceNumber) && !raw.includes('Raw Invoice Buyer'), 'no number, no customer');
+    assert.match(raw, /Total\s*\$40\.00/);
+    await finishPrint();
+    await page.getByTestId('compact-print').waitFor({ state: 'detached' });
+  } finally {
+    expectStatus(await api.put('/settings/print', { layout: 'compact' }), 200, 'reset');
+  }
+  noProblems();
+});
+
+test('invoice: for a cashier whose invoices lock on print, Raw print counts as the print', async () => {
+  // sees and makes invoices, but not the invoice history: each invoice locks for them once printed
+  const staff = await fx.staff(api, srv.url, { invoices: { view: true, create: true }, invoices_unpaid: { view: true }, customers: { view: true } });
+  const inv = await newInvoice(staff);
+  const sp = await newPage(browser);
+  try {
+    await loginUI(sp, srv.url, staff.username, staff.password);
+    await openInvoice(inv, sp);
+    const marked = sp.waitForResponse((r) => /\/api\/invoices\/[^/]+\/printed$/.test(r.url()) && r.request().method() === 'POST');
+    await sp.getByRole('button', { name: 'Raw print' }).click();
+    assert.equal((await marked).status(), 200, 'marked printed');
+    await sp.waitForFunction(() => window.__prints === 1);
+    await sp.getByText(/locks for you|locked/i).first().waitFor();
+  } finally {
+    await sp.close();
   }
 });
