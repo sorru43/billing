@@ -393,3 +393,118 @@ test('a create-only cashier: no price changes, and the "Invoice saved" popup to 
   assert.equal(await lines(p).count(), 0);
   noProblems(p);
 });
+
+// ---- the Invoice / Quotation switch ----------------------------------------------------------------------
+
+const sw = (p = page) => p.getByTestId('fast-switch');
+const savedQuote = (p) => p.waitForResponse((r) => /\/api\/quotations$/.test(r.url()) && r.request().method() === 'POST' && r.status() === 201).then((r) => r.json()).then((j) => j.data);
+
+test('the switch: Quotation keeps the customer and lines, saves a quotation and prints it; no stock or balance moves', async () => {
+  await open();
+  await sw().getByRole('button', { name: 'Invoice' }).waitFor();
+  assert.equal(await sw().getByRole('button', { name: 'Invoice' }).getAttribute('aria-pressed'), 'true', 'it opens on Invoice');
+  await pickCustomer('Fast Lakeside Smoke Shop');
+  await scan(CODE.leaf);
+  await line('Fast Grabba Leaf 25ct').waitFor();
+  await sw().getByRole('button', { name: 'Quotation' }).click();
+  await page.getByRole('heading', { name: 'Fast quotation' }).waitFor();
+  await onBox();
+  await page.waitForFunction(() => /^Q/.test(document.querySelector('[aria-label="Quotation Number"]')?.value || ''));
+  assert.equal(await page.getByLabel('Customer name').inputValue(), 'Fast Lakeside Smoke Shop', 'the customer stays');
+  assert.equal(await lines().count(), 1, 'the line stays');
+  assert.equal(await page.getByRole('button', { name: /Take payment/ }).count(), 0, 'a quotation takes no payment');
+  // more than is in stock is fine on a quotation
+  const stock = await stockOf(prod.leaf);
+  await qty('Fast Grabba Leaf 25ct').fill(String(stock + 3));
+  await box().focus();
+  await page.waitForTimeout(300); // the switch's colour change
+  await built(page, 'quotation');
+
+  const owed = await fx.balance(api, lakeside.id);
+  const invoices = (await api.get('/invoices')).data.total ?? null;
+  await stubPrint(page);
+  const saving = savedQuote(page);
+  await page.keyboard.press('F10');
+  const made = await saving;
+  const pop = page.getByRole('dialog', { name: 'Quotation saved' });
+  await pop.waitFor();
+  await page.waitForFunction(() => window.__prints.length === 1);
+  const text = (await page.evaluate(() => window.__prints))[0];
+  assert.match(text, /QUOTATION/);
+  assert.match(text, /Fast Grabba Leaf 25ct/);
+  assert.equal(await pop.getByRole('link', { name: 'Open the quotation' }).getAttribute('href'), `/admin/quotations/view/${made.id}`);
+  assert.equal(await pop.getByRole('link', { name: 'Open as PDF' }).getAttribute('href'), `/api/quotations/${made.id}/pdf`);
+
+  const q = expectStatus(await api.get(`/quotations/${made.id}`), 200, 'quotation').data;
+  assert.equal(q.customerId, lakeside.id);
+  assert.equal(Number(q.total), 54 * (stock + 3));
+  assert.equal(await stockOf(prod.leaf), stock, 'no stock moved');
+  assert.deepEqual(await fx.balance(api, lakeside.id), owed, 'nothing owed for it');
+  assert.equal((await api.get('/invoices')).data.total ?? null, invoices, 'no invoice made');
+
+  await pop.getByRole('button', { name: 'Start next quotation' }).click();
+  await onBox();
+  assert.equal(await lines().count(), 0);
+  await page.getByRole('heading', { name: 'Fast quotation' }).waitFor(); // stays on Quotation
+  noProblems();
+});
+
+test('F9 on a quotation saves without printing; switching back to Invoice brings its number, F9 payment and no valid-until date', async () => {
+  await open();
+  await sw().getByRole('button', { name: 'Quotation' }).click();
+  await page.getByRole('heading', { name: 'Fast quotation' }).waitFor();
+  await page.getByLabel('Customer name').fill('Fast Walkin Quote');
+  await scan(CODE.lighter);
+  await line('Fast Lighter Design 50ct').waitFor();
+  await stubPrint(page);
+  const saving = savedQuote(page);
+  await page.keyboard.press('F9');
+  await saving;
+  const pop = page.getByRole('dialog', { name: 'Quotation saved' });
+  await pop.waitFor();
+  assert.equal(await page.evaluate(() => window.__prints.length), 0, 'not printed');
+  await pop.getByRole('button', { name: 'Start next quotation' }).click();
+
+  await scan(CODE.lighter);
+  await line('Fast Lighter Design 50ct').waitFor();
+  await sw().getByRole('button', { name: 'Invoice' }).click();
+  await page.getByRole('heading', { name: 'Fast invoice' }).waitFor();
+  await page.waitForFunction(() => /^INV/.test(document.querySelector('[aria-label="Invoice Number"]')?.value || ''));
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#fast-due').inputValue(), '', 'the quotation date does not become the due date');
+  assert.equal(await lines().count(), 1);
+  await page.getByRole('button', { name: /Take payment/ }).waitFor();
+  noProblems();
+});
+
+test('staff see the switch only when they may make both; quotation-only staff get the quotation page, with raw print if that is their right', async () => {
+  await open(cashierPage);
+  assert.equal(await sw(cashierPage).count(), 0, 'invoices only: no switch');
+  await cashierPage.goto(`${srv.url}/admin/invoices/fast?type=quotation`);
+  await cashierPage.getByRole('heading', { name: 'Fast invoice' }).waitFor();
+
+  const quoter = await fx.staff(api, srv.url, { quotations: { view: true, create: true }, customers: { view: true }, quotation_print: { view: false } });
+  const qp = await newPage(browser, { viewport: VIEW });
+  try {
+    await loginUI(qp, srv.url, quoter.username, quoter.password);
+    await open(qp);
+    await qp.getByRole('heading', { name: 'Fast quotation' }).waitFor();
+    assert.equal(await sw(qp).count(), 0);
+    await qp.getByLabel('Customer name').fill('Fast Raw Quote Buyer');
+    await scan(CODE.lighter, qp);
+    await line('Fast Lighter Design 50ct', qp).waitFor();
+    await stubPrint(qp);
+    await qp.keyboard.press('F10');
+    await qp.waitForFunction(() => window.__prints.length === 1);
+    const text = (await qp.evaluate(() => window.__prints))[0];
+    assert.match(text, /Fast Lighter Design 50ct/);
+    assert.ok(!text.includes('Fast Raw Quote Buyer') && !text.includes('QUOTATION'), 'the raw copy');
+    const pop = qp.getByRole('dialog', { name: 'Quotation saved' });
+    assert.equal(await pop.getByRole('link', { name: 'Open as PDF' }).count(), 0);
+    assert.equal(await pop.getByRole('button', { name: 'Print', exact: true }).count(), 0);
+    noProblems(qp);
+  } finally {
+    await qp.close();
+  }
+  noProblems(cashierPage);
+});

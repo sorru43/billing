@@ -38,8 +38,8 @@ const MENU = [
     createKey: 'nav.new_invoice',
     createTitle: 'New Invoice',
   },
-  // the New Invoice screen on one page for the scanner and keyboard: for whoever may make invoices
-  { type: 'link', to: '/admin/invoices/fast', icon: <Zap size={16} />, key: 'nav.fast_invoice', title: 'Fast invoice', check: (can) => can('invoices', 'create') },
+  // the New Invoice screen on one page for the scanner and keyboard: for whoever may make invoices or quotations
+  { type: 'link', to: '/admin/invoices/fast', icon: <Zap size={16} />, key: 'nav.fast_invoice', title: 'Fast invoice', check: (can) => can('invoices', 'create') || can('quotations', 'create') },
   {
     type: 'link',
     to: '/admin/quotations',
@@ -353,7 +353,7 @@ function Header({ toggleSidebar }) {
   const [menu, setMenu] = useState(false);
   const quickItems = [
     can('invoices', 'create') && { label: t('nav.new_invoice', 'New Invoice'), icon: <ReceiptText size={18} />, to: '/admin/invoices/create-invoice' },
-    can('invoices', 'create') && { label: t('nav.fast_invoice', 'Fast invoice'), icon: <Zap size={18} />, to: '/admin/invoices/fast' },
+    (can('invoices', 'create') || can('quotations', 'create')) && { label: t('nav.fast_invoice', 'Fast invoice'), icon: <Zap size={18} />, to: '/admin/invoices/fast' },
     can('products', 'create') && { label: t('nav.new_product', 'New Product'), icon: <Box size={18} />, to: '/admin/products/new' },
   ].filter(Boolean);
 

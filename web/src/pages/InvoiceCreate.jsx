@@ -833,11 +833,15 @@ export function InvoicePaymentModal({
 // link to the invoice for staff who may open it, and saved.autoPrint (Save & Print, F10) prints straight away.
 // The role decides the buttons: Print and the PDF need "Print whole invoice", Raw print "Print raw invoice".
 // Save & Print prints the whole invoice when the role may, else the raw one.
+// saved.quote: a quotation made on the Fast page. The same popup under the quotation print rights; it has no
+// "printed" mark (only invoices lock after a print).
 function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
   const { t } = useI18n();
   const { company, can } = useAuth();
-  const canWhole = can('invoice_print');
-  const canRaw = can('invoice_print_raw');
+  const isQuote = Boolean(saved?.quote);
+  const canWhole = isQuote ? can('quotations') && can('quotation_print') : can('invoice_print');
+  const canRaw = isQuote ? can('quotations') && can('quotation_print_raw') : can('invoice_print_raw');
+  const base = isQuote ? '/quotations' : '/invoices';
   const printSettings = usePrintSettings();
   const [doc, setDoc] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -850,7 +854,7 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
     const frame = requestAnimationFrame(() => requestAnimationFrame(async () => {
       if (!live) return;
       try {
-        await api.post(`/invoices/${doc.inv.id}/printed`, { raw: Boolean(doc.raw) });
+        if (!doc.quote) await api.post(`/invoices/${doc.inv.id}/printed`, { raw: Boolean(doc.raw) });
       } catch (e) {
         toast.error(e.message);
         setBusy(false);
@@ -875,8 +879,17 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
     setBusy(true);
     try {
       const raw = asRaw ? (await api.get('/settings/raw-print')).data : null;
-      const inv = doc ? doc.inv : (await api.get(`/invoices/${saved.id}`)).data;
-      setDoc({ inv, raw }); // a new object: printing again runs the effect again
+      let next = doc;
+      if (!next) {
+        const { data } = await api.get(`${base}/${saved.id}`);
+        next = isQuote
+          ? {
+            inv: { ...data, invoiceNumber: data.quoteNumber, invoiceDate: data.quoteDate, dueDate: null, paidAmount: 0, payments: [] },
+            quote: { validUntil: data.validUntil, terms: data.terms },
+          }
+          : { inv: data };
+      }
+      setDoc({ ...next, raw }); // a new object: printing again runs the effect again
     } catch (e) {
       toast.error(e.message);
       setBusy(false);
@@ -891,7 +904,7 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
   if (!saved) return null;
 
   return (
-    <Modal isOpen onClose={onNext} title={t('inv.saved_title', 'Invoice saved')} size="md">
+    <Modal isOpen onClose={onNext} title={isQuote ? t('fast.quote_saved', 'Quotation saved') : t('inv.saved_title', 'Invoice saved')} size="md">
       <div className="space-y-4 text-center">
         <FileCheck size={40} className="mx-auto text-emerald-600" />
         <div>
@@ -900,7 +913,7 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
             {saved.customerName} · {money(saved.total)}
           </p>
         </div>
-        {!canOpen && (canWhole || canRaw) && (
+        {!isQuote && !canOpen && (canWhole || canRaw) && (
           <p className="text-xs text-gray-500">
             {t('inv.saved_print_once', 'Print it now. After printing, an admin has to approve access to open it again.')}
           </p>
@@ -935,25 +948,25 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
             onClick={onNext}
             className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-100 cursor-pointer"
           >
-            <CirclePlus size={16} /> {t('inv.start_next', 'Start next invoice')}
+            <CirclePlus size={16} /> {isQuote ? t('fast.next_quote', 'Start next quotation') : t('inv.start_next', 'Start next invoice')}
           </button>
         </div>
         {canWhole && (
-          <a href={`/api/invoices/${saved.id}/pdf`} target="_blank" rel="noopener" className="inline-block text-xs font-semibold text-purple-600 hover:underline">
+          <a href={`/api${base}/${saved.id}/pdf`} target="_blank" rel="noopener" className="inline-block text-xs font-semibold text-purple-600 hover:underline">
             {t('inv.open_pdf', 'Open as PDF')}
           </a>
         )}
         {canOpen && (
-          <Link to={`/admin/invoices/view/${saved.id}`} className="ml-4 inline-block text-xs font-semibold text-purple-600 hover:underline">
-            {t('fast.open_invoice', 'Open the invoice')}
+          <Link to={`/admin${base}/view/${saved.id}`} className="ml-4 inline-block text-xs font-semibold text-purple-600 hover:underline">
+            {isQuote ? t('fast.open_quote', 'Open the quotation') : t('fast.open_invoice', 'Open the invoice')}
           </Link>
         )}
       </div>
       {doc &&
         createPortal(
           <div className="print-doc">
-            <CompactInvoicePrint inv={doc.inv} company={company} settings={printSettings} raw={doc.raw} />
-            {(!doc.raw || doc.raw.watermark) && <PrintWatermark doc="invoice" />}
+            <CompactInvoicePrint inv={doc.inv} company={company} settings={printSettings} quote={doc.quote} raw={doc.raw} />
+            {(!doc.raw || doc.raw.watermark) && <PrintWatermark doc={doc.quote ? 'quotation' : 'invoice'} />}
           </div>,
           document.body,
         )}
@@ -1011,20 +1024,24 @@ const NO_PRICES = { products: new Map(), matrices: new Map(), rise: new Map() };
 // stand as quoted; its customer stays). Saving it converts the quotation.
 // layout "fast" (/admin/invoices/fast): the same new invoice on one keyboard-and-scanner page
 // (components/FastInvoice.jsx draws it). Every rule, check, popup and the save itself are the ones here.
+// Its Invoice / Quotation switch (?type=quotation) turns it into kind "quote" with the lines and customer kept.
 export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) {
-  const isQuote = kind === 'quote';
   const navigate = useNavigate();
+  const { company, can, user } = useAuth();
   const { id: editId } = useParams();
   const editing = Boolean(editId);
-  const [searchParams] = useSearchParams();
-  const fromQuote = !isQuote && !editing ? searchParams.get('fromQuote') : null;
-  const fast = layout === 'fast' && !isQuote && !editing;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const fast = layout === 'fast' && !editing;
+  const fromQuote = kind !== 'quote' && !editing ? searchParams.get('fromQuote') : null;
+  // the Fast page makes either one; staff who may make only one of them get that one, with no switch
+  const mayInvoice = can('invoices', 'create');
+  const mayQuote = can('quotations', 'create');
+  const isQuote = kind === 'quote' || (fast && !fromQuote && mayQuote && (!mayInvoice || searchParams.get('type') === 'quotation'));
   // fetched now so the payment step opens with Settings → Payments already known, not the defaults
   usePaymentSettings();
   const [quoteInfo, setQuoteInfo] = useState(null); // converting: { id, number, customerId }
   const [validAuto, setValidAuto] = useState(null); // new quotation: its validity days while "Valid until" follows the date
   const [quoteValidity, setQuoteValidity] = useState(false); // Settings → Quotations: quotations expire (Valid until is required)
-  const { company, can, user } = useAuth();
   const money = useMoney();
   // Where a new invoice sells from (also a converted quotation). Staff tied to a location always sell
   // from it, so they get no choice; neither does a business with one selling location.
@@ -1240,9 +1257,13 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
     handleScan(code);
   }, noBoxRef);
 
+  // the Fast page's switch may change what is being made while the number is on its way: a late answer is dropped
+  const makingQuote = useRef(isQuote);
+  makingQuote.current = isQuote;
   const loadNextNumber = () =>
     isQuote
       ? api.get('/quotations/next-number').then((r) => {
+        if (!makingQuote.current) return;
         setNumber(r.data.quoteNumber);
         // a new quotation starts with Settings → Quotations: valid for N days, and the default terms
         setValidAuto(r.data.validityEnabled ? r.data.validityDays : null);
@@ -1250,6 +1271,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         setForm((f) => ({ ...f, dueDate: r.data.validityEnabled ? addDays(f.invoiceDate || today(), r.data.validityDays) : '', terms: r.data.defaultTerms || '' }));
       }).catch(() => {})
       : api.get('/invoices/next-number').then((r) => {
+        if (makingQuote.current) return;
         setNumber(r.data.invoiceNumber);
       }).catch(() => {});
   useEffect(() => {
@@ -1261,7 +1283,19 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
   };
   useEffect(() => {
     if (!editing) loadNextNumber();
-  }, [editing]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, isQuote]);
+  // Fast page: Invoice / Quotation. The customer and lines stay; the due / valid-until date and the terms belong
+  // to the one being left (a quotation gets its own from Settings, above).
+  const switchFast = (toQuote) => {
+    if (toQuote === isQuote) return;
+    setNumber('');
+    setErrors({});
+    setValidAuto(null);
+    setForm((f) => ({ ...f, dueDate: '', terms: '', status: EMPTY_FORM.status }));
+    setPayment(EMPTY_PAYMENT);
+    setSearchParams(toQuote ? { type: 'quotation' } : {}, { replace: true });
+  };
 
   const level = LEVELS.find((l) => l.value === form.priceLevel);
   // Payments belong to the invoice's customer, so after one the customer stays.
@@ -1528,6 +1562,12 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         // the credit limit / licences / stock are only warnings on a quotation: the message lists them
         const warned = (r.data.warnings || []).length + (r.data.stockShort || []).length > 0 || r.data.priceApproval === 'pending';
         (warned ? toast.warn : toast.success)(r.message, { autoClose: warned ? 8000 : 3000 });
+        if (fast) {
+          // the page stays for the next customer; one held for a price approval has nothing to print yet
+          if (r.data.priceApproval) startNext();
+          else setSaved({ quote: true, id: r.data.id, invoiceNumber: r.data.quoteNumber, total: Number(r.data.total), customerName: r.data.customerName, autoPrint: printAfterSave.current });
+          return;
+        }
         navigate(can('quotations', 'view') ? `/admin/quotations/view/${r.data.id}` : '/admin');
         return;
       }
@@ -1615,8 +1655,10 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
     printAfterSave.current = true;
     handleSaveUnpaid();
   };
+  // F9: the payment, or for a quotation (it takes none) a save without printing
   const openPayment = () => {
     printAfterSave.current = false;
+    if (isQuote) return handleSave();
     if (validateInvoice()) setPaymentModalOpen(true);
   };
   const handleSaveUnpaid = (e) => {
@@ -1667,7 +1709,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         onAdd={addFromGrid}
         allowOversell={allowOversell || isQuote}
       />
-      <SavedInvoiceModal saved={saved} money={money} onNext={startNext} canOpen={fast && can('invoices', 'view')} />
+      <SavedInvoiceModal saved={saved} money={money} onNext={startNext} canOpen={fast && can(isQuote ? 'quotations' : 'invoices', 'view')} />
       {/* a sales rule (credit limit) stopped the save: block / warn / admin approval */}
       <BelowMinimumPopup
         key={`low-${ruleRefusal?.key || 'none'}`}
@@ -1715,6 +1757,11 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
       <FastInvoiceLayout
         topRef={topRef}
         dialogs={dialogs}
+        isQuote={isQuote}
+        onSwitch={mayInvoice && mayQuote && !quoteInfo ? switchFast : null}
+        changeDate={isQuote ? changeQuoteDate : (v) => setForm((f) => ({ ...f, invoiceDate: v }))}
+        changeDue={(v) => { if (isQuote) setValidAuto(null); setForm((f) => ({ ...f, dueDate: v })); }}
+        dueRequired={isQuote && quoteValidity}
         number={number}
         form={form}
         setForm={setForm}
@@ -1742,7 +1789,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         errors={errors}
         total={total}
         stockOf={stockOf}
-        allowOversell={allowOversell}
+        allowOversell={allowOversell || isQuote}
         canPrice={canPrice}
         setRow={setRow}
         typeRate={matrixPrice.type}
@@ -1783,9 +1830,9 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
               {!editing && step === 'payment' && <span className="text-gray-400 font-semibold"> · {t('inv.payment', 'Payment')}</span>}
             </h1>
             <div className="flex items-center gap-3">
-              {!isQuote && !editing && !quoteInfo && (
+              {!editing && !quoteInfo && (
                 <Link
-                  to="/admin/invoices/fast"
+                  to={isQuote ? '/admin/invoices/fast?type=quotation' : '/admin/invoices/fast'}
                   className="no-print inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-purple-700 border border-purple-200 bg-purple-50 rounded-lg hover:bg-purple-100"
                   title={t('fast.switch_hint', 'One page for the scanner and keyboard')}
                 >

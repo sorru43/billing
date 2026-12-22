@@ -12,6 +12,7 @@ import { useScannerKeys } from './BarcodeScan.jsx';
 // the lines, prices, stock rule, customer, payment, the save and every popup belong to InvoiceCreate.jsx,
 // which hands them in. Nothing about money is decided here.
 //
+// The switch at the top makes it an invoice or a quotation (no payment: F9 saves without printing).
 // Keys: F2 customer · F3 find item · Enter / Tab next cell · ↑ ↓ other line · Ctrl+Delete remove line ·
 // F9 payment · F10 save & print. The code cell at the foot of the grid has the cursor after each add.
 
@@ -122,7 +123,7 @@ export default function FastInvoiceLayout({
   customPrices, creditBar, licenceNote, locationSelect, lines, errors, total, stockOf, allowOversell, canPrice,
   setRow, typeRate, priceOption, removeRow, onScan, scanBoxRef, scanStatus, scanBusy, scanSound, setScanSound,
   find, setFind, pickFound, payOpen, openPayment, closePayment, paymentSection, savePaid, saveAndPrint, saving,
-  overlayOpen, fullScreenButton,
+  overlayOpen, fullScreenButton, isQuote, onSwitch, changeDate, changeDue, dueRequired,
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -177,7 +178,7 @@ export default function FastInvoiceLayout({
   useEffect(() => {
     if (!blocked) focusBox();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blocked, form.customerId]);
+  }, [blocked, form.customerId, isQuote]);
 
   // A scanner burst anywhere on the page (a quantity cell, the payment, the search) is a scan: the item is
   // added and the payment / search closes, so a barcode never ends up in an amount.
@@ -253,31 +254,48 @@ export default function FastInvoiceLayout({
     <div ref={topRef} style={{ '--fast-top': `${top}px` }} className="flex min-h-[calc(100dvh-var(--fast-top))] flex-col gap-3 lg:h-[calc(100dvh-var(--fast-top))]" data-testid="fast-invoice">
       {/* 1 · toolbar: title, the invoice's own fields, sound and full screen */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-xs">
-        <div className="mr-auto flex items-baseline gap-3">
-          <h1 className="text-xl font-bold tracking-tight text-gray-950">
-            {quoteInfo ? `${t('nav.fast_invoice', 'Fast invoice')} · ${quoteInfo.number}` : t('nav.fast_invoice', 'Fast invoice')}
+        <div className="mr-auto flex items-center gap-3">
+          {/* the switch names the page, so with it the title is for screen readers: the bar stays on one line */}
+          <h1 className={onSwitch ? 'sr-only' : 'text-xl font-bold tracking-tight text-gray-950'}>
+            {isQuote ? t('fast.quote_title', 'Fast quotation') : quoteInfo ? `${t('nav.fast_invoice', 'Fast invoice')} · ${quoteInfo.number}` : t('nav.fast_invoice', 'Fast invoice')}
           </h1>
+          {onSwitch && (
+            <div role="group" aria-label={t('fast.make', 'What to make')} className="inline-flex self-center rounded-lg border border-gray-300 bg-gray-100 p-0.5" data-testid="fast-switch">
+              {[[false, t('fast.make_invoice', 'Invoice')], [true, t('fast.make_quote', 'Quotation')]].map(([quote, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={isQuote === quote}
+                  disabled={saving}
+                  onClick={() => { onSwitch(quote); focusBox(); }}
+                  className={`h-8 cursor-pointer rounded-md px-4 text-sm font-bold transition-colors disabled:opacity-60 ${isQuote === quote ? 'bg-purple-600 text-white shadow-sm' : 'text-gray-600 hover:text-gray-950'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {!quoteInfo && (
-            <Link to="/admin/invoices/create-invoice" className="text-xs font-semibold text-gray-500 hover:text-purple-600 hover:underline">
+            <Link to={isQuote ? '/admin/quotations/create' : '/admin/invoices/create-invoice'} className="whitespace-nowrap text-xs font-semibold text-gray-500 hover:text-purple-600 hover:underline">
               {t('fast.classic', 'Classic view')}
             </Link>
           )}
         </div>
         <label className={field}>
-          {t('inv.price_level', 'Price Level')}
-          <input readOnly tabIndex={-1} aria-label={t('inv.price_level', 'Price Level')} value={levelLabel} title={t('fast.level_hint', "Set on the customer; a walk-in pays the Selling price")} className="h-9 w-32 rounded-md border-0 bg-gray-100 px-2.5 text-sm font-semibold text-gray-800 focus:outline-none" />
+          {t('fast.level', 'Level')}
+          <input readOnly tabIndex={-1} aria-label={t('inv.price_level', 'Price Level')} value={levelLabel} title={t('fast.level_hint', "Set on the customer; a walk-in pays the Selling price")} className="h-9 w-28 rounded-md border-0 bg-gray-100 px-2.5 text-sm font-semibold text-gray-800 focus:outline-none" />
         </label>
         <label className={field}>
           {t('fast.date', 'Date')}
-          <DateInput required aria-label={t('inv.invoice_date', 'Invoice Date')} value={form.invoiceDate} onChange={(v) => setForm((f) => ({ ...f, invoiceDate: v }))} className={`${boxCls} h-9 w-[8.5rem]`} />
+          <DateInput required aria-label={isQuote ? t('fast.quote_date', 'Quote Date') : t('inv.invoice_date', 'Invoice Date')} value={form.invoiceDate} onChange={changeDate} className={`${boxCls} h-9 w-[8.5rem]`} />
         </label>
         <label className={field} htmlFor="fast-due">
-          {t('inv.due_date', 'Due Date')}
-          <DateInput id="fast-due" min={form.invoiceDate} value={form.dueDate} onChange={(v) => setForm((f) => ({ ...f, dueDate: v }))} className={`${boxCls} h-9 w-[8.5rem]`} />
+          {isQuote ? t('fast.valid_until', 'Valid until') : t('inv.due_date', 'Due Date')}
+          <DateInput id="fast-due" required={dueRequired} min={form.invoiceDate} value={form.dueDate} onChange={changeDue} className={`${boxCls} h-9 w-[8.5rem] ${errors.validUntil ? 'border-red-500' : ''}`} />
         </label>
         <label className={field}>
-          {t('fast.invoice_no', 'Invoice #')}
-          <input readOnly tabIndex={-1} aria-label={t('inv.invoice_number', 'Invoice Number')} value={number} title="Assigned automatically when saved" className="h-9 w-28 rounded-md border-0 bg-gray-100 px-2.5 font-mono text-sm font-semibold text-gray-800 focus:outline-none" />
+          {isQuote ? t('fast.quote_no', 'Quote #') : t('fast.invoice_no', 'Invoice #')}
+          <input readOnly tabIndex={-1} aria-label={isQuote ? t('fast.quote_number', 'Quotation Number') : t('inv.invoice_number', 'Invoice Number')} value={number} title="Assigned automatically when saved" className="h-9 w-28 rounded-md border-0 bg-gray-100 px-2.5 font-mono text-sm font-semibold text-gray-800 focus:outline-none" />
         </label>
         <div className="flex items-center gap-2">
           <button
@@ -426,7 +444,7 @@ export default function FastInvoiceLayout({
                   </td>
                   <td className="px-1 py-1">
                     <div className="flex items-center justify-end gap-1">
-                      {l.source === 'manual' && form.customerId && Number(l.rate) > 0 && (
+                      {!isQuote && l.source === 'manual' && form.customerId && Number(l.rate) > 0 && (
                         <label
                           title={t('inv.remember_price', 'Keep as their price')}
                           className={`flex h-7 shrink-0 cursor-pointer select-none items-center gap-1 rounded-md px-1.5 text-[11px] font-semibold ${l.remember !== false ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-500'}`}
@@ -568,7 +586,7 @@ export default function FastInvoiceLayout({
           <dd className="text-right font-mono tabular-nums text-gray-950">{money(taxes)}</dd>
         </dl>
         <div className="flex min-w-[240px] flex-col justify-center rounded-lg bg-gray-950 px-5 py-2.5 text-white">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">{t('inv.balance_due', 'Balance Due')}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">{isQuote ? t('fast.quote_total', 'Quotation Total') : t('inv.balance_due', 'Balance Due')}</p>
           <p className="text-right text-[34px] font-extrabold leading-tight tracking-tight tabular-nums" data-testid="fast-total">{money(total)}</p>
         </div>
         <div className="flex min-w-[210px] flex-col gap-2">
@@ -586,7 +604,7 @@ export default function FastInvoiceLayout({
             onClick={openPayment}
             className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-5 text-sm font-bold text-gray-900 transition-colors hover:bg-gray-100 disabled:opacity-60"
           >
-            {t('fast.take_payment', 'Take payment')} <Kbd>F9</Kbd>
+            {isQuote ? t('fast.save_quote', 'Save quotation') : t('fast.take_payment', 'Take payment')} <Kbd>F9</Kbd>
           </button>
         </div>
       </div>
@@ -599,7 +617,7 @@ export default function FastInvoiceLayout({
         <span><Kbd>Tab</Kbd> {t('fast.key_next_col', 'Next column')}</span>
         <span><Kbd>↑</Kbd> <Kbd>↓</Kbd> {t('fast.key_lines', 'Other line')}</span>
         <span><Kbd>Ctrl</Kbd>+<Kbd>Del</Kbd> {t('fast.key_remove', 'Remove line')}</span>
-        <span><Kbd>F9</Kbd> {t('inv.payment', 'Payment')}</span>
+        <span><Kbd>F9</Kbd> {isQuote ? t('fast.save_quote', 'Save quotation') : t('inv.payment', 'Payment')}</span>
         <span><Kbd>F10</Kbd> {t('fast.key_save_print', 'Save & print')}</span>
       </div>
 

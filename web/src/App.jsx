@@ -190,7 +190,7 @@ export default function App() {
               <Route path="returns/view/:id" element={g('returns', <ReturnView />)} />
               <Route path="invoices" element={g('invoices', <Invoices />)} />
               <Route path="invoices/create-invoice" element={g('invoices', <InvoiceCreate />, 'create')} />
-              <Route path="invoices/fast" element={g('invoices', <InvoiceCreate key="fast" layout="fast" />, 'create')} />
+              <Route path="invoices/fast" element={<Guard check={(can) => can('invoices', 'create') || can('quotations', 'create')}><InvoiceCreate key="fast" layout="fast" /></Guard>} />
               <Route path="invoices/view/:id" element={g('invoices', <InvoiceView />)} />
               <Route path="invoices/edit/:id" element={g('invoices', <InvoiceCreate />, 'edit')} />
               <Route path="price-approvals" element={g('sell_below_minimum', <PriceApprovals />)} />
