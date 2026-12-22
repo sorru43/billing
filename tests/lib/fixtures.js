@@ -73,10 +73,11 @@ export async function balance(api, customerId) {
 // A staff role with exactly these rights ({ slug: { view, create, edit, delete } }), a user in it, logged in.
 // "See cost prices" comes with it, as the roles made before that right existed got it; pass
 // product_cost: {} for a role without it.
+// Both invoice prints ("Print whole invoice", "Print raw invoice") come with it too; pass invoice_print: {} to leave one out.
 // `user`: more fields for the user (locationId ties them to a location).
 export async function staff(admin, base, perms, user = {}) {
   const role = expectStatus(await admin.post('/roles', { roleName: uniq('Role'), status: true }), 201, 'create role').data;
-  const full = Object.fromEntries(Object.entries({ product_cost: { view: true }, ...perms }).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
+  const full = Object.fromEntries(Object.entries({ product_cost: { view: true }, invoice_print: { view: true }, invoice_print_raw: { view: true }, ...perms }).map(([slug, p]) => [slug, { view: false, create: false, edit: false, delete: false, ...p }]));
   expectStatus(await admin.put(`/roles/${role.id}/permissions`, { permissions: full }), 200, 'set permissions');
   const username = uniq('user').replace(/\s+/g, '').toLowerCase().slice(0, 30);
   const password = 'Staff-Test-12345';

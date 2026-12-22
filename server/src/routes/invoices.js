@@ -301,6 +301,9 @@ async function canOpenInvoice(req, inv) {
   return (await lockState(req, inv.id)).open;
 }
 const openFailMessage = (req, inv) => (canOnInvoice(req, inv.status, 'view') ? LOCKED_MESSAGE : noAccessMessage(inv.status));
+// Print and the PDF need "Print whole invoice", Raw print its own row.
+const NO_WHOLE_PRINT = "Your role can't print the whole invoice";
+const NO_RAW_PRINT = "Your role can't use Raw print";
 const viewOrCreate = (req, res, next) =>
   can(req, 'invoices', 'view') || can(req, 'invoices', 'create') ? next() : fail(res, 403, 'You do not have permission to do this');
 
@@ -477,6 +480,7 @@ r.get('/:id', viewOrCreate, h(async (req, res) => {
 }));
 
 r.get('/:id/pdf', viewOrCreate, h(async (req, res) => {
+  if (!can(req, 'invoice_print', 'view')) return fail(res, 403, NO_WHOLE_PRINT);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const { rows } = await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id]);
   if (!rows.length) return fail(res, 404, 'Invoice not found');
@@ -1010,8 +1014,11 @@ r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
   ok(res, { sends: balance ? 'balance' : 'document' }, balance ? `Balance emailed to ${to.data}` : `Invoice emailed to ${to.data}`);
 }));
 
-// The Print button calls this before opening the print dialog: a locked-out cashier's window closes.
+// Print and Raw print ({ raw: true }) call this before opening the print dialog: the role must allow that
+// print, and a locked-out cashier's window closes.
 r.post('/:id/printed', viewOrCreate, h(async (req, res) => {
+  const raw = req.body?.raw === true;
+  if (!can(req, raw ? 'invoice_print_raw' : 'invoice_print', 'view')) return fail(res, 403, raw ? NO_RAW_PRINT : NO_WHOLE_PRINT);
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const inv = (await query(`SELECT id, status, invoice_number FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
   if (!inv) return fail(res, 404, 'Invoice not found');

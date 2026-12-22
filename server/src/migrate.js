@@ -1252,6 +1252,20 @@ ALTER TABLE customer_messages ADD COLUMN IF NOT EXISTS html text NOT NULL DEFAUL
 ALTER TABLE customer_message_batches ADD COLUMN IF NOT EXISTS month text;
 ALTER TABLE customer_message_batches DROP CONSTRAINT IF EXISTS customer_message_batches_kind_check;
 ALTER TABLE customer_message_batches ADD CONSTRAINT customer_message_batches_kind_check CHECK (kind IN ('balance', 'come_back', 'monthly'));
+
+-- 2026-12-22: "Print whole invoice" and "Print raw invoice" (modules.js). Once, every role that makes or sees
+-- invoices gets both, so everyone prints as before until an admin unticks one.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_invoice_print_2026_12_22') THEN
+    INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete)
+    SELECT DISTINCT rp.role_id, s.slug, true, false, false, false
+      FROM role_permissions rp CROSS JOIN (VALUES ('invoice_print'), ('invoice_print_raw')) AS s(slug)
+     WHERE (rp.module_slug = 'invoices' AND rp.can_create)
+        OR (rp.module_slug IN ('invoices_unpaid', 'invoices_paid') AND rp.can_view)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO settings (key, value) VALUES ('perm_invoice_print_2026_12_22', 'true');
+  END IF;
+END $$;
 `;
 
 // Keep every document-number sequence ahead of the numbers already used. Rows added without the

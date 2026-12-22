@@ -66,6 +66,10 @@ export const MODULE_GROUPS = [
       // Without this, staff can open an invoice only right after creating it (until the first print,
       // or 30 minutes) or after an admin approves their request. Only "view" applies.
       { slug: 'invoice_history', moduleName: 'See past invoices (no admin approval needed)', actions: ['view'] },
+      // The two ways to print an invoice (routes/invoices.js). Whole covers Print and the PDF; a role with only
+      // Raw gets the Raw print button alone, so nobody hands out the full invoice by mistake.
+      { slug: 'invoice_print', moduleName: 'Print whole invoice', actions: ['view'], note: 'The Print and PDF buttons: header, customer and everything else.' },
+      { slug: 'invoice_print_raw', moduleName: 'Print raw invoice', actions: ['view'], note: 'The Raw print button: only the parts ticked in Settings → Raw Print.' },
       // Without it (view only), the invoice screen sets prices by itself and the server holds to it
       // (invoices.js, applyPriceRules): each line gets the customer's own price, else the price of the
       // customer's level. The level itself is never chosen on an invoice: it is set on the customer.
@@ -132,7 +136,7 @@ export const ACTIONS = ['view', 'create', 'edit', 'delete'];
 // auth.js loadPermissions drops these rows for them, so every check and the screens (/auth/me) agree.
 // The stock reports stay.
 export const MONEY_MODULES = [
-  'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_prices', 'payment_history', 'payment_clearance',
+  'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_print', 'invoice_print_raw', 'invoice_prices', 'payment_history', 'payment_clearance',
   'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff', 'staff_attendance',
   'sell_below_minimum', 'product_cost', 'dashboard_money', 'customer_messages',
   'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',

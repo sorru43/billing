@@ -150,6 +150,9 @@ export default function InvoiceView() {
   const [cancelling, setCancelling] = useState(false);
   // Raw print: Settings → Raw Print's parts while the page prints, then back to the full copy
   const [raw, setRaw] = useState(null);
+  // Role Permissions: "Print whole invoice" (Print, PDF) and "Print raw invoice" (Raw print)
+  const canWhole = can('invoice_print');
+  const canRaw = can('invoice_print_raw');
   const mayCancel = useCancelWindows(useMemo(() => (inv && !inv.locked ? [inv] : []), [inv]));
 
   const isAdmin = user?.user_type === 1;
@@ -231,7 +234,7 @@ export default function InvoiceView() {
     let parts;
     try {
       parts = (await api.get('/settings/raw-print')).data;
-      if (restricted) await api.post(`/invoices/${id}/printed`);
+      if (restricted) await api.post(`/invoices/${id}/printed`, { raw: true });
     } catch (e) {
       return toast.error(e.message);
     }
@@ -246,21 +249,27 @@ export default function InvoiceView() {
           <ArrowLeft size={16} /> Invoices
         </button>
         <div className={`flex flex-wrap gap-2${held ? ' hidden' : ''}`}>
-          <a
-            href={`/api/invoices/${id}/pdf`}
-            target="_blank"
-            rel="noopener"
-            onClick={() => restricted && setPrinted(true)}
-            className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}
-          >
-            <Download size={16} /> PDF
-          </a>
-          <button onClick={print} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
-            <Printer size={16} /> Print
-          </button>
-          <button onClick={rawPrint} title="Print only the parts ticked in Settings → Raw Print" className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
-            <Printer size={16} /> Raw print
-          </button>
+          {canWhole && (
+            <>
+              <a
+                href={`/api/invoices/${id}/pdf`}
+                target="_blank"
+                rel="noopener"
+                onClick={() => restricted && setPrinted(true)}
+                className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}
+              >
+                <Download size={16} /> PDF
+              </a>
+              <button onClick={print} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
+                <Printer size={16} /> Print
+              </button>
+            </>
+          )}
+          {canRaw && (
+            <button onClick={rawPrint} title="Print only the parts ticked in Settings → Raw Print" className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
+              <Printer size={16} /> Raw print
+            </button>
+          )}
           {!cancelled && (
             <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
               <Mail size={16} /> Email
@@ -356,7 +365,7 @@ export default function InvoiceView() {
       {/* On paper: the compact layout (CompactInvoicePrint, Settings → Invoice Print) replaces this sheet. With
           the classic layout this sheet prints (index.css "invoice-sheet"): the wide layout, at least one full
           A4 page tall with the notes and totals at the bottom of the sheet. */}
-      <div className={`invoice-sheet bg-white border border-gray-200 rounded-lg p-6 md:p-8 space-y-6${compact || raw ? ' print-hide' : ''}`}>
+      <div className={`invoice-sheet bg-white border border-gray-200 rounded-lg p-6 md:p-8 space-y-6${compact || raw || !canWhole ? ' print-hide' : ''}`}>
         <div className="flex justify-between items-start">
           <Logo kind="invoice" className="w-36" />
           <div className="text-right">
@@ -463,9 +472,15 @@ export default function InvoiceView() {
       </div>
 
       {/* Raw print uses the compact copy with only its ticked parts, whatever the layout */}
-      {(compact || raw) && <CompactInvoicePrint inv={inv} company={company} settings={printSettings} raw={raw} />}
+      {(raw || (compact && canWhole)) && <CompactInvoicePrint inv={inv} company={company} settings={printSettings} raw={raw} />}
+      {/* the browser's own Print (Ctrl+P) never gives a role without "Print whole invoice" the full copy */}
+      {!canWhole && !raw && (
+        <p className="hidden print-only" data-testid="no-whole-print">
+          {canRaw ? 'Use the Raw print button to print this invoice.' : "Your role can't print invoices."}
+        </p>
+      )}
       {/* Settings → Watermark: over every printed page, either layout (on a raw print only when ticked) */}
-      {(!raw || raw.watermark) && <PrintWatermark doc="invoice" />}
+      {(raw ? raw.watermark : canWhole) && <PrintWatermark doc="invoice" />}
 
       <InvoicePayments inv={inv} onChange={load} />
 

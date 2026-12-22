@@ -831,9 +831,13 @@ export function InvoicePaymentModal({
 // window for a cashier without "See past invoices"), then printed. The PDF link stays for saving a copy.
 // The Fast invoice page shows it to everyone, so the next invoice starts on the same screen: canOpen adds a
 // link to the invoice for staff who may open it, and saved.autoPrint (Save & Print, F10) prints straight away.
+// The role decides the buttons: Print and the PDF need "Print whole invoice", Raw print "Print raw invoice".
+// Save & Print prints the whole invoice when the role may, else the raw one.
 function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
   const { t } = useI18n();
-  const { company } = useAuth();
+  const { company, can } = useAuth();
+  const canWhole = can('invoice_print');
+  const canRaw = can('invoice_print_raw');
   const printSettings = usePrintSettings();
   const [doc, setDoc] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -846,7 +850,7 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
     const frame = requestAnimationFrame(() => requestAnimationFrame(async () => {
       if (!live) return;
       try {
-        await api.post(`/invoices/${doc.id}/printed`);
+        await api.post(`/invoices/${doc.inv.id}/printed`, { raw: Boolean(doc.raw) });
       } catch (e) {
         toast.error(e.message);
         setBusy(false);
@@ -867,11 +871,12 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
     };
   }, [doc]);
 
-  const print = async () => {
+  const print = async (asRaw) => {
     setBusy(true);
     try {
-      const { data } = doc ? { data: doc } : await api.get(`/invoices/${saved.id}`);
-      setDoc({ ...data }); // a new object: printing again runs the effect again
+      const raw = asRaw ? (await api.get('/settings/raw-print')).data : null;
+      const inv = doc ? doc.inv : (await api.get(`/invoices/${saved.id}`)).data;
+      setDoc({ inv, raw }); // a new object: printing again runs the effect again
     } catch (e) {
       toast.error(e.message);
       setBusy(false);
@@ -879,7 +884,7 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
   };
   // Save & Print: the print window opens by itself, once per saved invoice.
   useEffect(() => {
-    if (saved?.autoPrint) print();
+    if (saved?.autoPrint && (canWhole || canRaw)) print(!canWhole);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
 
@@ -895,21 +900,36 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
             {saved.customerName} · {money(saved.total)}
           </p>
         </div>
-        {!canOpen && (
+        {!canOpen && (canWhole || canRaw) && (
           <p className="text-xs text-gray-500">
             {t('inv.saved_print_once', 'Print it now. After printing, an admin has to approve access to open it again.')}
           </p>
         )}
         <div className="flex flex-col sm:flex-row gap-2 justify-center">
-          <button
-            type="button"
-            onClick={print}
-            disabled={busy}
-            autoFocus
-            className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-purple-600 text-white font-semibold hover:bg-gray-950 cursor-pointer disabled:opacity-70"
-          >
-            <Printer size={16} /> {t('inv.print', 'Print')}
-          </button>
+          {canWhole && (
+            <button
+              type="button"
+              onClick={() => print(false)}
+              disabled={busy}
+              autoFocus
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-purple-600 text-white font-semibold hover:bg-gray-950 cursor-pointer disabled:opacity-70"
+            >
+              <Printer size={16} /> {t('inv.print', 'Print')}
+            </button>
+          )}
+          {canRaw && (
+            <button
+              type="button"
+              onClick={() => print(true)}
+              disabled={busy}
+              autoFocus={!canWhole}
+              className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg font-semibold cursor-pointer disabled:opacity-70 ${
+                canWhole ? 'border border-gray-300 text-gray-700 hover:bg-gray-100' : 'bg-purple-600 text-white hover:bg-gray-950'
+              }`}
+            >
+              <Printer size={16} /> {t('inv.raw_print', 'Raw print')}
+            </button>
+          )}
           <button
             type="button"
             onClick={onNext}
@@ -918,9 +938,11 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
             <CirclePlus size={16} /> {t('inv.start_next', 'Start next invoice')}
           </button>
         </div>
-        <a href={`/api/invoices/${saved.id}/pdf`} target="_blank" rel="noopener" className="inline-block text-xs font-semibold text-purple-600 hover:underline">
-          {t('inv.open_pdf', 'Open as PDF')}
-        </a>
+        {canWhole && (
+          <a href={`/api/invoices/${saved.id}/pdf`} target="_blank" rel="noopener" className="inline-block text-xs font-semibold text-purple-600 hover:underline">
+            {t('inv.open_pdf', 'Open as PDF')}
+          </a>
+        )}
         {canOpen && (
           <Link to={`/admin/invoices/view/${saved.id}`} className="ml-4 inline-block text-xs font-semibold text-purple-600 hover:underline">
             {t('fast.open_invoice', 'Open the invoice')}
@@ -930,8 +952,8 @@ function SavedInvoiceModal({ saved, money, onNext, canOpen = false }) {
       {doc &&
         createPortal(
           <div className="print-doc">
-            <CompactInvoicePrint inv={doc} company={company} settings={printSettings} />
-            <PrintWatermark doc="invoice" />
+            <CompactInvoicePrint inv={doc.inv} company={company} settings={printSettings} raw={doc.raw} />
+            {(!doc.raw || doc.raw.watermark) && <PrintWatermark doc="invoice" />}
           </div>,
           document.body,
         )}

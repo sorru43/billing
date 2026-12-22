@@ -219,3 +219,81 @@ test('invoice: for a cashier whose invoices lock on print, Raw print counts as t
     await sp.close();
   }
 });
+
+// ---- Role Permissions: "Print whole invoice" and "Print raw invoice" ------------------------------------
+
+const buttons = async (p) => ({
+  pdf: await p.getByRole('link', { name: /PDF/ }).count(),
+  print: await p.getByRole('button', { name: 'Print', exact: true }).count(),
+  raw: await p.getByRole('button', { name: 'Raw print' }).count(),
+});
+
+test('a raw-only worker gets the Raw print button alone, and the browser print gives no invoice', async () => {
+  const inv = await newInvoice();
+  const see = { invoices_unpaid: { view: true }, invoice_history: { view: true } };
+  const worker = await fx.staff(api, srv.url, { ...see, invoice_print: { view: false } });
+  const office = await fx.staff(api, srv.url, { ...see, invoice_print_raw: { view: false } });
+  const sp = await newPage(browser);
+  const op = await newPage(browser);
+  try {
+    await loginUI(sp, srv.url, worker.username, worker.password);
+    for (const layout of ['compact', 'classic']) {
+      expectStatus(await api.put('/settings/print', { layout }), 200);
+      await openInvoice(inv, sp);
+      assert.deepEqual(await buttons(sp), { pdf: 0, print: 0, raw: 1 }, layout);
+      await sp.emulateMedia({ media: null });
+      const ctrlP = (await pdfPages(await sp.pdf({ format: 'A4', preferCSSPageSize: true }))).map((p) => p.text).join('\n');
+      assert.ok(!ctrlP.includes('Raw Invoice Buyer') && !ctrlP.includes(inv.invoiceNumber), `${layout}: no invoice on a browser print`);
+      assert.match(ctrlP, /Use the Raw print button/);
+      await sp.getByRole('button', { name: 'Raw print' }).click();
+      await sp.waitForFunction(() => window.__prints === 1);
+      const raw = (await pdfPages(await sp.pdf({ format: 'A4', preferCSSPageSize: true }))).map((p) => p.text).join('\n');
+      assert.match(raw, /Total\s*\$40\.00/);
+      assert.ok(!raw.includes('Raw Invoice Buyer') && !raw.includes('Use the Raw print button'), `${layout}: the raw copy only`);
+      await sp.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    }
+    assert.deepEqual(sp.problems, []);
+    await loginUI(op, srv.url, office.username, office.password);
+    await openInvoice(inv, op);
+    assert.deepEqual(await buttons(op), { pdf: 1, print: 1, raw: 0 }, 'whole only');
+  } finally {
+    expectStatus(await api.put('/settings/print', { layout: 'compact' }), 200, 'reset');
+    await sp.close();
+    await op.close();
+  }
+});
+
+test('Fast invoice, raw-only worker: Save & Print (F10) prints the raw copy, and the popup offers Raw print only', async () => {
+  const worker = await fx.staff(api, srv.url, { invoices: { create: true }, customers: { view: true }, products: { view: true }, invoice_print: { view: false } });
+  const sp = await newPage(browser);
+  try {
+    await loginUI(sp, srv.url, worker.username, worker.password);
+    await sp.goto(`${srv.url}/admin/invoices/fast`);
+    await sp.getByLabel('Customer name').waitFor();
+    await sp.evaluate(() => {
+      window.__docs = [];
+      window.print = () => {
+        window.__docs.push(document.querySelector('.print-doc')?.textContent || '');
+        window.dispatchEvent(new Event('afterprint'));
+      };
+    });
+    await sp.getByLabel('Customer name').fill('Fast Raw Walkin');
+    await sp.keyboard.press('Escape');
+    await sp.getByLabel('Item code').last().click();
+    await sp.keyboard.type('8830000100', { delay: 0 });
+    await sp.keyboard.press('Enter');
+    await sp.getByTestId('fast-line').first().waitFor();
+    const marked = sp.waitForResponse((r) => /\/printed$/.test(r.url()));
+    await sp.keyboard.press('F10');
+    assert.equal((await marked).status(), 200);
+    await sp.waitForFunction(() => window.__docs.length === 1);
+    const [doc] = await sp.evaluate(() => window.__docs);
+    assert.match(doc, /Raw Classic King Size Slim 50pk/);
+    assert.ok(!doc.includes('Fast Raw Walkin') && !doc.includes(shop), 'no customer, no shop name');
+    const pop = sp.getByRole('dialog', { name: 'Invoice saved' });
+    assert.deepEqual(await buttons(pop), { pdf: 0, print: 0, raw: 1 });
+    assert.deepEqual(sp.problems, []);
+  } finally {
+    await sp.close();
+  }
+});
