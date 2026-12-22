@@ -270,7 +270,7 @@ export default function InvoiceView() {
               <Printer size={16} /> Raw print
             </button>
           )}
-          {!cancelled && (
+          {!cancelled && can('invoice_email') && (
             <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
               <Mail size={16} /> Email
             </button>

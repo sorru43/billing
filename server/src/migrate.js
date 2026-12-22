@@ -1253,8 +1253,9 @@ ALTER TABLE customer_message_batches ADD COLUMN IF NOT EXISTS month text;
 ALTER TABLE customer_message_batches DROP CONSTRAINT IF EXISTS customer_message_batches_kind_check;
 ALTER TABLE customer_message_batches ADD CONSTRAINT customer_message_batches_kind_check CHECK (kind IN ('balance', 'come_back', 'monthly'));
 
--- 2026-12-22: "Print whole invoice" and "Print raw invoice" (modules.js). Once, every role that makes or sees
--- invoices gets both, so everyone prints as before until an admin unticks one.
+-- 2026-12-22: who prints the whole document, who prints it raw and who emails it, for invoices and quotations
+-- (modules.js). Once, every role gets the rows for what it could do before, so nothing changes until an admin
+-- unticks one: printing for roles that make or see them, emailing for roles that see invoices / edit quotations.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'perm_invoice_print_2026_12_22') THEN
     INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete)
@@ -1262,6 +1263,15 @@ DO $$ BEGIN
       FROM role_permissions rp CROSS JOIN (VALUES ('invoice_print'), ('invoice_print_raw')) AS s(slug)
      WHERE (rp.module_slug = 'invoices' AND rp.can_create)
         OR (rp.module_slug IN ('invoices_unpaid', 'invoices_paid') AND rp.can_view)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete)
+    SELECT DISTINCT rp.role_id, 'invoice_email', true, false, false, false
+      FROM role_permissions rp WHERE rp.module_slug IN ('invoices_unpaid', 'invoices_paid') AND rp.can_view
+    ON CONFLICT DO NOTHING;
+    INSERT INTO role_permissions (role_id, module_slug, can_view, can_create, can_edit, can_delete)
+    SELECT rp.role_id, s.slug, true, false, false, false
+      FROM role_permissions rp CROSS JOIN (VALUES ('quotation_print'), ('quotation_print_raw'), ('quotation_email')) AS s(slug)
+     WHERE rp.module_slug = 'quotations' AND (CASE WHEN s.slug = 'quotation_email' THEN rp.can_edit ELSE rp.can_view END)
     ON CONFLICT DO NOTHING;
     INSERT INTO settings (key, value) VALUES ('perm_invoice_print_2026_12_22', 'true');
   END IF;

@@ -304,6 +304,7 @@ const openFailMessage = (req, inv) => (canOnInvoice(req, inv.status, 'view') ? L
 // Print and the PDF need "Print whole invoice", Raw print its own row.
 const NO_WHOLE_PRINT = "Your role can't print the whole invoice";
 const NO_RAW_PRINT = "Your role can't use Raw print";
+const mayEmail = (req, res, next) => (can(req, 'invoice_email', 'view') ? next() : fail(res, 403, "Your role can't email invoices"));
 const viewOrCreate = (req, res, next) =>
   can(req, 'invoices', 'view') || can(req, 'invoices', 'create') ? next() : fail(res, 403, 'You do not have permission to do this');
 
@@ -985,7 +986,7 @@ r.put('/:id', requirePerm('invoices', 'edit'), h(async (req, res) => {
 
 // What the Email button sends for this invoice: its PDF, or with Settings → Email on Balance only what
 // the customer owes (a walk-in has no balance, so its PDF goes).
-r.get('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
+r.get('/:id/email', requirePerm('invoices', 'view'), mayEmail, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const inv = (await query(`SELECT * FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
   if (!inv) return fail(res, 404, 'Invoice not found');
@@ -994,7 +995,7 @@ r.get('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
 }));
 
 // Send the invoice to the customer (or another address).
-r.post('/:id/email', requirePerm('invoices', 'view'), h(async (req, res) => {
+r.post('/:id/email', requirePerm('invoices', 'view'), mayEmail, h(async (req, res) => {
   if (!isUuid(req.params.id)) return fail(res, 404, 'Invoice not found');
   const to = z.string().trim().email().max(200).safeParse(req.body?.to);
   if (!to.success) return fail(res, 422, 'Enter a valid email address', { to: 'Enter a valid email address' });

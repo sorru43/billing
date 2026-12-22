@@ -112,6 +112,9 @@ export default function QuotationView() {
 
   const open = OPEN_QUOTE.includes(q.status);
   const mayEdit = can('quotations', 'edit');
+  // Role Permissions: "Print whole quotation" (Print, PDF), "Print raw quotation" (Raw print), "Email quotation"
+  const canWhole = can('quotation_print');
+  const canRaw = can('quotation_print_raw');
   const mayConvert = can('quotation_convert', 'view') && can('invoices', 'create');
   // a price below the minimum holds it ('pending' until an approver decides, 'rejected' until its prices
   // change): not printed, sent, approved or converted meanwhile
@@ -148,22 +151,22 @@ export default function QuotationView() {
           <ArrowLeft size={16} /> Quotations
         </button>
         <div className="flex flex-wrap gap-2">
-          {!held && (
+          {!held && canWhole && (
             <a href={`/api/quotations/${id}/pdf`} target="_blank" rel="noopener" className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
               <Download size={16} /> PDF
             </a>
           )}
-          {!held && (
+          {!held && canWhole && (
             <button onClick={() => window.print()} className={`${btn} bg-gray-200 text-gray-700 hover:bg-gray-300`}>
               <Printer size={16} /> Print
             </button>
           )}
-          {!held && (
+          {!held && canRaw && (
             <button onClick={rawPrint} title="Print only the parts ticked in Settings → Raw Print" className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
               <Printer size={16} /> Raw print
             </button>
           )}
-          {mayEdit && !held && (
+          {mayEdit && !held && can('quotation_email') && (
             <button onClick={() => setEmailing(true)} className={`${btn} bg-purple-600 text-white hover:bg-gray-950`}>
               <Mail size={16} /> Email
             </button>
@@ -319,8 +322,14 @@ export default function QuotationView() {
         </div>
       </div>
 
-      <CompactInvoicePrint inv={printable} company={company} settings={printSettings} quote={{ validUntil: q.validUntil, terms: q.terms }} raw={raw} />
-      {(!raw || raw.watermark) && <PrintWatermark doc="quotation" />}
+      {(raw || canWhole) && <CompactInvoicePrint inv={printable} company={company} settings={printSettings} quote={{ validUntil: q.validUntil, terms: q.terms }} raw={raw} />}
+      {/* the browser's own Print (Ctrl+P) never gives a role without "Print whole quotation" the full copy */}
+      {!canWhole && !raw && (
+        <p className="hidden print-only" data-testid="no-whole-print">
+          {canRaw ? 'Use the Raw print button to print this quotation.' : "Your role can't print quotations."}
+        </p>
+      )}
+      {(raw ? raw.watermark : canWhole) && <PrintWatermark doc="quotation" />}
 
       <EmailInvoiceModal kind="quote" invoice={emailing ? q : null} onClose={() => setEmailing(false)} onSent={load} />
       {decide && <DecideModal decide={decide} quote={q} toInvoice={mayConvert} onClose={() => setDecide(null)}

@@ -297,3 +297,55 @@ test('Fast invoice, raw-only worker: Save & Print (F10) prints the raw copy, and
     await sp.close();
   }
 });
+
+test('quotation: a raw-only worker gets no Print, PDF or Email, and the browser print gives no quotation', async () => {
+  const worker = await fx.staff(api, srv.url, { quotations: { view: true, edit: true }, quotation_print: { view: false }, quotation_email: { view: false } });
+  const sp = await newPage(browser);
+  try {
+    await loginUI(sp, srv.url, worker.username, worker.password);
+    await sp.goto(`${srv.url}/admin/quotations/view/${quote.id}`);
+    await sp.getByRole('button', { name: 'Raw print' }).waitFor();
+    await sp.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints += 1; }; });
+    assert.deepEqual(await buttons(sp), { pdf: 0, print: 0, raw: 1 });
+    assert.equal(await sp.getByRole('button', { name: 'Email' }).count(), 0);
+    await sp.emulateMedia({ media: null });
+    const text = async () => (await pdfPages(await sp.pdf({ format: 'A4', preferCSSPageSize: true }))).map((p) => p.text).join('\n');
+    const ctrlP = await text();
+    assert.ok(!ctrlP.includes(quote.quoteNumber) && !ctrlP.includes('Raw Print Smoke Shop') && !ctrlP.includes('Raw Classic'), 'no quotation on a browser print');
+    assert.match(ctrlP, /Use the Raw print button/);
+    await sp.getByRole('button', { name: 'Raw print' }).click();
+    await sp.waitForFunction(() => window.__prints === 1);
+    const raw = await text();
+    assert.match(raw, /\$101\.00/);
+    assert.ok(!raw.includes('Raw Print Smoke Shop') && !raw.includes('Use the Raw print button'));
+    assert.deepEqual(sp.problems, []);
+  } finally {
+    await sp.close();
+  }
+});
+
+test('invoice: without "Email invoice" there is no Email on the invoice or in the list; the admin has both', async () => {
+  const inv = await newInvoice();
+  const worker = await fx.staff(api, srv.url, { invoices_unpaid: { view: true }, invoice_history: { view: true }, full_lists: { view: true }, invoice_email: { view: false } });
+  const sp = await newPage(browser);
+  try {
+    await loginUI(sp, srv.url, worker.username, worker.password);
+    for (const [p, n] of [[page, 1], [sp, 0]]) {
+      await openInvoice(inv, p);
+      assert.equal(await p.getByRole('button', { name: 'Email' }).count(), n);
+      await p.goto(`${srv.url}/admin/invoices`);
+      const row = p.locator('tr', { hasText: inv.invoiceNumber });
+      await row.getByRole('button').last().click();
+      await p.getByText('View', { exact: true }).last().waitFor();
+      assert.equal(await p.getByText('Email to Customer').count(), n, 'list menu');
+    }
+    // the rows as the owner sees them: this worker's role, Email invoice unticked
+    const { rows } = await srv.db.query('SELECT role_id FROM users WHERE username = $1', [worker.username]);
+    await page.goto(`${srv.url}/admin/roles/permissions/${rows[0].role_id}`);
+    for (const name of ['Print whole invoice', 'Print raw invoice', 'Email invoice', 'Print whole quotation', 'Print raw quotation', 'Email quotation']) await page.locator('td', { hasText: name }).first().waitFor();
+    await page.locator('td', { hasText: 'Print raw quotation' }).first().scrollIntoViewIfNeeded();
+    await shot(page, 'role-permissions');
+  } finally {
+    await sp.close();
+  }
+});

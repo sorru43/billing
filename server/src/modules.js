@@ -70,6 +70,7 @@ export const MODULE_GROUPS = [
       // Raw gets the Raw print button alone, so nobody hands out the full invoice by mistake.
       { slug: 'invoice_print', moduleName: 'Print whole invoice', actions: ['view'], note: 'The Print and PDF buttons: header, customer and everything else.' },
       { slug: 'invoice_print_raw', moduleName: 'Print raw invoice', actions: ['view'], note: 'The Raw print button: only the parts ticked in Settings → Raw Print.' },
+      { slug: 'invoice_email', moduleName: 'Email invoice', actions: ['view'], note: 'The Email button. It sends the whole invoice to the address typed.' },
       // Without it (view only), the invoice screen sets prices by itself and the server holds to it
       // (invoices.js, applyPriceRules): each line gets the customer's own price, else the price of the
       // customer's level. The level itself is never chosen on an invoice: it is set on the customer.
@@ -84,6 +85,10 @@ export const MODULE_GROUPS = [
       // REQ-11.02: price a line under cost + the category's margin, and approve others' requests to.
       { slug: 'sell_below_minimum', moduleName: 'Sell below minimum price', actions: ['view'], note: 'Also approves requests from staff. A note is always needed.' },
       { slug: 'quotations', moduleName: 'Quotations', note: 'Edit also covers Mark as sent and Approve. Reject deletes the quotation, so it needs Edit and Delete.' },
+      // The same three for quotations (routes/quotations.js). Emailing also needs Quotations edit: it marks a draft as sent.
+      { slug: 'quotation_print', moduleName: 'Print whole quotation', actions: ['view'], note: 'The Print and PDF buttons: header, customer and everything else.' },
+      { slug: 'quotation_print_raw', moduleName: 'Print raw quotation', actions: ['view'], note: 'The Raw print button: only the parts ticked in Settings → Raw Print.' },
+      { slug: 'quotation_email', moduleName: 'Email quotation', actions: ['view'], note: 'The Email button. Also needs Edit on Quotations.' },
       { slug: 'quotation_convert', moduleName: 'Convert quotations to invoices', actions: ['view'], note: 'Also needs New invoices.' },
     ],
   },
@@ -136,8 +141,8 @@ export const ACTIONS = ['view', 'create', 'edit', 'delete'];
 // auth.js loadPermissions drops these rows for them, so every check and the screens (/auth/me) agree.
 // The stock reports stay.
 export const MONEY_MODULES = [
-  'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_print', 'invoice_print_raw', 'invoice_prices', 'payment_history', 'payment_clearance',
-  'quotations', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff', 'staff_attendance',
+  'invoices', 'invoices_unpaid', 'invoices_paid', 'invoice_history', 'invoice_print', 'invoice_print_raw', 'invoice_email', 'invoice_prices', 'payment_history', 'payment_clearance',
+  'quotations', 'quotation_print', 'quotation_print_raw', 'quotation_email', 'quotation_convert', 'returns', 'customer_credit_limit', 'expenses', 'staff', 'staff_attendance',
   'sell_below_minimum', 'product_cost', 'dashboard_money', 'customer_messages',
   'report_sales', 'report_unpaid', 'report_paid', 'report_price_list', 'report_cheques', 'report_overrides', 'report_expenses',
 ];

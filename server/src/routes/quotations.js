@@ -417,7 +417,11 @@ r.delete('/:id', requirePerm('quotations', 'delete'), h(async (req, res) => {
 
 // ---- PDF, email -------------------------------------------------------------------------------------
 
+const mayEmail = (req, res, next) => (can(req, 'quotation_email', 'view') ? next() : fail(res, 403, "Your role can't email quotations"));
+
+// "Print whole quotation" covers Print and the PDF. Raw print is made on the screen from what the role already sees.
 r.get('/:id/pdf', requirePerm('quotations', 'view'), h(async (req, res) => {
+  if (!can(req, 'quotation_print', 'view')) return fail(res, 403, "Your role can't print the whole quotation");
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
   if (q.price_approval) return fail(res, 422, heldProblem(q));
@@ -432,7 +436,7 @@ r.get('/:id/pdf', requirePerm('quotations', 'view'), h(async (req, res) => {
 
 // What the Email button sends: the PDF, or with Settings → Email on Balance only what the customer owes
 // (a quotation for no customer account sends its PDF).
-r.get('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
+r.get('/:id/email', requirePerm('quotations', 'edit'), mayEmail, h(async (req, res) => {
   const q = await loadQuote(req.params.id);
   if (!q) return notFound(res);
   ok(res, { sends: (await balanceOnlyEmail(q.customer_id)) ? 'balance' : 'document' });
@@ -440,7 +444,7 @@ r.get('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
 
 // Email the PDF. A draft becomes sent, so this needs quotations edit (as Mark as sent does). With Balance
 // only it sends what the customer owes instead, and the quotation itself was not sent: its status stays.
-r.post('/:id/email', requirePerm('quotations', 'edit'), h(async (req, res) => {
+r.post('/:id/email', requirePerm('quotations', 'edit'), mayEmail, h(async (req, res) => {
   const to = z.string().trim().email().max(200).safeParse(req.body?.to);
   if (!to.success) return fail(res, 422, 'Enter a valid email address', { to: 'Enter a valid email address' });
   await expireQuotations();

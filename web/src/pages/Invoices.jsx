@@ -164,7 +164,7 @@ export default function Invoices() {
     if (inv.status === 'cancelled' || inv.status === 'pending_approval') return [view];
     return [
       view,
-      { label: 'Email to Customer', icon: <Mail size={14} />, onClick: () => setEmailing(inv) },
+      can('invoice_email') && { label: 'Email to Customer', icon: <Mail size={14} />, onClick: () => setEmailing(inv) },
       can(slugOf(inv.status), 'edit') &&
         (inv.status === 'paid'
           ? (isAdmin && { label: 'Mark Unpaid (Admin)', icon: <Undo2 size={14} />, onClick: () => setStatus(inv, 'unpaid') })
