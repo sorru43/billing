@@ -1,8 +1,10 @@
 // Settings → Email (REQ-19): the automatic customer email (on / off, what it sends, how long it waits),
-// the account emails go from (a Gmail account saved here, else the server's own), a test email, and the
-// log of the latest customer emails.
+// the account emails go from (a Gmail account saved here, else the server's own), a test email, and a
+// link to the customer emails (pages/CustomerEmails.jsx).
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { toast } from 'react-toastify';
+import { Mail } from 'lucide-react';
 import { api } from '../api.js';
 import { Field, Loader, SubmitButton, Toggle, inputCls } from './ui.jsx';
 
@@ -10,14 +12,6 @@ const CONTENT_CHOICES = [
   { value: 'balance', title: 'Balance only', text: 'A short email with amounts only: no invoice number, no products, no PDF.' },
   { value: 'document', title: 'The whole invoice or quote', text: 'Each new bill’s invoice as a PDF, with the balance. A new quotation for the customer is emailed as a PDF too.' },
 ];
-
-const STATUS = {
-  pending: ['Waiting', 'bg-amber-50 text-amber-800'],
-  sending: ['Sending', 'bg-amber-50 text-amber-800'],
-  sent: ['Sent', 'bg-green-50 text-green-800'],
-  skipped: ['Not sent', 'bg-gray-100 text-gray-700'],
-  failed: ['Failed', 'bg-red-50 text-red-700'],
-};
 
 // the same steps the server accepts (balanceEmail.js DELAY_CHOICES)
 const WAIT_CHOICES = [
@@ -32,8 +26,6 @@ const WAIT_CHOICES = [
   { seconds: 3600, label: '1 hour' },
 ];
 const waitLabel = (sec) => (sec % 60 ? `${sec} seconds` : `${sec / 60} minute${sec === 60 ? '' : 's'}`);
-
-const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 export default function EmailSettings({ editable }) {
   const [s, setS] = useState(null);
@@ -113,7 +105,15 @@ export default function EmailSettings({ editable }) {
 
           <SenderSettings s={s} setS={setS} editable={editable} />
           {editable && <TestEmail />}
-          <EmailLog />
+          <div className="border-t border-gray-200 pt-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold text-gray-950">Customer emails sent</p>
+              <p className="text-sm text-gray-500 mt-1">Every email that went to a customer, or is waiting to go, with its status.</p>
+            </div>
+            <Link to="/admin/settings/customer-emails" className="inline-flex items-center gap-2 rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+              <Mail size={16} /> View customer emails
+            </Link>
+          </div>
         </>
       )}
     </div>
@@ -210,56 +210,5 @@ function TestEmail() {
       </Field>
       <SubmitButton isLoading={busy} mode="create">Send test</SubmitButton>
     </form>
-  );
-}
-
-function EmailLog() {
-  const [log, setLog] = useState(null);
-  const load = () => api.get('/settings/email/log').then((r) => setLog(r.data)).catch((e) => toast.error(e.message));
-  useEffect(() => {
-    load();
-  }, []);
-  return (
-    <div className="border-t border-gray-200 pt-5" data-testid="email-log">
-      <div className="flex items-center justify-between mb-2">
-        <p className="font-semibold text-gray-950">Latest customer emails</p>
-        <button type="button" onClick={load} className="text-sm text-purple-700 hover:underline">Refresh</button>
-      </div>
-      {log === null ? (
-        <Loader className="h-10" />
-      ) : !log.length ? (
-        <p className="text-sm text-gray-500">No customer emails yet.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-gray-500 border-b border-gray-200">
-                <th className="py-2 pr-3 font-medium">Status</th>
-                <th className="py-2 pr-3 font-medium">Customer</th>
-                <th className="py-2 pr-3 font-medium">To</th>
-                <th className="py-2 pr-3 font-medium">Subject</th>
-                <th className="py-2 pr-3 font-medium">Time</th>
-                <th className="py-2 font-medium">Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              {log.map((e) => {
-                const [label, cls] = STATUS[e.status] || [e.status, 'bg-gray-100 text-gray-700'];
-                return (
-                  <tr key={e.id} className="border-b border-gray-100 align-top">
-                    <td className="py-2 pr-3"><span className={`inline-block px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${cls}`}>{label}</span></td>
-                    <td className="py-2 pr-3">{e.customerName}</td>
-                    <td className="py-2 pr-3 break-all">{e.to}</td>
-                    <td className="py-2 pr-3">{e.subject}</td>
-                    <td className="py-2 pr-3 whitespace-nowrap">{e.status === 'pending' ? `Goes ${when(e.sendAfter)}` : when(e.sentAt || e.queuedAt)}</td>
-                    <td className="py-2 text-gray-600">{e.note}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
   );
 }

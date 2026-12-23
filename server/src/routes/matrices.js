@@ -237,7 +237,7 @@ const sameAlert = (a, b) => (a ?? null) === (b ?? null);
 async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null, lowerMargin = true, lowerCost = true } = {}) {
   let stored = null;
   if (id) {
-    stored = (await client.query(`SELECT low_stock_alert, category_id FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    stored = (await client.query(`SELECT low_stock_alert, category_id, cost FROM product_matrices WHERE id = $1 FOR UPDATE`, [id])).rows[0];
     if (!stored) return { notFound: true };
     // a tied user keeps the matrix item's and existing variants' own alert levels as stored
     if (own && !sameAlert(b.low_stock_alert, stored.low_stock_alert)) return { alertRefused: true };
@@ -267,8 +267,8 @@ async function save(client, b, id, isAdmin, userId, { shownAt = null, own = null
   const existingIds = new Set(existing.map((p) => p.id));
   for (const v of b.variants) if (v.id && !existingIds.has(v.id)) return { badVariant: true };
   // every variant takes the item's category, so each one's own category is compared
-  const before = stored ? [stored.category_id, ...existing.map((p) => p.category_id)] : [];
-  if (!lowerMargin && before.some((c) => c !== b.category_id) && (await lowersMargin(client, before, b.category_id))) return { marginRefused: true };
+  const before = stored ? [{ category_id: stored.category_id, cost: stored.cost }, ...existing] : [];
+  if (!lowerMargin && before.some((p) => p.category_id !== b.category_id) && (await lowersMargin(client, before, b.category_id))) return { marginRefused: true };
   if (!lowerCost) {
     const costs = new Map(existing.map((p) => [p.id, p.cost]));
     if (b.variants.some((v) => v.id && lowersCost(costs.get(v.id), v.cost))) return { costRefused: true };

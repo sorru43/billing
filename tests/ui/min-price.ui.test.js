@@ -60,14 +60,15 @@ async function saveUnpaid(p) {
   await p.getByRole('button', { name: /^Done/ }).click();
 }
 
-test('Categories: the admin sets the minimum margin and the list shows it', async () => {
+test('Categories: the admin sets the minimum profit and the list shows it', async () => {
   await page.goto(`${srv.url}/admin/categories`);
   const row = page.locator('tbody tr', { hasText: 'Min UI Lighters' }).first();
   await row.waitFor();
   assert.match(await row.innerText(), /Cost\b(?! \+)/, 'no margin yet: the cost is the minimum');
   await row.getByRole('button', { name: 'Actions' }).click();
   await page.getByRole('button', { name: /^Edit$/ }).first().click();
-  await page.getByLabel(/Minimum margin %/).fill('20');
+  await page.getByLabel('Minimum profit: $ or %').selectOption('percent');
+  await page.getByLabel('Minimum profit', { exact: true }).fill('20');
   await shot(page, 'minprice-01-category');
   await page.getByRole('button', { name: /Save|Update/ }).last().click();
   await toast(page, /Category updated/);
@@ -116,6 +117,8 @@ test('staff without "See cost prices": no Cost field, no Cost column and no warn
 
 test('admin below the minimum: the popup shows the price and the minimum, and saves with a note', async () => {
   await startInvoice(page);
+  // said as soon as the price is there, before the save
+  await page.getByTestId('line-below-minimum').getByText('Below the minimum price $12.00').waitFor();
   await saveUnpaid(page);
   const pop = page.getByTestId('below-minimum-popup');
   await pop.waitFor();
@@ -135,6 +138,10 @@ test('admin below the minimum: the popup shows the price and the minimum, and sa
 
 test('staff below the minimum: only "Below minimum price, needs approval"; an approver\'s login on their screen saves it', async () => {
   await startInvoice(staffPage);
+  const note = staffPage.getByTestId('line-below-minimum');
+  await note.waitFor();
+  assert.equal(await note.innerText(), 'Below minimum price, needs approval');
+  await shot(staffPage, 'minprice-04-staff-typing');
   await saveUnpaid(staffPage);
   const pop = staffPage.getByTestId('below-minimum-popup');
   await pop.waitFor();
@@ -298,4 +305,40 @@ test('a quotation below the minimum saved as Pending approval is held: no PDF, M
   await staffPage.getByRole('button', { name: /Mark as sent/ }).waitFor();
   assert.equal(await staffPage.getByTestId('quote-price-approval').count(), 0);
   noProblems(staffPage);
+});
+
+test('Settings: the shop\'s minimum profit in $; a typed price is warned about and cleared at once, on New and Fast invoice', async () => {
+  const other = await fx.category(api, 'Min UI Wraps');
+  await fx.product(api, { name: 'Min UI Dollar Wrap', cost: 1, price: 2, quantity: 100, categoryId: other.id });
+  await page.goto(`${srv.url}/admin/settings/company-settings`);
+  const card = page.getByTestId('min-profit-settings');
+  await card.getByLabel('Minimum profit', { exact: true }).fill('0.25');
+  assert.match(await card.getByTestId('min-profit-example').innerText(), /below \$10\.25/);
+  assert.ok((await card.getByLabel('Minimum profit', { exact: true }).boundingBox()).width > 150, 'the number box has room');
+  await card.scrollIntoViewIfNeeded();
+  await shot(page, 'minprice-10-settings');
+  await card.getByRole('button', { name: /Save|Update/ }).click();
+  await toast(page, /Minimum profit saved/);
+  await page.goto(`${srv.url}/admin/categories`);
+  assert.match(await page.locator('tbody tr', { hasText: 'Min UI Wraps' }).first().innerText(), /Cost \+ \$0\.25/);
+
+  await page.goto(`${srv.url}/admin/invoices/create-invoice`);
+  await page.getByPlaceholder('Search name or scan barcode...').first().fill('Min UI Dollar');
+  await page.getByRole('button', { name: /Min UI Dollar Wrap/ }).first().click();
+  const price = page.locator('tbody input[step="0.01"]').first();
+  const note = page.getByTestId('line-below-minimum');
+  await price.fill('1.24');
+  await note.getByText('Below the minimum price $1.25').waitFor();
+  await price.fill('1.25');
+  await note.waitFor({ state: 'detached' });
+
+  await page.goto(`${srv.url}/admin/invoices/fast`);
+  await page.getByLabel('Item code', { exact: true }).waitFor();
+  await page.keyboard.press('F3');
+  await page.getByRole('dialog', { name: 'Find item' }).getByLabel('Find item').fill('Min UI Dollar');
+  await page.getByRole('button', { name: /Min UI Dollar Wrap/ }).first().click();
+  await page.locator('input[data-col="rate"]').first().fill('1.1');
+  await note.getByText('Below the minimum price $1.25').waitFor();
+  await shot(page, 'minprice-11-fast');
+  noProblems();
 });

@@ -6,6 +6,7 @@ import { useAuth, useMoney } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 import { DateInput, Modal, useDebounced } from './ui.jsx';
 import { useScannerKeys } from './BarcodeScan.jsx';
+import { BelowMinimumNote } from './BelowMinimum.jsx';
 
 // Fast invoice (/admin/invoices/fast): the New Invoice screen drawn as one page for the barcode scanner and
 // the keyboard, like the shop's old desktop billing program. This file is only the drawing and the keys:
@@ -121,7 +122,7 @@ function FindItem({ text, onClose, onPick }) {
 export default function FastInvoiceLayout({
   topRef, dialogs, number, form, setForm, levelLabel, quoteInfo, customerLocked, customerPicker, typeCustomerName,
   customPrices, creditBar, licenceNote, locationSelect, lines, errors, total, stockOf, allowOversell, canPrice,
-  setRow, typeRate, priceOption, removeRow, onScan, scanBoxRef, scanStatus, scanBusy, scanSound, setScanSound,
+  belowMinimum, setRow, typeRate, priceOption, removeRow, onScan, scanBoxRef, scanStatus, scanBusy, scanSound, setScanSound,
   find, setFind, pickFound, payOpen, openPayment, closePayment, paymentSection, savePaid, saveAndPrint, saving,
   overlayOpen, fullScreenButton, isQuote, onSwitch, changeDate, changeDue, dueRequired,
 }) {
@@ -418,6 +419,7 @@ export default function FastInvoiceLayout({
                         </span>
                       )}
                     </div>
+                    <BelowMinimumNote low={belowMinimum(l)} />
                     {err && <p className="text-xs text-red-600" data-testid="fast-line-error">{err}</p>}
                   </td>
                   <td className="px-3 py-1.5 text-center text-xs text-gray-500">{l.taxRate > 0 ? `${l.taxRate}%` : '–'}</td>
@@ -477,7 +479,7 @@ export default function FastInvoiceLayout({
                         onBlur={() => setTyping((k) => (k === l.key ? null : k))}
                         onChange={(e) => canPrice && typeRate(l.key, e.target.value)}
                         onKeyDown={cellKey(l, 'rate')}
-                        className={`${cellCls} w-24 ${!canPrice ? 'cursor-not-allowed text-gray-600' : ''} ${l.source === 'customer' ? 'text-emerald-700' : ''} ${errors[`${l.key}.rate`] ? 'border-red-500' : ''}`}
+                        className={`${cellCls} w-24 ${!canPrice ? 'cursor-not-allowed text-gray-600' : ''} ${l.source === 'customer' ? 'text-emerald-700' : ''} ${errors[`${l.key}.rate`] || belowMinimum(l) ? 'border-red-500' : ''}`}
                       />
                     </div>
                     {priceOption(l)}

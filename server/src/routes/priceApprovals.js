@@ -16,7 +16,7 @@ import { h, ok, fail, validate, isUuid } from '../http.js';
 import { lockInvoice, useCustomerCredit } from '../balance.js';
 import { checkCreditLimit, recordPass, resolveProblems, salesRules } from '../rules.js';
 import { queueBalanceEmail } from '../balanceEmail.js';
-import { pinApprovers } from '../minPrice.js';
+import { pinApprovers, checkMinimumPrice, problemFor } from '../minPrice.js';
 import { moveStock, defaultLocationId, receiveLocation } from '../stock.js';
 import { ownLocation, seesCost } from '../locationScope.js';
 
@@ -27,6 +27,31 @@ const approver = requirePerm('sell_below_minimum', 'view');
 r.get('/approvers', h(async (req, res) => {
   if (!can(req, 'invoices', 'create') && !can(req, 'invoices', 'edit') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
   ok(res, await pinApprovers());
+}));
+
+// The lines of an invoice or quotation being typed that are below the minimum, so the form says so at once
+// rather than at the save (which checks again). Told as the save tells it: without "See cost prices" which
+// lines, never the numbers. `invoiceId` / `quotationId`: the saved one being edited or converted, whose
+// agreed prices don't ask again.
+const checkSchema = z.object({
+  items: z.array(z.object({
+    productId: z.string().uuid(),
+    quantity: z.coerce.number().positive().max(1e9),
+    rate: z.coerce.number().min(0).max(1e9),
+    discount: z.coerce.number().min(0).max(1e12).default(0),
+  })).max(1000),
+  invoiceId: z.string().uuid().nullish(),
+  quotationId: z.string().uuid().nullish(),
+});
+r.post('/check', h(async (req, res) => {
+  if (!can(req, 'invoices', 'create') && !can(req, 'invoices', 'edit') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
+  const b = validate(checkSchema, req.body, res);
+  if (!b) return;
+  let agreed = [];
+  if (b.invoiceId) agreed = (await query(`SELECT items FROM invoices WHERE id = $1`, [b.invoiceId])).rows[0]?.items;
+  else if (b.quotationId) agreed = (await query(`SELECT items FROM quotations WHERE id = $1 AND price_approval IS NULL`, [b.quotationId])).rows[0]?.items;
+  const problem = b.items.length ? await checkMinimumPrice({ query }, b.items, agreed || []) : null;
+  ok(res, { lines: problem ? problemFor(req, problem).details.lines : [] });
 }));
 
 const SELECT = `SELECT a.*, l.name AS location_name,

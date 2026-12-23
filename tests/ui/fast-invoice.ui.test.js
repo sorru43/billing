@@ -113,6 +113,8 @@ test('the page: in the menu, linked from New Invoice, opens with the cursor in t
   await page.locator('main').getByRole('link', { name: 'Fast invoice' }).click();
   await page.waitForURL(/\/admin\/invoices\/fast$/);
   await onBox();
+  // the next number is asked for as the page opens
+  await page.waitForFunction(() => /^INV_\d+$/.test([...document.querySelectorAll('input')].find((i) => i.labels?.[0]?.textContent.includes('Invoice Number') || i.getAttribute('aria-label') === 'Invoice Number')?.value || ''));
   assert.match(await page.getByLabel('Invoice Number').inputValue(), /^INV_\d+$/);
   assert.equal(await page.getByLabel('Price Level').inputValue(), 'Selling Price');
   assert.deepEqual(await page.locator('[data-testid="fast-grid"] thead th').allInnerTexts().then((a) => a.map((s) => s.trim().toUpperCase()).slice(0, 8)),

@@ -1,5 +1,7 @@
-// Minimum selling price (REQ-11). A product's minimum is its cost plus its category's margin %; no margin,
-// or no category, leaves the cost itself. A matrix flavour uses its own cost and its own category.
+// Minimum selling price (REQ-11). A product's minimum is its cost plus the profit it must make: its
+// category's, in % of the cost or in $ on each unit, else the whole shop's (Settings → Minimum Profit),
+// else none, which leaves the cost itself. A category set to 0 sells at cost whatever the shop's is.
+// A matrix flavour uses its own cost and its own category.
 // A line of an invoice or quotation priced below it needs one of:
 //   the right   "Sell below minimum price" (or the admin): saves with a note
 //   on the spot an approver signs on the staff member's screen with their login or approval PIN, and a note
@@ -12,22 +14,51 @@ import { z } from 'zod';
 import { query, tx } from './db.js';
 import { can, loadPermissions } from './auth.js';
 import { seesCost } from './locationScope.js';
+import { getSetting } from './settings.js';
 
+// The shop's minimum profit: { kind: 'amount' | 'percent', value } with value null while none is set.
+export const PROFIT_KINDS = ['amount', 'percent'];
+export async function shopMinProfit(db = null) {
+  const s = await getSetting('min_profit', db);
+  const value = Number(s.value);
+  const kind = PROFIT_KINDS.includes(s.kind) ? s.kind : 'amount';
+  return { kind, value: s.value === null || s.value === undefined || !Number.isFinite(value) || value < 0 ? null : value };
+}
+
+const SHOP = (kind) => `coalesce((SELECT (value->>'value')::numeric FROM settings WHERE key = 'min_profit' AND value->>'kind' = '${kind}'), 0)`;
+const OWN = `(c.min_margin_percent IS NOT NULL OR c.min_profit_amount IS NOT NULL)`;
 // A product's minimum, over products `p` left joined to their category `c`.
-export const MINIMUM_SQL = `round(p.cost * (1 + coalesce(c.min_margin_percent, 0) / 100), 2)`;
+export const MINIMUM_SQL = `round(
+  p.cost * (1 + (CASE WHEN ${OWN} THEN coalesce(c.min_margin_percent, 0) ELSE ${SHOP('percent')} END) / 100)
+  + (CASE WHEN ${OWN} THEN coalesce(c.min_profit_amount, 0) ELSE ${SHOP('amount')} END), 2)`;
+
+// The profit a category's products must make, as { percent, amount }: its own, else the shop's.
+export function profitOf(category, shop) {
+  if (category && category.min_margin_percent != null) return { percent: Number(category.min_margin_percent), amount: 0 };
+  if (category && category.min_profit_amount != null) return { percent: 0, amount: Number(category.min_profit_amount) };
+  const value = shop.value ?? 0;
+  return shop.kind === 'percent' ? { percent: value, amount: 0 } : { percent: 0, amount: value };
+}
+// Whether `to` asks less profit than `from` on a product that costs `cost`. Two of a kind compare as they
+// are, so a cost still at 0 hides nothing; a % and a $ compare on the cost.
+export function asksLess(from, to, cost) {
+  if (!from.amount && !to.amount) return to.percent < from.percent;
+  if (!from.percent && !to.percent) return to.amount < from.amount;
+  const profit = (r) => Math.round(Number(cost) * r.percent + r.amount * 100);
+  return profit(to) < profit(from);
+}
 
 // Which category a product sits in decides its minimum, so a move to a category with a lower margin takes
 // what selling below the minimum takes: the right, or the admin. No margin, or no category, counts as 0.
 export const LOWER_MARGIN_REFUSED = 'Only the admin or someone with "Sell below minimum price" can move a product to a category with a lower minimum margin';
 export const mayLowerMargin = (req) => can(req, 'sell_below_minimum', 'view');
-// Whether category `to` asks a lower margin than any of the categories `from` (ids, null for none).
-export async function lowersMargin(db, from, to) {
-  const { rows } = await db.query(
-    `SELECT coalesce((SELECT min_margin_percent FROM categories WHERE id = $2), 0)
-            < coalesce((SELECT max(min_margin_percent) FROM categories WHERE id = ANY($1::uuid[])), 0) AS lower`,
-    [from.filter(Boolean), to],
-  );
-  return rows[0].lower;
+// Whether category `to` asks less profit than the one each product is in. `products`: [{ category_id, cost }].
+export async function lowersMargin(db, products, to) {
+  const ids = [...new Set([to, ...products.map((p) => p.category_id)].filter(Boolean))];
+  const { rows } = await db.query(`SELECT id, min_margin_percent, min_profit_amount FROM categories WHERE id = ANY($1::uuid[])`, [ids]);
+  const shop = await shopMinProfit(db);
+  const of = (id) => profitOf(rows.find((c) => c.id === id), shop);
+  return products.some((p) => asksLess(of(p.category_id), of(to), p.cost));
 }
 
 // The cost is the other half of the minimum, so lowering it on the product form, the matrix form or by

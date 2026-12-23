@@ -1,17 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requirePerm } from '../auth.js';
+import { requirePerm, requireSuperAdmin } from '../auth.js';
 import { query } from '../db.js';
-import { h, ok, fail, validate } from '../http.js';
+import { h, ok, fail, validate, paging, pagination } from '../http.js';
 import express from 'express';
 import { getSetting, setSetting, getSmtp } from '../settings.js';
-import { untiedOnly } from '../locationScope.js';
+import { untiedOnly, seesCost } from '../locationScope.js';
 import {
   LOGO_KINDS, LOGO_MAX_BYTES, LOGO_TYPES, PDF_LOGO_KINDS, PDF_IMAGE_MAX_SIDE, sniffImage, saveLogo, deleteLogo, getLogo, pdfImageProblem,
 } from '../logos.js';
 import { watermarkSettings, watermarkSchema, WATERMARK_DOCS, mixedDirections } from '../watermark.js';
 import { missingGlyphs } from '../pdf.js';
 import { salesRules, RULE_MODES } from '../rules.js';
+import { shopMinProfit, PROFIT_KINDS } from '../minPrice.js';
+import { moneyAmount } from '../minProfitField.js';
 import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barcodeLookup.js';
 import { SOURCES } from '../barcodeProviders.js';
 import { paymentSettings, CUSTOMER_METHODS } from '../balance.js';
@@ -217,6 +219,21 @@ r.put('/sales-rules', requirePerm('settings', 'edit'), h(async (req, res) => {
   ok(res, await salesRules(), 'Sales rules saved');
 }));
 
+// The whole shop's minimum profit (minPrice.js): in $ on each unit or in % of the cost, for every category
+// that has none of its own. It decides what staff may sell at, so only the admin changes it, and with a cost
+// it gives the minimum away, so it is read with "See cost prices".
+r.get('/min-profit', requirePerm('settings', 'view'), h(async (req, res) => {
+  if (!seesCost(req)) return fail(res, 403, 'You do not have permission to do this');
+  ok(res, await shopMinProfit());
+}));
+r.put('/min-profit', requireSuperAdmin, h(async (req, res) => {
+  const b = validate(z.object({ kind: z.enum(PROFIT_KINDS, { message: 'Choose $ or %' }), value: moneyAmount })
+    .refine((x) => x.kind !== 'percent' || (x.value ?? 0) <= 1000, { message: "Margin can't be over 1000%", path: ['value'] }), req.body, res);
+  if (!b) return;
+  await setSetting('min_profit', b);
+  ok(res, await shopMinProfit(), 'Minimum profit saved');
+}));
+
 // Quotations (Module 6): number prefix, how long a quotation stays valid (or never expires), the terms a new
 // one starts with, and whether a sent (not yet approved) one may already become an invoice. Anyone signed
 // in may read it (the quotation screen uses it); settings editors change it. Fields left out keep their value.
@@ -386,9 +403,12 @@ r.post('/email/test', requirePerm('settings', 'edit'), h(async (req, res) => {
   ok(res, null, `Test email sent to ${to.data} from ${smtp.from}. If it isn't in the inbox in a minute, look in Spam.`);
 }));
 
-// The last 50 automatic customer emails: waiting, sent, skipped (and why) or failed (and why).
+// The automatic customer emails, newest first: waiting, sent, skipped (and why) or failed (and why).
+// `search`: a customer, an address or a subject.
 r.get('/email/log', requirePerm('settings', 'view'), h(async (req, res) => {
-  ok(res, await emailLog(50));
+  const { limit, page, offset, search } = paging(req);
+  const { emails, total } = await emailLog({ limit, offset, search });
+  ok(res, { emails, pagination: pagination(total, page, limit) });
 }));
 
 // Watermark (Module 5): text or image, opacity, size, angle, colour, which documents. Anyone signed in may

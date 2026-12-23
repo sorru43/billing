@@ -4,13 +4,15 @@ import { query } from '../db.js';
 import { requirePerm, can } from '../auth.js';
 import { h, ok, fail, validate, paging, pagination, isUuid, likeEscape } from '../http.js';
 import { seesCost } from '../locationScope.js';
+import { shopMinProfit, profitOf } from '../minPrice.js';
+import { moneyAmount } from '../minProfitField.js';
 
 const r = Router();
 
 const slugify = (s) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'category';
 
-// Minimum selling price (minPrice.js): the margin % over cost its products must keep. Blank = none, so
-// the cost itself is the minimum. Left out = unchanged. Only the admin sets it: it decides what staff
+// Minimum selling price (minPrice.js): the profit its products must make, as a margin % over cost or in $ on
+// each unit, one or the other. Both blank = the whole shop's. Both left out = unchanged. Only the admin sets it: it decides what staff
 // may sell at, so a role that edits categories doesn't.
 const margin = z.preprocess(
   (v) => (v === '' ? null : v),
@@ -21,14 +23,17 @@ const schema = z.object({
   name: z.string().trim().min(1, 'Category name is required').max(100),
   status: z.boolean().default(true),
   minMarginPercent: margin,
+  minProfitAmount: moneyAmount.optional(),
+}).refine((b) => (b.minMarginPercent ?? null) === null || (b.minProfitAmount ?? null) === null, {
+  message: 'Set the minimum profit in $ or in %, not both', path: ['minProfitAmount'],
 });
 
 const out = (c) => ({
   id: c.id, name: c.name, slug: c.slug, status: c.status, productCount: c.product_count ?? 0, createdAt: c.created_at,
-  minMarginPercent: c.min_margin_percent ?? null,
+  minMarginPercent: c.min_margin_percent ?? null, minProfitAmount: c.min_profit_amount ?? null,
 });
 // The margin gives the minimum away to anyone who knows a cost, so it goes with "See cost prices".
-const withoutMargin = ({ minMarginPercent, ...rest }) => rest;
+const withoutMargin = ({ minMarginPercent, minProfitAmount, ...rest }) => rest;
 const outFor = (req) => (seesCost(req) ? out : (c) => withoutMargin(out(c)));
 const isAdmin = (req) => req.user.user_type === 1;
 
@@ -42,7 +47,8 @@ r.get('/', requirePerm('categories', 'view'), h(async (req, res) => {
        FROM categories c ${where} ORDER BY c.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
     params,
   );
-  ok(res, { categories: rows.map(outFor(req)), pagination: pagination(total, page, limit) });
+  // the shop's own minimum profit, which a category with none takes
+  ok(res, { categories: rows.map(outFor(req)), ...(seesCost(req) ? { shopMinProfit: await shopMinProfit() } : {}), pagination: pagination(total, page, limit) });
 }));
 
 // Minimal list for dropdowns: anyone who can work with products may read it, and settings editors
@@ -52,10 +58,11 @@ r.get('/options', h(async (req, res) => {
     && !can(req, 'settings', 'edit') && !can(req, 'transfers', 'create') && !can(req, 'stock_locations', 'view')) {
     return fail(res, 403, 'You do not have permission to do this');
   }
-  const { rows } = await query(`SELECT id, name, min_margin_percent FROM categories WHERE status = true ORDER BY name`);
-  // the product form warns about a price level below cost + margin, for those who see cost
+  const { rows } = await query(`SELECT id, name, min_margin_percent, min_profit_amount FROM categories WHERE status = true ORDER BY name`);
+  // the product form warns about a price level below cost + profit, for those who see cost
   const cost = seesCost(req);
-  ok(res, rows.map((c) => ({ id: c.id, name: c.name, ...(cost ? { minMarginPercent: c.min_margin_percent ?? null } : {}) })));
+  const shop = cost ? await shopMinProfit() : null;
+  ok(res, rows.map((c) => ({ id: c.id, name: c.name, ...(cost ? { minMarginPercent: c.min_margin_percent ?? null, minProfit: profitOf(c, shop) } : {}) })));
 }));
 
 async function uniqueSlug(name, excludeId) {
@@ -80,8 +87,8 @@ r.post('/', requirePerm('categories', 'create'), h(async (req, res) => {
   if (await nameTaken(body.name)) return taken(res);
   try {
     const { rows } = await query(
-      `INSERT INTO categories (name, slug, status, min_margin_percent) VALUES ($1,$2,$3,$4) RETURNING *`,
-      [body.name, await uniqueSlug(body.name), body.status, isAdmin(req) ? body.minMarginPercent ?? null : null],
+      `INSERT INTO categories (name, slug, status, min_margin_percent, min_profit_amount) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [body.name, await uniqueSlug(body.name), body.status, isAdmin(req) ? body.minMarginPercent ?? null : null, isAdmin(req) ? body.minProfitAmount ?? null : null],
     );
     ok(res, outFor(req)(rows[0]), 'Category created', 201);
   } catch (e) {
@@ -96,11 +103,13 @@ r.put('/:id', requirePerm('categories', 'edit'), h(async (req, res) => {
   if (!body) return;
   if (await nameTaken(body.name, req.params.id)) return taken(res);
   try {
-    const setMargin = isAdmin(req) && body.minMarginPercent !== undefined;
+    // the two go together: giving one clears the other
+    const setMargin = isAdmin(req) && (body.minMarginPercent !== undefined || body.minProfitAmount !== undefined);
     const { rows } = await query(
-      `UPDATE categories SET name=$1, slug=$2, status=$3, min_margin_percent = CASE WHEN $5 THEN $6::numeric ELSE min_margin_percent END
+      `UPDATE categories SET name=$1, slug=$2, status=$3, min_margin_percent = CASE WHEN $5 THEN $6::numeric ELSE min_margin_percent END,
+              min_profit_amount = CASE WHEN $5 THEN $7::numeric ELSE min_profit_amount END
         WHERE id=$4 RETURNING *`,
-      [body.name, await uniqueSlug(body.name, req.params.id), body.status, req.params.id, setMargin, setMargin ? body.minMarginPercent : null],
+      [body.name, await uniqueSlug(body.name, req.params.id), body.status, req.params.id, setMargin, body.minMarginPercent ?? null, body.minProfitAmount ?? null],
     );
     if (!rows.length) return fail(res, 404, 'Category not found');
     ok(res, outFor(req)(rows[0]), 'Category updated');

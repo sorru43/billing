@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { X } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { PRICE_KEYS, hiddenPriceKeys, isBelowMinimum, minimumPrice, withoutPriceKeys } from '../prices.js';
+import { PRICE_KEYS, hiddenPriceKeys, isBelowMinimum, minimumPrice, profitText, withoutPriceKeys } from '../prices.js';
 import { CancelButton, ConfirmModal, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 
 const OWN_ALERT_HINT = "Set your location's alert on each variant's stock page.";
@@ -222,11 +222,11 @@ export default function MatrixForm() {
     const i = included.indexOf(v);
     return i >= 0 ? errors[`variants.${i}.${field}`] : undefined;
   };
-  // A price level under cost + the category's margin still saves; selling at it needs approval.
-  const margin = Number(categories.find((c) => c.id === form.category_id)?.minMarginPercent) || 0;
-  const lowText = (minimum) => `Below the minimum price ${minimum.toFixed(2)} (${margin ? `cost + ${margin}%` : 'cost'}). Selling at it needs approval.`;
+  // A price level under cost + the profit it must make still saves; selling at it needs approval.
+  const profit = categories.find((c) => c.id === form.category_id)?.minProfit;
+  const lowText = (minimum) => `Below the minimum price ${minimum.toFixed(2)} (${profitText(profit)}). Selling at it needs approval.`;
   const lowFor = (o, k) => {
-    const minimum = seesCost && k !== 'cost' && PRICE_KEYS.includes(k) ? minimumPrice(o.cost, margin) : null;
+    const minimum = seesCost && k !== 'cost' && PRICE_KEYS.includes(k) ? minimumPrice(o.cost, profit) : null;
     return isBelowMinimum(o[k], minimum) ? lowText(minimum) : '';
   };
   const money = (k, label) => {

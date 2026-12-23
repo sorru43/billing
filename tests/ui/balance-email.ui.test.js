@@ -137,8 +137,16 @@ test('Settings → Email: what the email sends, the wait, the Gmail sender and t
   await toast(page, /Please fix the highlighted fields/);
   assert.match(await sender.innerText(), /Enter a Gmail address/);
 
-  await page.getByTestId('email-log').getByText(/No customer emails yet|Latest customer emails/).first().waitFor();
+  // the emails themselves are on their own page, not under the settings
+  assert.equal(await page.getByTestId('email-log').count(), 0);
   await shot(page, 'balance-email-03-content');
+  await page.getByRole('link', { name: 'View customer emails' }).click();
+  await page.waitForURL(/\/admin\/settings\/customer-emails/);
+  await page.getByTestId('email-log').getByRole('heading', { name: 'Customer Emails' }).waitFor();
+  await page.getByTestId('email-log').getByText(/Showing \d+ to \d+ of \d+ entries/).waitFor();
+  await shot(page, 'balance-email-04-log');
+  await page.getByRole('link', { name: 'Back to Settings' }).click();
+  await emailCard().getByText('What the email sends').waitFor();
   await page.reload();
   await emailCard().getByText('What the email sends').waitFor();
   assert.equal(await emailCard().locator('input[name="email-content"][value="document"]').isChecked(), true, 'kept after a reload');

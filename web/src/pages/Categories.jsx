@@ -5,12 +5,21 @@ import { api } from '../api.js';
 import { useAuth, formatDate } from '../auth.jsx';
 import { CancelButton, ConfirmModal, Field, ListToolbar, Modal, PageHeader, Pagination, Row, SubmitButton, Table, TableState, Toggle, inputCls } from '../components/ui.jsx';
 import { useList } from '../components/useList.js';
+import { ProfitInput } from '../components/MinProfit.jsx';
+import { profitText } from '../prices.js';
+
+// a category's own minimum profit for the form: which kind, and the number ('' = none of its own)
+const ownProfit = (c) => (c.minMarginPercent != null ? { kind: 'percent', value: c.minMarginPercent } : { kind: 'amount', value: c.minProfitAmount ?? '' });
+const hasOwn = (c) => c.minMarginPercent != null || c.minProfitAmount != null;
 
 export default function Categories() {
   const { can, user, seesCost } = useAuth();
-  // the minimum-price margin: set by the admin, shown to those who see cost prices
+  // the minimum profit: set by the admin, shown to those who see cost prices
   const setsMargin = user?.user_type === 1;
   const list = useList('/categories', 'categories');
+  // what a category without its own takes (Settings → Minimum Profit)
+  const shop = list.meta.shopMinProfit;
+  const shopProfit = shop?.value ? { percent: shop.kind === 'percent' ? shop.value : 0, amount: shop.kind === 'amount' ? shop.value : 0 } : null;
   const [editing, setEditing] = useState(null); // {} for new, row for edit
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -18,7 +27,7 @@ export default function Categories() {
   const [deleting, setDeleting] = useState(false);
 
   const actions = [
-    can('categories', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing(c)) },
+    can('categories', 'edit') && { label: 'Edit', icon: <SquarePen size={14} />, onClick: (c) => (setErrors({}), setEditing({ ...c, profit: ownProfit(c) })) },
     can('categories', 'delete') && {
       label: 'Delete',
       icon: <Trash2 size={14} />,
@@ -37,7 +46,7 @@ export default function Categories() {
       setNeeds(m);
     }).catch(() => setNeeds({}));
   }, []);
-  const headers = ['#', 'Category Name', 'Slug', 'Products', ...(seesCost ? ['Minimum margin'] : []), 'Created On', 'Status'];
+  const headers = ['#', 'Category Name', 'Slug', 'Products', ...(seesCost ? ['Minimum price'] : []), 'Created On', 'Status'];
   if (actions.length) headers.push('Actions');
 
   const save = async (e) => {
@@ -46,7 +55,10 @@ export default function Categories() {
     setErrors({});
     try {
       const body = { name: editing.name || '', status: editing.status ?? true };
-      if (setsMargin) body.minMarginPercent = editing.minMarginPercent ?? '';
+      if (setsMargin && editing.profit) {
+        body.minMarginPercent = editing.profit.kind === 'percent' ? editing.profit.value : '';
+        body.minProfitAmount = editing.profit.kind === 'amount' ? editing.profit.value : '';
+      }
       if (editing.id) await api.put(`/categories/${editing.id}`, body);
       else await api.post('/categories', body);
       toast.success(editing.id ? 'Category updated successfully' : 'Category added successfully');
@@ -86,7 +98,7 @@ export default function Categories() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Categories" actionLabel={can('categories', 'create') && 'New Category'} onAction={() => (setErrors({}), setEditing({ status: true }))} />
+      <PageHeader title="Categories" actionLabel={can('categories', 'create') && 'New Category'} onAction={() => (setErrors({}), setEditing({ status: true, profit: { kind: 'amount', value: '' } }))} />
       <ListToolbar search={list.search} onSearch={list.setSearch} placeholder="Search by category name..." limit={list.limit} onLimit={list.setLimit} />
       <Table headers={headers}>
         {!list.loading &&
@@ -102,7 +114,9 @@ export default function Categories() {
                 </span>,
                 c.slug,
                 c.productCount,
-                ...(seesCost ? [c.minMarginPercent === null || c.minMarginPercent === undefined ? <span className="text-gray-400">Cost</span> : `Cost + ${Number(c.minMarginPercent)}%`] : []),
+                ...(seesCost ? [hasOwn(c)
+                  ? profitText({ percent: c.minMarginPercent, amount: c.minProfitAmount }, 'Cost')
+                  : <span className="text-gray-400" title="From Settings → Minimum Profit">{profitText(shopProfit, 'Cost')}</span>] : []),
                 formatDate(c.createdAt),
                 <Toggle name={`cat-${c.id}`} checked={c.status} onChange={(v) => toggle(c, v)} disabled={!can('categories', 'edit')} />,
               ]}
@@ -127,22 +141,14 @@ export default function Categories() {
             />
           </Field>
           {setsMargin && (
-            <Field label="Minimum margin %" htmlFor="cat-margin" error={errors.minMarginPercent}>
-              <input
-                id="cat-margin"
-                type="number"
-                min="0"
-                max="1000"
-                step="0.01"
-                placeholder="Blank: the cost is the minimum"
-                value={editing?.minMarginPercent ?? ''}
-                onChange={(e) => setEditing((c) => ({ ...c, minMarginPercent: e.target.value }))}
-                className={inputCls}
-              />
+            <div>
+              <ProfitInput id="cat-margin" label="Minimum profit" kind={editing?.profit?.kind || 'amount'} value={editing?.profit?.value ?? ''}
+                onChange={(profit) => setEditing((c) => ({ ...c, profit }))} error={errors.minMarginPercent || errors.minProfitAmount}
+                placeholder={`Blank: ${profitText(shopProfit)}`} />
               <p className="text-xs text-gray-500 mt-1">
-                The lowest price its products sell at without approval is their cost plus this percent. A sale below it needs "Sell below minimum price" or an approval.
+                The lowest price its products sell at without approval is their cost plus this. Leave it blank to use the shop's own (Settings → Minimum Profit).
               </p>
-            </Field>
+            </div>
           )}
           <div className="flex items-center gap-3">
             <span className="text-sm font-medium text-gray-600">Status</span>

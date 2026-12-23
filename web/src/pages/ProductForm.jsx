@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { Loader2, Search, Sparkles } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, useMoney } from '../auth.jsx';
-import { hiddenPriceKeys, isBelowMinimum, minimumPrice, withoutPriceKeys } from '../prices.js';
+import { hiddenPriceKeys, isBelowMinimum, minimumPrice, profitText, withoutPriceKeys } from '../prices.js';
 import { CancelButton, Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
 import ProductStock from '../components/ProductStock.jsx';
 
@@ -126,9 +126,9 @@ export default function ProductForm() {
 
   if (loading) return <Loader className="h-64" />;
 
-  // A price level under cost + the category's margin still saves; selling at it needs approval.
-  const margin = Number(categories.find((c) => c.id === form.category_id)?.minMarginPercent) || 0;
-  const minimum = seesCost ? minimumPrice(form.cost, margin) : null;
+  // A price level under cost + the profit it must make still saves; selling at it needs approval.
+  const profit = categories.find((c) => c.id === form.category_id)?.minProfit;
+  const minimum = seesCost ? minimumPrice(form.cost, profit) : null;
   const money = (k, label) => {
     const low = k !== 'cost' && isBelowMinimum(form[k], minimum);
     return (
@@ -136,7 +136,7 @@ export default function ProductForm() {
         <input id={k} type="number" min="0" step="0.01" required value={form[k]} onChange={set(k)} className={`${inputCls} ${low ? 'border-yellow-500 bg-yellow-50' : ''}`} />
         {low && (
           <p className="mt-1 text-xs text-yellow-800" data-testid={`below-minimum-${k}`}>
-            Below the minimum price {showMoney(minimum)} ({margin ? `cost + ${margin}%` : 'cost'}). Selling at it needs approval.
+            Below the minimum price {showMoney(minimum)} ({profitText(profit)}). Selling at it needs approval.
           </p>
         )}
       </Field>

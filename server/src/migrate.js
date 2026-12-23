@@ -1092,6 +1092,14 @@ DO $$ BEGIN
   ALTER TABLE categories ADD CONSTRAINT categories_min_margin_ck CHECK (min_margin_percent IS NULL OR (min_margin_percent >= 0 AND min_margin_percent <= 1000));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+-- 2026-12-24: or the profit in $ each unit must make; a category has the one or the other. Both blank = the
+-- whole shop's (settings.min_profit), and with none set the cost itself is the minimum.
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS min_profit_amount numeric(12,2);
+DO $$ BEGIN
+  ALTER TABLE categories ADD CONSTRAINT categories_min_profit_ck
+    CHECK (min_profit_amount IS NULL OR (min_profit_amount >= 0 AND min_margin_percent IS NULL));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 -- An approver's PIN for approving a sale below the minimum on a staff member's screen (bcrypt, optional).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_pin_hash text;
 -- Every try at approving on the spot, to stop guessing a PIN or a password. A good one clears the

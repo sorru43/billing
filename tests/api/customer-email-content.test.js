@@ -226,15 +226,21 @@ describe('the save says when no email will go (REQ-19.10)', () => {
 
 describe('the email log (REQ-19.09)', () => {
   test('lists the latest emails with their status, address and reason; Settings view only', async () => {
-    const log = expectStatus(await admin.get('/settings/email/log'), 200).data;
+    const { emails: log, pagination } = expectStatus(await admin.get('/settings/email/log', { limit: 50 }), 200).data;
     assert.ok(log.length >= 5);
-    assert.ok(log.length <= 50);
+    assert.equal(pagination.total >= log.length, true);
     const sent = log.find((e) => e.status === 'sent');
     assert.ok(sent.to.endsWith('@customers.test') && sent.subject && sent.sentAt && sent.customerName);
     const skipped = log.find((e) => e.status === 'skipped');
     assert.match(skipped.note, /\w/);
     const times = log.map((e) => new Date(e.queuedAt).getTime());
     assert.deepEqual(times, [...times].sort((a, b) => b - a), 'newest first');
+    // a page at a time, and searched by address
+    const second = expectStatus(await admin.get('/settings/email/log', { limit: 2, page: 2 }), 200).data;
+    assert.deepEqual(second.emails.map((e) => e.id), log.slice(2, 4).map((e) => e.id));
+    const found = expectStatus(await admin.get('/settings/email/log', { search: sent.to, limit: 100 }), 200).data.emails;
+    assert.ok(found.some((e) => e.id === sent.id) && found.every((e) => e.to === sent.to));
+    assert.equal((await admin.get('/settings/email/log', { search: 'no-such-%_address' })).data.pagination.total, 0);
     const none = await fx.staff(admin, srv.url, { customers: { view: true } });
     assert.equal((await none.get('/settings/email/log')).status, 403);
     const viewer = await fx.staff(admin, srv.url, { settings: { view: true } });

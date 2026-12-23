@@ -10,7 +10,7 @@ import {
 import { parseCsv } from './customers.js';
 import { lookupBarcode, LookupError, barcodeVariants, findInBarcodeList, validCheckDigit } from '../barcodeLookup.js';
 import { groupVariants, saveMatrixGroups } from '../matrixGroups.js';
-import { LOWER_MARGIN_REFUSED, mayLowerMargin, lowersMargin, LOWER_COST_REFUSED, mayLowerCost, lowersCost } from '../minPrice.js';
+import { LOWER_MARGIN_REFUSED, mayLowerMargin, lowersMargin, shopMinProfit, profitOf, asksLess, LOWER_COST_REFUSED, mayLowerCost, lowersCost } from '../minPrice.js';
 import { stockScope, ownLocation, OWN_ALERT, ownQtySql, stockedAtSql, seesCost, hiddenPrices, withoutPrices, storedPrices, omitPrices } from '../locationScope.js';
 
 const r = Router();
@@ -529,12 +529,15 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
     matrixItems = groups.map((g) => ({ name: g.name, variants: g.variants.length, strength: Boolean(g.attr2_name), existing: g.existing }));
 
     // 1. Categories
-    const { rows: catRows } = await client.query(`SELECT id, lower(name) AS lname, slug, min_margin_percent FROM categories`);
+    const { rows: catRows } = await client.query(`SELECT id, lower(name) AS lname, slug, min_margin_percent, min_profit_amount FROM categories`);
     const catByName = new Map(catRows.map((c) => [c.lname, c.id]));
     // A row that moves an existing product to a category with a lower minimum margin is refused as the
-    // product form refuses it (minPrice.js). A category the file creates has no margin.
-    const marginOf = new Map(catRows.map((c) => [c.id, Number(c.min_margin_percent) || 0]));
-    const moveRefusal = (from, to) => (!mayLowerMargin(req) && (marginOf.get(to) || 0) < (marginOf.get(from) || 0) ? LOWER_MARGIN_REFUSED : null);
+    // product form refuses it (minPrice.js). A category the file creates has none of its
+    // own, so the shop's.
+    const shop = await shopMinProfit(client);
+    const profitIn = new Map(catRows.map((c) => [c.id, profitOf(c, shop)]));
+    const profit = (id) => profitIn.get(id) || profitOf(null, shop);
+    const moveRefusal = (from, to, cost) => (!mayLowerMargin(req) && asksLess(profit(from), profit(to), cost) ? LOWER_MARGIN_REFUSED : null);
     // and so is a row that lowers an existing product's cost; `given`: the file's cost, null when it has none
     const costRefusal = (stored, given) => (given !== null && !mayLowerCost(req) && lowersCost(stored, given) ? LOWER_COST_REFUSED : null);
     const catSlugs = new Set(catRows.map((c) => c.slug));
@@ -645,7 +648,7 @@ r.post('/import', requirePerm('import_export', 'create'), requirePerm('products'
           continue;
         }
         // a matrix variant keeps its category whatever the file says
-        const moveError = (match.matrix_id ? null : moveRefusal(match.category_id, categoryId))
+        const moveError = (match.matrix_id ? null : moveRefusal(match.category_id, categoryId, match.cost))
           || costRefusal(match.cost, item.given.cost ? item.cost : null);
         if (moveError) {
           errors.push({ row: item.row, name: item.name, message: moveError });
@@ -906,7 +909,7 @@ r.put('/:id', requirePerm('products', 'edit'), h(async (req, res) => {
       if (!stored) return { notFound: true };
       Object.assign(b, storedPrices(stored, hidden));
       if (own && b.low_stock_alert !== stored.low_stock_alert) return { status: 403, message: OWN_ALERT };
-      if (b.category_id !== stored.category_id && !mayLowerMargin(req) && (await lowersMargin(client, [stored.category_id], b.category_id))) {
+      if (b.category_id !== stored.category_id && !mayLowerMargin(req) && (await lowersMargin(client, [stored], b.category_id))) {
         return { status: 403, message: LOWER_MARGIN_REFUSED, errors: { category_id: LOWER_MARGIN_REFUSED } };
       }
       if (!mayLowerCost(req) && lowersCost(stored.cost, b.cost)) return { status: 403, message: LOWER_COST_REFUSED, errors: { cost: LOWER_COST_REFUSED } };

@@ -1,6 +1,48 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useMoney } from '../auth.jsx';
+import { useI18n } from '../i18n.jsx';
+
+// The invoice or quotation form's lines below the minimum, told a moment after a price is typed rather than
+// at the save (which decides on its own). `doc`: { invoiceId } or { quotationId }, the saved one being edited
+// or converted. Returns low(line): false, or { minimum } (no number without "See cost prices").
+export function useBelowMinimum(lines, doc = {}) {
+  const [found, setFound] = useState(new Map()); // line key → { sig, minimum }
+  const asked = useRef(0);
+  const { invoiceId = null, quotationId = null } = doc;
+  const sigOf = (l) => `${l.product?.id}|${l.quantity}|${l.rate}|${l.discount || 0}`;
+  const checked = useMemo(
+    () => lines.filter((l) => l.product && Number(l.quantity) > 0 && l.rate !== '' && l.rate !== null && Number(l.rate) >= 0)
+      .map((l) => ({ key: l.key, sig: sigOf(l), productId: l.product.id, quantity: Number(l.quantity), rate: Number(l.rate), discount: Number(l.discount) || 0 })),
+    [lines],
+  );
+  const all = JSON.stringify(checked);
+  useEffect(() => {
+    const mine = ++asked.current;
+    const sent = JSON.parse(all);
+    if (!sent.length) return undefined;
+    const timer = setTimeout(() => {
+      api.post('/price-approvals/check', { items: sent.map(({ key, sig, ...it }) => it), invoiceId, quotationId })
+        .then((r) => mine === asked.current && setFound(new Map(r.data.lines.map((x) => [sent[x.line - 1].key, { sig: sent[x.line - 1].sig, minimum: x.minimum }]))))
+        .catch(() => {}); // only a hint: the save checks
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [all, invoiceId, quotationId]);
+  return (l) => {
+    const f = found.get(l.key);
+    return f && f.sig === sigOf(l) ? f : false;
+  };
+}
+export function BelowMinimumNote({ low, className = '' }) {
+  const { t } = useI18n();
+  const money = useMoney();
+  if (!low) return null;
+  return (
+    <p className={`text-[11px] font-semibold text-red-700 ${className}`} data-testid="line-below-minimum" role="status">
+      {low.minimum === undefined ? t('inv.below_minimum', 'Below minimum price, needs approval') : `${t('inv.below_minimum_is', 'Below the minimum price')} ${money(low.minimum)}`}
+    </p>
+  );
+}
 
 // A line priced below the minimum (server minPrice.js). The server refuses the save (409 with
 // `belowMinimum`) and this popup offers what the user may do:

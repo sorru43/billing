@@ -17,6 +17,7 @@ import { query, tx } from './db.js';
 import { config } from './config.js';
 import { getSetting } from './settings.js';
 import { sendMail, escapeHtml } from './mailer.js';
+import { likeEscape } from './http.js';
 import { renderInvoicePdf, renderQuotationPdf } from './invoicePrint.js';
 import { WAITING_STATUSES } from './balance.js';
 
@@ -452,15 +453,19 @@ export async function noEmailNote(customerId, kind = 'invoice') {
 
 // --- The log (Settings → Email) ----------------------------------------------------------------------
 
-export async function emailLog(limit = 50) {
+export async function emailLog({ limit = 50, offset = 0, search = '' } = {}) {
+  const from = `FROM customer_balance_emails e LEFT JOIN customers c ON c.id = e.customer_id
+      WHERE ($1 = '' OR concat_ws(' ', c.name, coalesce(e.sent_to, e.recipient, c.email), e.subject) ILIKE $1)`;
+  const like = search ? likeEscape(search) : '';
+  const total = (await query(`SELECT count(*)::int AS n ${from}`, [like])).rows[0].n;
   const { rows } = await query(
     `SELECT e.id, e.status, e.created_at, e.send_after, e.sent_at, e.attempts, e.last_error, e.recipient, e.sent_to, e.subject,
             c.name AS customer_name, c.email AS customer_email
-       FROM customer_balance_emails e LEFT JOIN customers c ON c.id = e.customer_id
-      ORDER BY e.created_at DESC LIMIT $1`,
-    [limit],
+       ${from}
+      ORDER BY e.created_at DESC, e.id LIMIT $2 OFFSET $3`,
+    [like, limit, offset],
   );
-  return rows.map((r) => ({
+  const emails = rows.map((r) => ({
     id: r.id,
     status: r.status,
     customerName: r.customer_name || '',
@@ -472,6 +477,7 @@ export async function emailLog(limit = 50) {
     attempts: r.attempts,
     note: r.last_error || '',
   }));
+  return { emails, total };
 }
 
 // --- The Email button on an invoice or quotation ------------------------------------------------------

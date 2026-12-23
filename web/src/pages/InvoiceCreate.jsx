@@ -13,7 +13,7 @@ import MatrixPriceOption, { useMatrixInvoicePrice } from '../components/MatrixIn
 import { ScanBar, ScanProblemModal, beep, useScannerKeys, useStoredFlag } from '../components/BarcodeScan.jsx';
 import { ChromeContext } from '../components/Layout.jsx';
 import { SalesRulePopup, CreditBar } from '../components/SalesRules.jsx';
-import { BelowMinimumPopup } from '../components/BelowMinimum.jsx';
+import { BelowMinimumNote, BelowMinimumPopup, useBelowMinimum } from '../components/BelowMinimum.jsx';
 import { LicenceNote } from '../components/Licences.jsx';
 import { LocationSelect, useLocationOptions } from '../components/Locations.jsx';
 import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
@@ -1499,6 +1499,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
       }),
     [rows],
   );
+  const belowMinimum = useBelowMinimum(lines, isQuote ? { quotationId: editId } : editing ? { invoiceId: editId } : { quotationId: quoteInfo?.id });
   // Lines here have no discount or tax, so the subtotal is the total (the server recomputes both on save).
   const subtotal = round2(lines.reduce((a, l) => a + l.amount, 0));
   const total = subtotal;
@@ -1791,6 +1792,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         stockOf={stockOf}
         allowOversell={allowOversell || isQuote}
         canPrice={canPrice}
+        belowMinimum={belowMinimum}
         setRow={setRow}
         typeRate={matrixPrice.type}
         priceOption={(l) => <MatrixPriceOption option={matrixPrice.optionFor(l)} />}
@@ -2036,9 +2038,10 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
                           readOnly={!canPrice}
                           title={canPrice ? undefined : t('inv.price_locked', "Your role can't change prices")}
                           onChange={(e) => canPrice && matrixPrice.type(l.key, e.target.value)}
-                          className={`${smallCls} ${!canPrice ? 'bg-gray-50 cursor-not-allowed' : ''} ${l.source === 'customer' ? 'border-emerald-400 bg-emerald-50/40' : ''} ${errors[`${l.key}.rate`] ? 'border-red-500' : ''}`}
+                          className={`${smallCls} ${!canPrice ? 'bg-gray-50 cursor-not-allowed' : ''} ${l.source === 'customer' ? 'border-emerald-400 bg-emerald-50/40' : ''} ${errors[`${l.key}.rate`] || belowMinimum(l) ? 'border-red-500' : ''}`}
                         />
                         {errors[`${l.key}.rate`] && <p className="text-xs text-red-600 mt-1 max-w-[14rem]">{errors[`${l.key}.rate`]}</p>}
+                        <BelowMinimumNote low={belowMinimum(l)} className="mt-1 max-w-[10rem]" />
                         {l.product && (l.discount > 0 || l.taxRate > 0) && (
                           <p className="text-[11px] text-gray-600 mt-1 whitespace-nowrap" data-testid="line-extras">
                             {l.discount > 0 && `Discount −${money(l.discount)}`}

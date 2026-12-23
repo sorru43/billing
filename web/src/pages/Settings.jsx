@@ -12,6 +12,7 @@ import { LicenceTypesSettings } from '../components/Licences.jsx';
 import { StaffPaySettings } from '../components/StaffPay.jsx';
 import StockReasonsSettings from '../components/StockReasonsSettings.jsx';
 import EmailSettings from '../components/EmailSettings.jsx';
+import { MinProfitSettings } from '../components/MinProfit.jsx';
 
 export function CompanySettings() {
   const { can, refresh } = useAuth();
@@ -102,6 +103,7 @@ export function CompanySettings() {
       <StockReasonsSettings editable={editable} />
       <PaymentSettings editable={editable} />
       <EmailSettings editable={editable} />
+      <MinProfitSettings />
       <SalesRulesSettings editable={editable} />
       <LicenceTypesSettings editable={editable} />
       <QuotationSettings editable={editable} />

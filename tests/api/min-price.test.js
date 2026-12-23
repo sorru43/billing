@@ -1187,3 +1187,88 @@ describe("lowering a product's cost", () => {
     assert.equal((await editor.put(`/products/${p.id}`, form(p, 6))).status, 403, 'the form still refuses them a lower one');
   });
 });
+
+describe('the minimum profit in $ and for the whole shop (2026-12-24)', () => {
+  const shop = (kind, value, api = admin) => api.put('/settings/min-profit', { kind, value });
+  const save = (p, rate, api = seller) => api.post('/invoices', draft([line(p, rate)]));
+  const own = (c, body) => admin.put(`/categories/${c.id}`, { name: c.name, status: true, ...body });
+  after(() => shop('amount', ''));
+
+  test('$0.25 over a $1 cost: 1.24 is refused and 1.25 saves, for a category with nothing of its own', async () => {
+    const c = await fx.category(admin);
+    const p = await product(1, 2, { categoryId: c.id });
+    expectStatus(await save(p, 1), 201, 'none set: at cost');
+    expectStatus(await shop('amount', 0.25), 200, 'shop');
+    assert.deepEqual((await admin.get('/settings/min-profit')).data, { kind: 'amount', value: 0.25 });
+    assert.equal((await save(p, 1.24)).status, 409);
+    expectStatus(await save(p, 1.25), 201, 'at the minimum');
+    expectStatus(await shop('percent', 50), 200, 'in %');
+    assert.equal((await save(p, 1.49)).status, 409);
+    expectStatus(await save(p, 1.5), 201, 'cost + 50%');
+    expectStatus(await shop('amount', ''), 200, 'none again');
+    expectStatus(await save(p, 1), 201, 'at cost again');
+  });
+
+  test('a category\'s own comes first, in $ or in %, 0 included; giving one clears the other', async () => {
+    const c = await fx.category(admin);
+    const p = await product(10, 20, { categoryId: c.id });
+    expectStatus(await shop('amount', 5), 200, 'shop');
+    assert.equal((await save(p, 14.99)).status, 409, 'the shop\'s');
+    assert.equal(Number(expectStatus(await own(c, { minProfitAmount: 1 }), 200, '$1').data.minProfitAmount), 1);
+    assert.equal((await save(p, 10.99)).status, 409);
+    expectStatus(await save(p, 11), 201, 'cost + $1');
+    const inPercent = expectStatus(await own(c, { minMarginPercent: 20 }), 200, '20%').data;
+    assert.deepEqual([Number(inPercent.minMarginPercent), inPercent.minProfitAmount], [20, null]);
+    assert.equal((await save(p, 11.99)).status, 409);
+    expectStatus(await own(c, {}), 200, 'a save without it keeps it');
+    assert.equal((await save(p, 11.99)).status, 409);
+    expectStatus(await own(c, { minProfitAmount: 0 }), 200, '0');
+    expectStatus(await save(p, 10), 201, 'at cost, whatever the shop\'s is');
+    assert.equal((await own(c, { minProfitAmount: 1, minMarginPercent: 5 })).status, 422, 'not both');
+    for (const bad of [-1, 1.234, 'abc']) assert.equal((await own(c, { minProfitAmount: bad })).status, 422, `${bad}`);
+  });
+
+  test('only the admin sets it; it is read with "See cost prices"', async () => {
+    const editor = await fx.staff(admin, srv.url, { settings: { view: true, edit: true }, categories: { view: true, edit: true } });
+    assert.equal((await shop('amount', 0, editor)).status, 403);
+    expectStatus(await editor.get('/settings/min-profit'), 200, 'read');
+    const blind = await fx.staff(admin, srv.url, { settings: { view: true, edit: true }, categories: { view: true }, products: { view: true }, product_cost: {} });
+    assert.equal((await blind.get('/settings/min-profit')).status, 403);
+    assert.equal('shopMinProfit' in (await blind.get('/categories')).data, false);
+    assert.ok((await blind.get('/categories/options')).data.every((x) => !('minProfit' in x)));
+    assert.equal((await shop('percent', 1001)).status, 422);
+    assert.equal((await shop('dollars', 1)).status, 422);
+  });
+
+  test('moving a product to a category that asks less is compared on its cost, $ against %', async () => {
+    const editor = await fx.staff(admin, srv.url, { products: { view: true, edit: true }, categories: { view: true } });
+    const [quarter, tenth] = [await fx.category(admin), await fx.category(admin)];
+    expectStatus(await own(quarter, { minProfitAmount: 0.25 }), 200, '$0.25');
+    expectStatus(await own(tenth, { minMarginPercent: 10 }), 200, '10%');
+    const move = async (cost, from, to) => {
+      const p = await product(cost, 50, { categoryId: from.id });
+      const now = expectStatus(await editor.get(`/products/${p.id}`), 200, 'read').data;
+      return (await editor.put(`/products/${p.id}`, { ...now, name: p.name, category_id: to.id })).status;
+    };
+    assert.equal(await move(1, quarter, tenth), 403, '0.25 → 0.10');
+    assert.equal(await move(1, tenth, quarter), 200, '0.10 → 0.25');
+    assert.equal(await move(10, quarter, tenth), 200, '0.25 → 1.00');
+    assert.equal(await move(10, tenth, quarter), 403, '1.00 → 0.25');
+  });
+
+  test('the check while typing: which lines, the numbers only with "See cost prices"; an agreed price does not ask again', async () => {
+    expectStatus(await shop('amount', ''), 200, 'none');
+    const check = (api, items, extra = {}) => api.post('/price-approvals/check', { items, ...extra });
+    const items = [line(widget, 12), line(widget, 11.99)];
+    assert.deepEqual(expectStatus(await check(seller, items), 200, 'seller').data.lines, [{ line: 2, productId: widget.id, product: widget.name }]);
+    const seen = expectStatus(await check(costSeller, items), 200, 'cost seller').data.lines;
+    assert.deepEqual([seen.length, seen[0].line, seen[0].minimum], [1, 2, 12]);
+    assert.deepEqual((await check(seller, [])).data.lines, []);
+    assert.equal((await check(seller, [{ productId: 'x', quantity: 1, rate: 1 }])).status, 422);
+    const none = await fx.staff(admin, srv.url, { products: { view: true } });
+    assert.equal((await check(none, items)).status, 403);
+    const inv = expectStatus(await holder.post('/invoices', { ...draft([line(widget, 9)]), belowMinimum: { note: 'agreed' } }), 201, 'agreed').data;
+    assert.deepEqual((await check(seller, [line(widget, 9)], { invoiceId: inv.id })).data.lines, []);
+    assert.equal((await check(seller, [line(widget, 8)], { invoiceId: inv.id })).data.lines.length, 1);
+  });
+});
