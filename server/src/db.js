@@ -8,6 +8,11 @@ pg.types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
 
 export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
+// When Postgres restarts (a server update does that by itself), every open connection is cut. Without a listener
+// Node ends the whole app on that error; with it the pool drops the connection and opens a new one when needed.
+const connectionLost = (e) => console.error('database connection lost:', e.message);
+pool.on('error', connectionLost);
+
 export const query = (text, params) => pool.query(text, params);
 
 // Runs fn(client) in one transaction. Postgres may still pick it as the victim of a deadlock (two saves
@@ -16,6 +21,7 @@ export const query = (text, params) => pool.query(text, params);
 export async function tx(fn) {
   for (let attempt = 1; ; attempt++) {
     const client = await pool.connect();
+    client.on('error', connectionLost); // the pool listens only while a connection is idle
     try {
       await client.query('BEGIN');
       const result = await fn(client);
@@ -29,6 +35,7 @@ export async function tx(fn) {
       }
       throw e;
     } finally {
+      client.removeListener('error', connectionLost);
       client.release();
     }
   }

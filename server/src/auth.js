@@ -79,10 +79,16 @@ export async function loadPermissions(user) {
 }
 
 export async function requireAuth(req, res, next) {
+  const token = req.cookies?.[COOKIE];
+  if (!token) return res.status(401).json({ success: false, message: 'Not authenticated' });
+  let payload;
   try {
-    const token = req.cookies?.[COOKIE];
-    if (!token) return res.status(401).json({ success: false, message: 'Not authenticated' });
-    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+  } catch {
+    clearSession(res);
+    return res.status(401).json({ success: false, message: 'Session expired' });
+  }
+  try {
     const { rows } = await query(
       `SELECT u.*, r.role_name, l.name AS location_name,
               coalesce(u.role_id::text = (SELECT value #>> '{}' FROM settings WHERE key = 'location_manager_role'), false) AS is_location_manager
@@ -97,11 +103,11 @@ export async function requireAuth(req, res, next) {
     }
     req.user = user;
     req.permissions = await loadPermissions(user);
-    next();
-  } catch {
-    clearSession(res);
-    return res.status(401).json({ success: false, message: 'Session expired' });
+  } catch (e) {
+    // The session could not be checked (the database is restarting): an error to try again after, not a sign-out.
+    return next(e);
   }
+  next();
 }
 
 export function can(req, slug, action) {

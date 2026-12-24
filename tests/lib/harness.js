@@ -109,6 +109,7 @@ export async function startServer({ name = 'billing_autotest', port = 3799, keep
     url,
     db,
     log: () => log,
+    running: () => proc.exitCode === null && proc.signalCode === null,
     // Run the migrations again on this database (they are written to be re-run on every deploy).
     migrate: () => execFileSync(process.execPath, [path.join(SERVER, 'src', 'migrate.js')], { cwd: TESTS, env, stdio: 'pipe' }),
     async stop() {
