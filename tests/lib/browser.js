@@ -41,6 +41,11 @@ export async function loginUI(page, base, login, password) {
   await page.waitForURL((u) => !u.pathname.endsWith('/login'));
 }
 
+// Forgets the unfinished invoices this browser keeps, so a test that left one open does not hand it to the next.
+export const clearDrafts = (page) => page.evaluate(() => {
+  for (const store of [localStorage, sessionStorage]) for (const k of Object.keys(store)) if (k.startsWith('billing_draft')) store.removeItem(k);
+});
+
 const SHOTS = process.env.SHOTS_DIR || path.join(os.tmpdir(), 'billing-ui-shots');
 export async function shot(page, name) {
   fs.mkdirSync(SHOTS, { recursive: true });

@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
-import { launch, newPage, loginUI, shot, toast } from '../lib/browser.js';
+import { launch, newPage, loginUI, shot, toast, clearDrafts } from '../lib/browser.js';
 
 let srv;
 let api;
@@ -50,6 +50,7 @@ async function limited(type, value, prefix = 'QA UI Cust') {
 }
 const qty = (pg) => pg.locator('tbody input[type="number"][step="1"]').first();
 async function startInvoice(pg, c, quantity = 1) {
+  await clearDrafts(pg);
   await go('/admin/invoices/create-invoice', pg);
   await pg.getByPlaceholder(/Search saved customers/).fill(c.name);
   await pg.getByRole('button', { name: new RegExp(c.name) }).first().click();

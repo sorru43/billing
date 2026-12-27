@@ -167,6 +167,19 @@ r.get('/scan', h(async (req, res) => {
   ok(res, active ? { product: outFor(req)(p), inactive: false } : { product: null, inactive: true, name: p.name });
 }));
 
+// An invoice taken off hold: its products as they are now (price, stock). One turned off is sent with
+// active: false; a deleted one is not in the answer.
+const linesSchema = z.object({ ids: z.array(z.string().uuid()).max(2000) });
+r.post('/for-lines', h(async (req, res) => {
+  if (!can(req, 'invoices', 'create') && !writesQuotes(req)) return fail(res, 403, 'You do not have permission to do this');
+  const b = validate(linesSchema, req.body, res);
+  if (!b) return;
+  const scope = await stockScope(req);
+  const { rows } = await query(`${selectFor(scope, '$2')} WHERE p.id = ANY($1::uuid[])`, scope ? [b.ids, scope.id] : [b.ids]);
+  const shape = outFor(req);
+  ok(res, rows.map((p) => ({ ...shape(p), active: p.status && (!p.matrix_id || p.matrix_status) })));
+}));
+
 // Lookup product details for a barcode: free sources first, paid ones only if needed (see barcodeLookup.js).
 r.get('/lookup-barcode', h(async (req, res) => {
   if (!can(req, 'products', 'view') && !can(req, 'products', 'create') && !can(req, 'products', 'edit') && !can(req, 'receiving', 'create')) {

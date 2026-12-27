@@ -11,7 +11,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, Api, ADMIN, expectStatus } from '../lib/harness.js';
 import * as fx from '../lib/fixtures.js';
-import { launch, newPage, loginUI, shot } from '../lib/browser.js';
+import { launch, newPage, loginUI, shot, clearDrafts } from '../lib/browser.js';
 
 const VIEW = { width: 1440, height: 900 };
 const CODE = { lighter: '88100001', raw: '88100002', leaf: '88100003', cheap: '88100004', mint: '88200001', mango: '88200002' };
@@ -85,6 +85,7 @@ async function scan(code, p = page) {
   await box(p).press('Enter');
 }
 async function open(p = page) {
+  await clearDrafts(p);
   await p.goto(`${srv.url}/admin/invoices/fast`);
   await p.getByTestId('fast-invoice').waitFor();
   await onBox(p);

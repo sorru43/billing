@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, ArrowRightLeft, Banknote, Building2, CheckSquare
 import { api } from '../api.js';
 import { useAuth, useMoney, Logo } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
-import { CancelButton, DateInput, Loader, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
+import { CancelButton, ConfirmModal, DateInput, Loader, Modal, SubmitButton, useDebounced } from '../components/ui.jsx';
 import { needsClearing, usePaymentSettings } from '../components/PaymentMethods.jsx';
 import MatrixGridModal from '../components/MatrixGridModal.jsx';
 import MatrixPriceOption, { useMatrixInvoicePrice } from '../components/MatrixInvoicePrice.jsx';
@@ -19,6 +19,8 @@ import { LocationSelect, useLocationOptions } from '../components/Locations.jsx'
 import CompactInvoicePrint, { usePrintSettings } from '../components/CompactInvoicePrint.jsx';
 import PrintWatermark from '../components/Watermark.jsx';
 import FastInvoiceLayout from '../components/FastInvoice.jsx';
+import { useDrafts } from '../components/useDrafts.js';
+import { HeldModal, HoldButtons, LeaveModal } from '../components/HeldInvoices.jsx';
 
 const LEVELS = [
   { value: 'selling', label: 'Selling Price', field: 'selling_price' },
@@ -34,6 +36,7 @@ const lineExtras = (it) => ({
   unitDiscount: Number(it.quantity) > 0 ? (Number(it.discount) || 0) / Number(it.quantity) : 0,
   taxRate: Number(it.taxRate) || 0,
 });
+const withoutCost = ({ cost, ...product }) => product;
 // YYYY-MM-DD plus n days (local dates)
 const addDays = (day, n) => {
   const d = new Date(`${day}T00:00:00`);
@@ -1007,6 +1010,12 @@ const EMPTY_FORM = {
   notes: '',
   status: 'unpaid',
 };
+// A draft kept overnight: a date nobody changed is today's again, and "Valid until" follows it.
+const asOfToday = (data) => {
+  const { form, validAuto, day } = data;
+  if (form.invoiceDate !== day || day === today()) return data;
+  return { ...data, form: { ...form, invoiceDate: today(), ...(validAuto != null ? { dueDate: addDays(today(), validAuto) } : {}) } };
+};
 // rise: product/matrix id -> % their price went up with the cost since it was given
 const NO_PRICES = { products: new Map(), matrices: new Map(), rise: new Map() };
 
@@ -1025,6 +1034,8 @@ const NO_PRICES = { products: new Map(), matrices: new Map(), rise: new Map() };
 // layout "fast" (/admin/invoices/fast): the same new invoice on one keyboard-and-scanner page
 // (components/FastInvoice.jsx draws it). Every rule, check, popup and the save itself are the ones here.
 // Its Invoice / Quotation switch (?type=quotation) turns it into kind "quote" with the lines and customer kept.
+// A new invoice or quotation is kept in the browser as it is typed (components/useDrafts.js): it comes back after
+// a refresh, and Hold puts it aside for the next customer.
 export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) {
   const navigate = useNavigate();
   const { company, can, user } = useAuth();
@@ -1037,17 +1048,20 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
   const mayInvoice = can('invoices', 'create');
   const mayQuote = can('quotations', 'create');
   const isQuote = kind === 'quote' || (fast && !fromQuote && mayQuote && (!mayInvoice || searchParams.get('type') === 'quotation'));
+  const drafting = !editing && !fromQuote;
+  const drafts = useDrafts({ userId: user?.id, kind: isQuote ? 'quote' : 'invoice', on: drafting, onTaken: () => startNext() });
+  const [back] = useState(() => (drafts.start ? asOfToday(drafts.start.data) : null)); // what this tab was working on
   // fetched now so the payment step opens with Settings → Payments already known, not the defaults
   usePaymentSettings();
   const [quoteInfo, setQuoteInfo] = useState(null); // converting: { id, number, customerId }
-  const [validAuto, setValidAuto] = useState(null); // new quotation: its validity days while "Valid until" follows the date
+  const [validAuto, setValidAuto] = useState(back?.validAuto ?? null); // new quotation: its validity days while "Valid until" follows the date
   const [quoteValidity, setQuoteValidity] = useState(false); // Settings → Quotations: quotations expire (Valid until is required)
   const money = useMoney();
   // Where a new invoice sells from (also a converted quotation). Staff tied to a location always sell
   // from it, so they get no choice; neither does a business with one selling location.
   const locations = useLocationOptions();
   const pickLocation = !editing && !isQuote && !(user?.user_type !== 1 && user?.locationId) && locations.filter((l) => l.canSell).length > 1;
-  const [locationId, setLocationId] = useState('');
+  const [locationId, setLocationId] = useState(back?.locationId || '');
   useEffect(() => {
     if (!pickLocation) return;
     const selling = locations.filter((l) => l.canSell);
@@ -1113,10 +1127,10 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
     </button>
   );
   const [number, setNumber] = useState('');
-  const [payment, setPayment] = useState(EMPTY_PAYMENT);
+  const [payment, setPayment] = useState(back?.payment || EMPTY_PAYMENT);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
-  const [form, setForm] = useState(() => ({ ...EMPTY_FORM, invoiceDate: today() }));
-  const [rows, setRows] = useState([newRow()]);
+  const [form, setForm] = useState(() => back?.form || { ...EMPTY_FORM, invoiceDate: today() });
+  const [rows, setRows] = useState(() => back?.rows || [newRow()]);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   // a save the server refused for a sales rule (credit limit): { body, sent, payment }
@@ -1258,6 +1272,8 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
   }, noBoxRef);
 
   // the Fast page's switch may change what is being made while the number is on its way: a late answer is dropped
+  // a quotation brought back has its own valid-until date and terms: Settings' must not replace them
+  const keepTerms = useRef(Boolean(back));
   const makingQuote = useRef(isQuote);
   makingQuote.current = isQuote;
   const loadNextNumber = () =>
@@ -1265,9 +1281,10 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
       ? api.get('/quotations/next-number').then((r) => {
         if (!makingQuote.current) return;
         setNumber(r.data.quoteNumber);
+        setQuoteValidity(r.data.validityEnabled);
+        if (keepTerms.current) return;
         // a new quotation starts with Settings → Quotations: valid for N days, and the default terms
         setValidAuto(r.data.validityEnabled ? r.data.validityDays : null);
-        setQuoteValidity(r.data.validityEnabled);
         setForm((f) => ({ ...f, dueDate: r.data.validityEnabled ? addDays(f.invoiceDate || today(), r.data.validityDays) : '', terms: r.data.defaultTerms || '' }));
       }).catch(() => {})
       : api.get('/invoices/next-number').then((r) => {
@@ -1289,6 +1306,8 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
   // to the one being left (a quotation gets its own from Settings, above).
   const switchFast = (toQuote) => {
     if (toQuote === isQuote) return;
+    drafts.leaveKind();
+    keepTerms.current = false;
     setNumber('');
     setErrors({});
     setValidAuto(null);
@@ -1314,12 +1333,36 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
     return { rate: prices.products.get(ownId) ?? prices.matrices.get(ownId), source: 'customer', rise: prices.rise.get(ownId) || 0 };
   };
 
+  const [refreshed, setRefreshed] = useState(0); // lines brought back got today's products (refreshProducts)
   // New customer prices (customer picked or cleared) or another location's prices: re-price the lines
   // that were priced automatically.
   useEffect(() => {
     setRows((rs) => rs.map((r) => (r.product && (r.source === 'level' || r.source === 'customer') ? { ...r, ...priceOf(r.product, r.matrixId) } : r)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [custPrices, locPrices]);
+  }, [custPrices, locPrices, refreshed]);
+
+  // Lines brought back carry the product as it was then: today's price and stock take over, and the lines the
+  // screen priced itself are priced again (the effect above). A typed price stays.
+  const refreshProducts = async (kept) => {
+    const ids = [...new Set(kept.map((r) => r.product?.id).filter(Boolean))];
+    if (!ids.length) return;
+    try {
+      const { data } = await api.post('/products/for-lines', { ids });
+      const now = new Map(data.map((p) => [p.id, p]));
+      setRows((rs) => rs.map((r) => (now.has(r.product?.id) ? { ...r, product: now.get(r.product.id) } : r)));
+      setRefreshed((n) => n + 1);
+      const gone = [...new Set(kept.filter((r) => r.product && !now.get(r.product.id)?.active).map((r) => r.product.name))];
+      if (gone.length) toast.warn(`${t('hold.gone', 'No longer for sale, remove it from the list')}: ${gone.join(', ')}`, { autoClose: 10000 });
+    } catch {
+      /* offline for a moment: the lines stay as they were, and the save checks them again */
+    }
+  };
+  useEffect(() => {
+    if (!back) return;
+    refreshProducts(back.rows);
+    toast.info(isQuote ? t('hold.back_quote', 'Your unfinished quotation is back') : t('hold.back', 'Your unfinished invoice is back'), { toastId: 'draft-back', autoClose: 3000 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Changing the price level re-prices the lines (the customer's own prices still win), except a
   // price typed by hand on this screen: picking a customer with another level must not wipe it.
@@ -1504,6 +1547,81 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
   const subtotal = round2(lines.reduce((a, l) => a + l.amount, 0));
   const total = subtotal;
 
+  // --- kept as it is typed, and Hold ---
+  // finished: saved as a real invoice, so what is still on the page is no longer a draft
+  const finished = useRef(false);
+  const [cutOff, setCutOff] = useState(Boolean(drafts.start?.saving)); // the page closed in the middle of a save
+  const [listOpen, setListOpen] = useState(false);
+  const [leaving, setLeaving] = useState(null); // 'page' (Cancel) | 'clear' (the bin)
+  const started = rows.some((r) => r.product) || Boolean(form.customerName.trim());
+  const draftNow = (saving = false) => ({
+    name: form.customerName.trim(),
+    count: lines.filter((l) => l.product).length,
+    total,
+    saving,
+    // cost is left out: it has no use here and should not lie about in a shared browser
+    data: { form, payment, locationId, validAuto, day: today(), rows: rows.map((r) => (r.product ? { ...r, product: withoutCost(r.product) } : r)) },
+  });
+  useEffect(() => {
+    if (!drafting || finished.current || saving) return;
+    drafts.save(started ? draftNow(cutOff) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drafting, drafts.ready, isQuote, form, rows, payment, locationId, validAuto, saving, cutOff]);
+
+  const holdNow = () => {
+    if (!started) return;
+    const name = form.customerName.trim();
+    drafts.hold();
+    startNext();
+    toast.success(`${name ? `${name}: ` : ''}${t('hold.held', 'on hold. Open it again from On hold.')}`, { toastId: 'draft-held' });
+  };
+  const openHeld = async (id) => {
+    const other = started ? form.customerName.trim() || t('hold.no_name', 'No customer yet') : '';
+    const d = await drafts.take(id);
+    if (!d) return toast.error(t('hold.elsewhere', 'It is open in another tab, or was already finished'));
+    const data = asOfToday(d.data);
+    keepTerms.current = true;
+    finished.current = false;
+    setListOpen(false);
+    setErrors({});
+    setScanStatus(null);
+    setCutOff(Boolean(d.saving));
+    setPayment(data.payment || EMPTY_PAYMENT);
+    setValidAuto(data.validAuto ?? null);
+    if (data.locationId) setLocationId(data.locationId);
+    setForm(data.form);
+    setRows(data.rows);
+    if (step !== 'items') goStep('items');
+    refreshProducts(data.rows);
+    if (other) toast.info(`${other}: ${t('hold.swapped', 'put on hold')}`);
+  };
+  const deleteHeld = async (id) => {
+    if (!(await drafts.discard(id))) toast.error(t('hold.elsewhere', 'It is open in another tab, or was already finished'));
+  };
+  const away = isQuote ? '/admin/quotations' : can('invoices', 'view') ? '/admin/invoices' : '/admin';
+  const cancelNew = () => (started ? setLeaving('page') : navigate(away));
+
+  // A saved document being changed, or a quotation being converted, is not a draft: the browser asks before a
+  // refresh or a closed tab loses the changes.
+  const loaded = Boolean(editInfo || quoteInfo);
+  const shape = loaded ? JSON.stringify([form, rows.map((r) => [r.product?.id, r.quantity, r.rate, r.description])]) : '';
+  const asLoaded = useRef('');
+  if (loaded && !asLoaded.current) asLoaded.current = shape;
+  const changed = loaded && shape !== asLoaded.current;
+  useEffect(() => {
+    if (!changed) return undefined;
+    const ask = (e) => { if (!finished.current) e.preventDefault(); };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [changed]);
+
+  // Saved: the draft is done with, before anything else happens on the page.
+  const finish = () => {
+    finished.current = true;
+    setCutOff(false);
+    if (drafting) drafts.remove();
+  };
+
   const validateInvoice = () => {
     setErrors({});
     const filled = lines.filter((l) => l.product);
@@ -1540,6 +1658,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
       return;
     }
     setSaving(true);
+    if (drafting) drafts.save(draftNow(true)); // closed before the answer: it may have been saved, so say so next time
     const activePayment = overridePayment !== undefined ? overridePayment : payment;
     const items = filled.map((l) => ({
       productId: l.product.id,
@@ -1559,6 +1678,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         const quote = { ...customer, quoteDate: invoiceDate, validUntil: dueDate || null, terms, items: items.map(({ remember, ...it }) => it) };
         if (ruleExtra.belowMinimum) quote.belowMinimum = ruleExtra.belowMinimum;
         const r = editing ? await api.put(`/quotations/${editId}`, quote) : await api.post('/quotations', quote);
+        finish();
         setRuleRefusal(null);
         // the credit limit / licences / stock are only warnings on a quotation: the message lists them
         const warned = (r.data.warnings || []).length + (r.data.stockShort || []).length > 0 || r.data.priceApproval === 'pending';
@@ -1575,12 +1695,14 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
       if (editing) {
         // Payments are not part of an edit: they are recorded on the invoice page.
         const r = await api.put(`/invoices/${editId}`, { ...sent, ...ruleExtra });
+        finish();
         setRuleRefusal(null);
         toast.success(r.message || `Invoice ${number} updated`);
         navigate(`/admin/invoices/view/${editId}`);
         return;
       }
       const { data, message } = await api.post('/invoices', { ...sent, ...ruleExtra });
+      finish();
       setRuleRefusal(null);
       if (data.status === 'pending_approval') {
         // held for an approver: nothing to print or pay yet
@@ -1639,6 +1761,10 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
 
   // After a create-only cashier's invoice: a clean form for the next customer.
   const startNext = () => {
+    finished.current = false;
+    keepTerms.current = false;
+    setCutOff(false);
+    setValidAuto(null);
     setSaved(null);
     setForm({ ...EMPTY_FORM, invoiceDate: today() });
     setRows([newRow()]);
@@ -1749,9 +1875,51 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
           toast.info(`${drop.size} line${drop.size === 1 ? '' : 's'} removed. Check the invoice and save again.`);
         }}
       />
+      <HeldModal isOpen={listOpen} held={drafts.held} isQuote={isQuote} onClose={() => setListOpen(false)} onOpen={openHeld} onDelete={deleteHeld} />
+      <LeaveModal
+        isOpen={leaving === 'page'}
+        onClose={() => setLeaving(null)}
+        onHold={() => { finished.current = true; drafts.hold(); navigate(away); }}
+        onDelete={() => { finish(); navigate(away); }}
+      />
+      <ConfirmModal
+        isOpen={leaving === 'clear'}
+        onClose={() => setLeaving(null)}
+        onConfirm={() => { setLeaving(null); drafts.remove(); startNext(); }}
+        title={t('hold.clear_title', 'Clear everything?')}
+        message={t('hold.clear_text', 'The customer and all lines are removed. To finish it later, use Hold instead.')}
+        confirmLabel={t('hold.clear_yes', 'Clear')}
+      />
       <ScanProblemModal problem={scanProblem} onClose={() => setScanProblem(null)} canCreate={can('products', 'create')} onCreated={addCreatedProduct} />
     </>
   );
+
+  const holdBar = (props) => drafting && (
+    <HoldButtons
+      count={drafts.held.length}
+      canHold={started}
+      busy={saving || scanBusy}
+      onHold={holdNow}
+      onList={() => setListOpen(true)}
+      onClear={() => setLeaving('clear')}
+      {...props}
+    />
+  );
+  const draftNotes = (cutOff || drafts.full) && drafting ? (
+    <div role="alert" data-testid="draft-note" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <span className="flex-1">
+        {cutOff
+          ? t('hold.cut_off', 'The page was closed while this was being saved. Check the list first: it may already be there.')
+          : t('hold.full', 'This browser is not keeping the page: a refresh would lose it. Save it before you leave.')}
+      </span>
+      {cutOff && (
+        <>
+          <Link to={away} className="font-semibold underline">{isQuote ? t('hold.see_quotes', 'See quotations') : t('hold.see_invoices', 'See invoices')}</Link>
+          <button type="button" onClick={() => setCutOff(false)} className="cursor-pointer font-semibold underline">{t('hold.not_saved', 'It is not there, continue')}</button>
+        </>
+      )}
+    </div>
+  ) : null;
 
   if (fast) {
     return (
@@ -1813,7 +1981,10 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
         savePaid={() => handleSave()}
         saveAndPrint={saveAndPrint}
         saving={saving}
-        overlayOpen={Boolean(grid || saved || ruleRefusal || scanProblem)}
+        overlayOpen={Boolean(grid || saved || ruleRefusal || scanProblem || listOpen || leaving)}
+        holdBar={holdBar}
+        draftNotes={draftNotes}
+        hold={() => { if (drafting && !scanBusy) holdNow(); }}
         fullScreenButton={fullScreenButton}
       />
     );
@@ -1831,7 +2002,8 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
                 : editing ? `${t('inv.edit_invoice', 'Edit Invoice')} ${number}` : quoteInfo ? `New Invoice from ${quoteInfo.number}` : t('inv.new_invoice', 'New Invoice')}
               {!editing && step === 'payment' && <span className="text-gray-400 font-semibold"> · {t('inv.payment', 'Payment')}</span>}
             </h1>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {holdBar()}
               {!editing && !quoteInfo && (
                 <Link
                   to={isQuote ? '/admin/invoices/fast?type=quotation' : '/admin/invoices/fast'}
@@ -1846,6 +2018,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
               <Logo kind="invoice" alt="" />
             </div>
           </div>
+          {draftNotes}
           {quoteInfo && (
             <div className="rounded-md border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900" data-testid="from-quote">
               Made from quotation <Link to={`/admin/quotations/view/${quoteInfo.id}`} className="font-semibold underline">{quoteInfo.number}</Link>: its prices
@@ -2183,7 +2356,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
 
           {isQuote ? (
           <div className="flex justify-end items-center gap-3 pt-3 border-t border-gray-200">
-            <CancelButton onClick={() => navigate(editing ? `/admin/quotations/view/${editId}` : '/admin/quotations')} label={t('action.cancel', 'Cancel')} />
+            <CancelButton onClick={() => (editing ? navigate(`/admin/quotations/view/${editId}`) : cancelNew())} label={t('action.cancel', 'Cancel')} />
             <button
               type="button"
               disabled={saving || (editing && !editInfo)}
@@ -2207,7 +2380,7 @@ export default function InvoiceCreate({ kind = 'invoice', layout = 'classic' }) 
           </div>
           ) : step === 'items' ? (
           <div className="flex justify-end items-center gap-3 pt-3 border-t border-gray-200">
-            <CancelButton onClick={() => navigate(can('invoices', 'view') ? '/admin/invoices' : '/admin')} label={t('action.cancel', 'Cancel')} />
+            <CancelButton onClick={() => (drafting ? cancelNew() : navigate(away))} label={t('action.cancel', 'Cancel')} />
             <button
               type="button"
               disabled={saving}

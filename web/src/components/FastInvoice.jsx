@@ -15,7 +15,7 @@ import { BelowMinimumNote } from './BelowMinimum.jsx';
 //
 // The switch at the top makes it an invoice or a quotation (no payment: F9 saves without printing).
 // Keys: F2 customer · F3 find item · Enter / Tab next cell · ↑ ↓ other line · Ctrl+Delete remove line ·
-// F9 payment · F10 save & print. The code cell at the foot of the grid has the cursor after each add.
+// F8 hold · F9 payment · F10 save & print. The code cell at the foot of the grid has the cursor after each add.
 
 const labelCls = 'block text-[11px] font-bold uppercase tracking-wider text-gray-500';
 const boxCls =
@@ -124,7 +124,7 @@ export default function FastInvoiceLayout({
   customPrices, creditBar, licenceNote, locationSelect, lines, errors, total, stockOf, allowOversell, canPrice,
   belowMinimum, setRow, typeRate, priceOption, removeRow, onScan, scanBoxRef, scanStatus, scanBusy, scanSound, setScanSound,
   find, setFind, pickFound, payOpen, openPayment, closePayment, paymentSection, savePaid, saveAndPrint, saving,
-  overlayOpen, fullScreenButton, isQuote, onSwitch, changeDate, changeDue, dueRequired,
+  overlayOpen, fullScreenButton, holdBar, draftNotes, hold, isQuote, onSwitch, changeDate, changeDue, dueRequired,
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -192,15 +192,16 @@ export default function FastInvoiceLayout({
 
   // The function keys. They wait while a popup is open; the browser's own F3 / F10 never open.
   const keys = useRef({});
-  keys.current = { blocked, saving, openPayment, saveAndPrint, setFind };
+  keys.current = { blocked, saving, openPayment, saveAndPrint, setFind, hold };
   useEffect(() => {
     const onKey = (e) => {
-      if (!['F2', 'F3', 'F9', 'F10'].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!['F2', 'F3', 'F8', 'F9', 'F10'].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       const k = keys.current;
       if (k.blocked || k.saving) return;
       if (e.key === 'F2') customerRef.current?.focus();
       else if (e.key === 'F3') k.setFind('');
+      else if (e.key === 'F8') k.hold();
       else if (e.key === 'F9') k.openPayment();
       else k.saveAndPrint();
     };
@@ -312,6 +313,7 @@ export default function FastInvoiceLayout({
         </div>
       </div>
 
+      {draftNotes}
       {quoteInfo && (
         <div className="rounded-md border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900" data-testid="from-quote">
           Made from quotation <Link to={`/admin/quotations/view/${quoteInfo.id}`} className="font-semibold underline">{quoteInfo.number}</Link>: its prices
@@ -344,6 +346,7 @@ export default function FastInvoiceLayout({
               <div className="w-48">{locationSelect}</div>
             </div>
           )}
+          {holdBar({ compact: true, hint: <Kbd>F8</Kbd> })}
         </div>
         {(errors.customerName || errors.customerEmail || errors.locationId) && (
           <p className="mt-1 pl-[92px] text-xs text-red-600">{errors.customerName || errors.customerEmail || errors.locationId}</p>
@@ -619,6 +622,7 @@ export default function FastInvoiceLayout({
         <span><Kbd>Tab</Kbd> {t('fast.key_next_col', 'Next column')}</span>
         <span><Kbd>↑</Kbd> <Kbd>↓</Kbd> {t('fast.key_lines', 'Other line')}</span>
         <span><Kbd>Ctrl</Kbd>+<Kbd>Del</Kbd> {t('fast.key_remove', 'Remove line')}</span>
+        {!quoteInfo && <span><Kbd>F8</Kbd> {t('hold.hold', 'Hold')}</span>}
         <span><Kbd>F9</Kbd> {isQuote ? t('fast.save_quote', 'Save quotation') : t('inv.payment', 'Payment')}</span>
         <span><Kbd>F10</Kbd> {t('fast.key_save_print', 'Save & print')}</span>
       </div>
