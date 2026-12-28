@@ -7,7 +7,7 @@ import { ListToolbar, PageHeader, Pagination, Table, TableState } from '../compo
 import { useList } from '../components/useList.js';
 
 // What to reorder, when and how many, from what sold lately (server forecast.js). The cards count the products
-// per status and filter the list. By category (?view=category): a line per category, which opens its products. The days it counts with are in Settings → Forecast.
+// per status and filter the list. It opens by category: a line each, which opens its products (?view=product). The days it counts with are in Settings → Forecast.
 const STATUS = {
   now: { key: 'forecast.now', text: 'Order now', card: 'border-red-200 bg-red-50 text-red-800', on: 'ring-2 ring-red-500', badge: 'bg-red-100 text-red-800' },
   soon: { key: 'forecast.soon', text: 'Within 7 days', card: 'border-amber-200 bg-amber-50 text-amber-900', on: 'ring-2 ring-amber-500', badge: 'bg-amber-100 text-amber-900' },
@@ -60,7 +60,7 @@ export default function Forecast() {
     api.get('/inventory/filters').then((r) => setOptions(r.data)).catch(() => {});
   }, []);
   const { counts, settings: s, categories = [] } = list.meta;
-  const byCategory = list.filter('view') === 'category';
+  const byCategory = list.filter('view') !== 'product';
   // several filters at once: each is read back from the address bar, so one after the other is safe
   const go = (next) => Object.entries(next).forEach(([k, v]) => list.setFilter(k, v));
   const picked = list.filter('status');
@@ -91,7 +91,7 @@ export default function Forecast() {
             type="button"
             aria-pressed={picked === k}
             data-testid={`forecast-card-${k}`}
-            onClick={() => go({ status: picked === k ? '' : k, view: '' })}
+            onClick={() => go({ status: picked === k ? '' : k, view: 'product' })}
             className={`min-w-0 rounded-lg border p-2 sm:p-4 text-left cursor-pointer ${v.card} ${picked === k ? v.on : ''}`}
           >
             <span className="block text-2xl font-bold tabular-nums">{counts?.[k] ?? '–'}</span>
@@ -100,13 +100,13 @@ export default function Forecast() {
         ))}
       </div>
       <div className="inline-flex rounded-lg border border-gray-300 bg-white p-1" role="group" aria-label={t('forecast.view', 'View')}>
-        {[['', t('forecast.by_product', 'By product')], ['category', t('forecast.by_category', 'By category')]].map(([v, label]) => (
+        {[['', t('forecast.by_category', 'By category')], ['product', t('forecast.by_product', 'By product')]].map(([v, label]) => (
           <button
             key={v}
             type="button"
-            aria-pressed={byCategory === Boolean(v)}
-            onClick={() => go(v ? { view: v, status: '', category: '' } : { view: '' })}
-            className={`rounded-md px-4 py-1.5 text-sm font-semibold cursor-pointer ${byCategory === Boolean(v) ? 'bg-purple-600 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+            aria-pressed={byCategory === !v}
+            onClick={() => go(v ? { view: v } : { view: '', status: '', category: '' })}
+            className={`rounded-md px-4 py-1.5 text-sm font-semibold cursor-pointer ${byCategory === !v ? 'bg-purple-600 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
           >
             {label}
           </button>
@@ -118,7 +118,7 @@ export default function Forecast() {
           {select('brand', t('forecast.all_brands', 'All brands'), options.brands)}
         </div>
       </ListToolbar>
-      {byCategory ? <ByCategory rows={categories} loading={list.loading} onOpen={(c, status = '') => go({ category: c.id || '', status, view: '' })} /> : <>
+      {byCategory ? <ByCategory rows={categories} loading={list.loading} onOpen={(c, status = '') => go({ category: c.id || '', status, view: 'product' })} /> : <>
       <Table headers={headers.map((h, i) => (i < 2 ? h : <span key={h} className="block text-right">{h}</span>))}>
         {!list.loading && list.rows.map((p) => {
           const v = STATUS[p.status];

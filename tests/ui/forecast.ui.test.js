@@ -40,6 +40,9 @@ const card = (k) => page.getByTestId(`forecast-card-${k}`);
 
 test('the page: counts, the most urgent first, the figures of a row', async () => {
   await page.getByRole('link', { name: 'Forecast' }).click();
+  await page.getByTestId('forecast-category').first().waitFor(); // it opens by category
+  assert.equal(await page.getByRole('button', { name: 'By category' }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'By product' }).click();
   await row('Mint Pods').waitFor();
   assert.deepEqual(await Promise.all(['now', 'soon', 'ok', 'none'].map(async (k) => (await card(k).innerText()).split('\n')[0])), ['2', '1', '1', '1']);
   assert.match(await page.getByTestId('forecast-row').first().innerText(), /Grape Wraps[\s\S]*Order now[\s\S]*only 4 day\(s\) of data[\s\S]*6 day\(s\)[\s\S]*Now[\s\S]*68/);
@@ -83,6 +86,7 @@ test('the days are changed in Settings and the page follows', async () => {
   await box.getByRole('button').click();
   await toast(page, /Forecast settings saved/);
   await page.getByRole('link', { name: 'Forecast', exact: true }).click();
+  await page.getByRole('button', { name: 'By product' }).click();
   await row('Mint Pods').waitFor();
   assert.match(await page.getByTestId('forecast-basis').innerText(), /Delivery 20 days/);
   assert.match(await card('now').innerText(), /^3/);
