@@ -109,6 +109,20 @@ test('the list: most urgent first, counts, filters, search, pages', async () => 
   assert.equal((await api.get('/inventory/forecast', { status: 'x' })).status, 422);
 });
 
+test('per category: the counts and sums of its products, whichever category is picked', async () => {
+  const other = await fx.category(api, 'Forecast Other');
+  const p = await fx.product(api, { name: 'F Elsewhere', quantity: 0, categoryId: other.id });
+  await history(srv.db, p.id, main.id, [[40, 'opening', 60], [10, 'invoice', -45]]);
+  const mine = await get();
+  const of = (list, id) => list.categories.find((c) => c.id === id);
+  const sum = (k, rows = mine.products) => rows.reduce((a, x) => a + x[k], 0);
+  const c = of(mine, cat.id);
+  assert.deepEqual(pick(c, 'now', 'soon', 'ok', 'none'), mine.counts);
+  assert.deepEqual([c.products, c.stock, c.onOrder, c.orderQty], [mine.pagination.total, sum('stock'), sum('onOrder'), sum('orderQty', mine.products.filter((x) => x.status === 'now'))]);
+  assert.deepEqual(pick(of(mine, other.id), 'name', 'products', 'now', 'perDay', 'stock', 'orderQty'), { name: 'Forecast Other', products: 1, now: 1, perDay: 1.5, stock: 15, orderQty: 45 });
+  assert.deepEqual((await get({ search: 'F Elsewhere' })).categories.map((x) => x.name), ['Forecast Other'], 'the search narrows them');
+});
+
 test('settings change the answer; wrong values are refused', async () => {
   const id = (await get({ search: 'F Steady' })).products[0].id;
   for (const bad of [{ leadDays: '', safetyDays: 3, coverDays: 30 }, { leadDays: 7, safetyDays: 3, coverDays: 0 }, { leadDays: 1.5, safetyDays: 3, coverDays: 30 }, { leadDays: -1, safetyDays: 3, coverDays: 30 }]) {

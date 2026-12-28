@@ -15,6 +15,7 @@ before(async () => {
   const api = await new Api(srv.url).login(ADMIN.email, ADMIN.password);
   const main = (await api.get('/locations/options')).data.find((l) => l.isDefault);
   const cat = await fx.category(api, 'Vapes');
+  const wraps = await fx.category(api, 'Wraps');
   for (const [name, moves] of [
     ['Mint Pods 5pk', [[40, 'opening', 60], [20, 'invoice', -45]]],
     ['Grape Wraps 25ct', [[3, 'receiving', 20], [1, 'invoice', -8]]],
@@ -22,7 +23,7 @@ before(async () => {
     ['Menthol Cartons', [[40, 'opening', 200], [10, 'invoice', -60]]],
     ['Glass Tips', [[40, 'opening', 30]]],
   ]) {
-    const p = await fx.product(api, { name, quantity: 0, categoryId: cat.id });
+    const p = await fx.product(api, { name, quantity: 0, categoryId: name.includes('Wraps') ? wraps.id : cat.id });
     await history(srv.db, p.id, main.id, moves);
   }
   browser = await launch();
@@ -53,6 +54,24 @@ test('a card filters, and again shows all', async () => {
   assert.match(await card('now').innerText(), /^2/);
   await card('soon').click();
   await row('Mint Pods').waitFor();
+});
+
+test('by category: a line each, and a count opens those products', async () => {
+  const line = (name) => page.getByTestId('forecast-category').filter({ hasText: name });
+  await page.getByRole('button', { name: 'By category' }).click();
+  await line('Vapes').waitFor();
+  assert.deepEqual((await line('Vapes').innerText()).split(/\s+/), ['Vapes', '4', '1', '1', '1', '1', '4.5', '200', '–', '45']);
+  assert.deepEqual((await line('Wraps').innerText()).split(/\s+/), ['Wraps', '1', '1', '–', '–', '–', '2', '12', '–', '68']);
+  await shot(page, 'forecast-category');
+  await page.getByRole('button', { name: 'Vapes: Order now 1' }).click();
+  await row('Mint Pods').waitFor();
+  assert.equal(await page.getByTestId('forecast-row').count(), 1);
+  await page.getByRole('button', { name: 'By category' }).click();
+  await page.getByRole('button', { name: 'Vapes', exact: true }).click();
+  await row('Glass Tips').waitFor();
+  assert.equal(await page.getByTestId('forecast-row').count(), 4);
+  await page.getByLabel('All categories').selectOption('');
+  await row('Grape Wraps').waitFor();
 });
 
 test('the days are changed in Settings and the page follows', async () => {

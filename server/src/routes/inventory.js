@@ -98,15 +98,31 @@ r.get('/forecast', requirePerm('inventory', 'view'), h(async (req, res) => {
   const { settings, rows } = await forecast(ownLocation(req));
   const word = search.toLowerCase();
   const codes = search ? barcodeVariants(search) : [];
-  const found = rows.filter((x) => (!b.category || x.category_id === b.category) && (!b.brand || x.brand_id === b.brand)
+  const everywhere = rows.filter((x) => (!b.brand || x.brand_id === b.brand)
     && (!word || x.name.toLowerCase().includes(word) || (x.barcode || '').toLowerCase().includes(word) || codes.includes(x.barcode)));
+  const found = everywhere.filter((x) => !b.category || x.category_id === b.category);
   const counts = { now: 0, soon: 0, ok: 0, none: 0 };
   for (const x of found) counts[x.status]++;
+  // the same per category, whichever one is picked: how many products per status, and what to order now
+  const byCategory = new Map();
+  for (const x of everywhere) {
+    if (!byCategory.has(x.category_id)) byCategory.set(x.category_id, { id: x.category_id, name: x.category || '', products: 0, now: 0, soon: 0, ok: 0, none: 0, perDay: 0, stock: 0, onOrder: 0, orderQty: 0 });
+    const c = byCategory.get(x.category_id);
+    c.products++;
+    c[x.status]++;
+    c.perDay += x.perDay;
+    c.stock += x.stock;
+    c.onOrder += x.onOrder;
+    if (x.status === 'now') c.orderQty += x.orderQty;
+  }
+  const categories = [...byCategory.values()].map((c) => ({ ...c, perDay: Math.round(c.perDay * 100) / 100 }))
+    .sort((a, z2) => z2.now - a.now || z2.soon - a.soon || z2.perDay - a.perDay || a.name.localeCompare(z2.name));
   const list = found.filter((x) => !b.status || x.status === b.status)
     .sort((a, z2) => URGENCY[a.status] - URGENCY[z2.status] || (a.daysLeft ?? 0) - (z2.daysLeft ?? 0) || z2.orderQty - a.orderQty || a.name.localeCompare(z2.name));
   ok(res, {
     settings: { ...settings, windowDays: WINDOW_DAYS },
     counts,
+    categories,
     products: list.slice(offset, offset + limit).map((x) => ({
       id: x.id, name: x.name, barcode: x.barcode || '', category: x.category || '', brand: x.brand || '',
       stock: x.stock, onOrder: x.onOrder, sold: x.sold, days: x.days, perDay: Math.round(x.perDay * 100) / 100,
