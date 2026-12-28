@@ -12,6 +12,7 @@ import {
 import { watermarkSettings, watermarkSchema, WATERMARK_DOCS, mixedDirections } from '../watermark.js';
 import { missingGlyphs } from '../pdf.js';
 import { salesRules, RULE_MODES } from '../rules.js';
+import { forecastSettings } from '../forecast.js';
 import { shopMinProfit, PROFIT_KINDS } from '../minPrice.js';
 import { moneyAmount } from '../minProfitField.js';
 import { getLookupSettings, saveLookupSettings, testLookupSource } from '../barcodeLookup.js';
@@ -232,6 +233,22 @@ r.put('/min-profit', requireSuperAdmin, h(async (req, res) => {
   if (!b) return;
   await setSetting('min_profit', b);
   ok(res, await shopMinProfit(), 'Minimum profit saved');
+}));
+
+// The days the Forecast page counts with (forecast.js).
+r.get('/forecast', h(async (req, res) => {
+  ok(res, await forecastSettings());
+}));
+const wholeDays = (min, max) => z.coerce.number({ message: 'Type a number of days' }).int('Whole days only').min(min, `At least ${min}`).max(max, `At most ${max}`);
+r.put('/forecast', requirePerm('settings', 'edit'), h(async (req, res) => {
+  const b = validate(z.object({
+    leadDays: z.preprocess((v) => (v === '' ? undefined : v), wholeDays(0, 365)),
+    safetyDays: z.preprocess((v) => (v === '' ? undefined : v), wholeDays(0, 180)),
+    coverDays: z.preprocess((v) => (v === '' ? undefined : v), wholeDays(1, 365)),
+  }), req.body, res);
+  if (!b) return;
+  await setSetting('forecast', b);
+  ok(res, await forecastSettings(), 'Forecast settings saved');
 }));
 
 // Quotations (Module 6): number prefix, how long a quotation stays valid (or never expires), the terms a new

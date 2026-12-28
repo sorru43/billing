@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { Link, useLocation } from 'react-router';
 import { useAuth, logoUrl } from '../auth.jsx';
 import { Field, Loader, SubmitButton, Toggle, inputCls } from '../components/ui.jsx';
+import ForecastSettings from '../components/ForecastSettings.jsx';
 import { Landmark } from 'lucide-react';
 import { CUSTOMER_METHODS, resetPaymentSettings } from '../components/PaymentMethods.jsx';
 import { RAW_PART_LIST, resetPrintSettings } from '../components/CompactInvoicePrint.jsx';
@@ -100,6 +101,7 @@ export function CompanySettings() {
         />
       </div>
       <InventorySettings editable={editable} />
+      <ForecastSettings editable={editable} />
       <StockReasonsSettings editable={editable} />
       <PaymentSettings editable={editable} />
       <EmailSettings editable={editable} />

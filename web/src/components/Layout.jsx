@@ -1,7 +1,7 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Mail, Menu, Plus, ReceiptText, Settings, ShieldHalf, UserRound, Zap,
+  ArrowDownUp, ArrowRightLeft, Box, Boxes, CircleCheckBig, FileText, HandCoins, PackagePlus, Undo2, Wallet, ChartNoAxesColumn, Contact, ChevronDown, CircleUserRound, House, KeyRound, LogOut, Mail, Menu, Plus, ReceiptText, Settings, ShieldHalf, TrendingUp, UserRound, Zap,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth, Logo } from '../auth.jsx';
@@ -94,6 +94,7 @@ const MENU = [
     ],
   },
   { type: 'link', to: '/admin/inventory', icon: <Boxes size={16} />, key: 'nav.inventory', title: 'Inventory', slug: 'inventory' },
+  { type: 'link', to: '/admin/forecast', icon: <TrendingUp size={16} />, key: 'forecast.title', title: 'Forecast', slug: 'inventory' },
   {
     type: 'collapsible',
     id: 'locations',

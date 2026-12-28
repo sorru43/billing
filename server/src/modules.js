@@ -41,7 +41,7 @@ export const MODULE_GROUPS = [
       // Staff tied to a location only move stock in or out of it. Cancelling is admin only.
       { slug: 'transfers', moduleName: 'Stock transfers', actions: ['view', 'create'], note: 'Create: move stock between locations. Cancelling a transfer is admin only.' },
       // Client changes of 8 Dec (REQ-18.01): location cards with their goods and value.
-      { slug: 'inventory', moduleName: 'Inventory', actions: ['view'], note: 'The Inventory page. Cost values also need See cost prices.' },
+      { slug: 'inventory', moduleName: 'Inventory', actions: ['view'], note: 'The Inventory and Forecast pages. Cost values also need See cost prices.' },
       // Changing a location's count by hand (damaged, lost, found), always with a reason and a note. No existing role has it.
       { slug: 'stock_adjustments', moduleName: 'Stock adjustments', createOnly: true, actions: ['create'], note: 'Count stock at a location (Stock by Location, a stock take, the product page), with a reason and a note.' },
     ],

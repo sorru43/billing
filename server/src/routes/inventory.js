@@ -8,6 +8,7 @@ import { ownLocation, seesPrices, seesCost } from '../locationScope.js';
 import { MINIMUM_SQL } from '../minPrice.js';
 import { PRICE_LEVELS, pricesPerLocation, locationPriceMap } from '../locationPrices.js';
 import { barcodeVariants } from '../barcodeLookup.js';
+import { forecast, WINDOW_DAYS } from '../forecast.js';
 
 // The Inventory page (REQ-18.01 to 18.04, 18.06): a card per turned-on location with its goods and their
 // value, the goods of one card, and the price that applies there. Staff tied to a location get their own
@@ -79,6 +80,40 @@ r.get('/filters', requirePerm('inventory', 'view'), h(async (req, res) => {
     query(`SELECT id, name FROM product_matrices WHERE status ORDER BY lower(name) LIMIT 1000`),
   ]);
   ok(res, { categories: categories.rows, brands: brands.rows, matrices: matrices.rows });
+}));
+
+// ---- forecast ----------------------------------------------------------------------------------------
+// What to reorder, when and how many (forecast.js). Units only, no money. Staff tied to a location get its
+// stock and sales alone. The most urgent first; the counts per status follow the other filters.
+const forecastFilters = z.object({
+  category: blankUuid,
+  brand: blankUuid,
+  status: z.enum(['now', 'soon', 'ok', 'none']).optional().or(z.literal('')).transform((v) => v || null),
+});
+const URGENCY = { now: 0, soon: 1, ok: 2, none: 3 };
+r.get('/forecast', requirePerm('inventory', 'view'), h(async (req, res) => {
+  const { limit, page, offset, search } = paging(req);
+  const b = validate(forecastFilters, req.query, res);
+  if (!b) return;
+  const { settings, rows } = await forecast(ownLocation(req));
+  const word = search.toLowerCase();
+  const codes = search ? barcodeVariants(search) : [];
+  const found = rows.filter((x) => (!b.category || x.category_id === b.category) && (!b.brand || x.brand_id === b.brand)
+    && (!word || x.name.toLowerCase().includes(word) || (x.barcode || '').toLowerCase().includes(word) || codes.includes(x.barcode)));
+  const counts = { now: 0, soon: 0, ok: 0, none: 0 };
+  for (const x of found) counts[x.status]++;
+  const list = found.filter((x) => !b.status || x.status === b.status)
+    .sort((a, z2) => URGENCY[a.status] - URGENCY[z2.status] || (a.daysLeft ?? 0) - (z2.daysLeft ?? 0) || z2.orderQty - a.orderQty || a.name.localeCompare(z2.name));
+  ok(res, {
+    settings: { ...settings, windowDays: WINDOW_DAYS },
+    counts,
+    products: list.slice(offset, offset + limit).map((x) => ({
+      id: x.id, name: x.name, barcode: x.barcode || '', category: x.category || '', brand: x.brand || '',
+      stock: x.stock, onOrder: x.onOrder, sold: x.sold, days: x.days, perDay: Math.round(x.perDay * 100) / 100,
+      daysLeft: x.daysLeft, orderBy: x.orderBy, orderQty: x.orderQty, status: x.status,
+    })),
+    pagination: pagination(list.length, page, limit),
+  });
 }));
 
 // ---- goods -------------------------------------------------------------------------------------------
